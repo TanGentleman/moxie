@@ -1,15 +1,15 @@
 {
   "v": 1,
-  "backend": "mlx-lm",
+  "backend": "omlx",
   "weights": {
     "repo": "mlx-community/Inkling-2-Mini-4bit",
     "revision": "9c0e2960609ba7cb40daf92c6f7bf8ed56e1dd62",
     "exclude": [".eval_results/*"]
   },
-  "parser": "inkling",
+  "model_settings": {
+    "temperature": 1.0, "top_p": 0.95, "top_k": 20, "max_tokens": 32768
+  },
   "server_args": [
-    "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--max-tokens", "32768",
-    "--decode-concurrency", "2", "--prompt-concurrency", "1",
-    "--prompt-cache-size", "4", "--prompt-cache-bytes", "4294967296"
+    "--max-concurrent-requests", "2", "--paged-ssd-cache-max-size", "16GB"
   ]
 }

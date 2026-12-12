@@ -1,5 +1,5 @@
-"""The model CLI and config.py with a fake venv (fake backend and gateway), so
-no MLX or weights are needed."""
+"""The model CLI and config.py with a fake venv (fake oMLX and gateway), so
+no MLX, oMLX or weights are needed."""
 import json
 import os
 import shutil
@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -17,14 +18,22 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(HERE, "model")
 NAME = "inkling-2-mini"
 
-# Records its argv; healthy FAKE_LOAD_S seconds after start; on TERM, waits
-# FAKE_EXIT_S, then writes backend.exited, so a test can tell serve waited.
+# `omlx serve`: records its argv, environment and the settings files it was
+# given; healthy FAKE_LOAD_S seconds after start (oMLX answers 503 while it
+# preloads the pinned model); on TERM, waits FAKE_EXIT_S, then writes
+# backend.exited, so a test can tell serve waited.
 FAKE_BACKEND = '''
 import json, os, signal, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 home = os.environ["LOCAL_MODEL_HOME"]
+base = sys.argv[sys.argv.index("--base-path") + 1]
+files = {}
+for n in ("settings.json", "model_settings.json"):
+    with open(os.path.join(base, n)) as f:
+        files[n] = json.load(f)
 with open(os.path.join(home, "backend.argv"), "w") as f:
-    json.dump({"argv": sys.argv[1:], "offline": os.environ.get("HF_HUB_OFFLINE"), "pid": os.getpid()}, f)
+    json.dump({"argv": sys.argv[1:], "offline": os.environ.get("HF_HUB_OFFLINE"), "pid": os.getpid(),
+               "home": os.environ.get("HOME"), "tmp": os.environ.get("TMPDIR"), "files": files}, f)
 if os.environ.get("FAKE_FAIL"):
     sys.exit("fake backend: failing on purpose")
 port = int(sys.argv[sys.argv.index("--port") + 1])
@@ -96,13 +105,14 @@ class CLI(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
         home = self.home = os.path.join(self.dir, "data")
         self.user = os.path.join(self.dir, "user")
+        os.makedirs(self.user)
         fakes = os.path.join(self.dir, "fakes")
         write(os.path.join(fakes, "gateway.py"), FAKE_GATEWAY)
         # The venv's python: the fake gateway for gateway.py, the real python otherwise.
         write(os.path.join(home, "venv", "bin", "python"),
               f'#!/bin/sh\ncase $1 in */gateway.py) shift; exec "{sys.executable}" "{fakes}/gateway.py" "$@" ;; esac\n'
               f'exec "{sys.executable}" "$@"\n', 0o755)
-        write(os.path.join(home, "venv", "bin", "mlx_lm.server"), f"#!{sys.executable}\n{FAKE_BACKEND}", 0o755)
+        write(os.path.join(home, "venv", "bin", "omlx"), f"#!{sys.executable}\n{FAKE_BACKEND}", 0o755)
         # --containers reads the container network's host address; use loopback.
         self.fake_container = os.path.join(self.dir, "container-bin")
         write(os.path.join(self.fake_container, "container"),
@@ -168,7 +178,7 @@ class CLI(unittest.TestCase):
     def test_serve_owns_the_model(self):
         down = self.status()
         self.assertEqual((down["state"], down["model"], down["backend"], down["model_url"]),
-                         ("down", NAME, "mlx-lm", None))
+                         ("down", NAME, "omlx", None))
         p = self.serve(FAKE_LOAD_S="1")
         self.assertEqual(self.status()["state"], "loading")
         self.wait_up(p)
@@ -203,13 +213,30 @@ class CLI(unittest.TestCase):
         self.wait_up(self.serve())
         m = config.load_model(os.path.join(HERE, "models", NAME + ".json"))
         b = self.argv("backend")
-        self.assertEqual(b["offline"], "1")
-        self.assertEqual(b["argv"], ["--model", os.path.join(self.home, "models", NAME), "--host", "127.0.0.1",
-                                     "--port", self.env["LOCAL_MODEL_BACKEND_PORT"], *m["server_args"]])
+        base = os.path.join(self.home, "omlx")
+        self.assertEqual((b["offline"], b["home"], b["tmp"]),
+                         ("1", os.path.join(base, "home"), os.path.join(base, "tmp")))
+        self.assertTrue(os.path.isdir(b["tmp"]) and os.path.isdir(b["home"]))
+        self.assertEqual(b["argv"], ["serve", "--model-dir", os.path.join(self.home, "models"), "--base-path", base,
+                                     "--host", "127.0.0.1", "--port", self.env["LOCAL_MODEL_BACKEND_PORT"],
+                                     "--no-hf-cache", "--headless", *m["server_args"]])
+        self.assertEqual(b["files"]["model_settings.json"], {"version": 3, "models": {
+            NAME: {**m["model_settings"], "is_pinned": True, "is_default": True}}})
+        self.assertEqual(b["files"]["settings.json"]["huggingface"], {"hf_cache_enabled": False})
+        self.assertTrue(b["files"]["settings.json"]["server"]["server_aliases"])
         g = self.argv("gateway")
-        for flag, val in (("--parser", "inkling"), ("--upstream-model", "default_model"), ("--model-name", NAME),
+        for flag, val in (("--upstream-model", NAME), ("--model-name", NAME),
                           ("--listen", f"127.0.0.1:{self.port}")):
             self.assertEqual(g[g.index(flag) + 1], val)
+
+    def test_settings_are_fresh_each_start(self):
+        base = os.path.join(self.home, "omlx")
+        write(os.path.join(base, "settings.json"), '{"version": "1.0", "server": {"port": 1}, "auth": {"api_key": "x"}}')
+        write(os.path.join(base, "model_settings.json"), '{"version": 3, "models": {"other": {"is_pinned": true}}}')
+        self.wait_up(self.serve())
+        files = self.argv("backend")["files"]
+        self.assertNotIn("auth", files["settings.json"])
+        self.assertEqual(list(files["model_settings.json"]["models"]), [NAME])
 
     def test_containers(self):
         self.env["PATH"] = f"{self.fake_container}:{self.env['PATH']}"
@@ -265,6 +292,79 @@ class CLI(unittest.TestCase):
         self.assertIn("needs a terminal to confirm", self.fails("uninstall", "--keep-model"))
         self.assertTrue(os.path.isdir(os.path.join(self.home, "venv")))
 
+    def answered(self, answer, *args):
+        """model ARGS with a terminal on stdin that answers the confirm prompt."""
+        master, slave = os.openpty()
+        try:
+            p = subprocess.Popen([MODEL, *args], env=self.env, stdin=slave, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True)
+            os.write(master, answer.encode() + b"\n")
+            out, _ = p.communicate(timeout=90)
+        finally:
+            os.close(slave)
+            os.close(master)
+        return p.returncode, out
+
+    def everything_install_and_serve_make(self):
+        """What a real install and a serve leave in the home, besides the fakes."""
+        for d in ("python", "uv-cache", "hf/hub", "evals/1-x/work", "run"):
+            os.makedirs(os.path.join(self.home, d), exist_ok=True)
+        # uv leaves read-only files in its cache.
+        write(os.path.join(self.home, "uv-cache", "ro"), "x", 0o444)
+        os.chmod(os.path.join(self.home, "uv-cache"), 0o555)
+        p = self.serve()
+        self.wait_up(p)
+        # oMLX's own state: logs, KV cache, and ~/.omlx under the backend's HOME.
+        base = os.path.join(self.home, "omlx")
+        for f in ("logs/server.log", "cache/0/block", "usage.sqlite3", "home/.omlx/bin/omlx-cluster-python"):
+            write(os.path.join(base, f), "x")
+        p.send_signal(signal.SIGINT)
+        p.communicate(timeout=30)
+        self.assertTrue(os.path.isfile(os.path.join(base, "model_settings.json")))
+        for f in ("backend.argv", "backend.exited", "gateway.argv"):  # the fakes' records
+            os.remove(os.path.join(self.home, f))
+
+    def test_uninstall_removes_everything(self):
+        self.everything_install_and_serve_make()
+        code, out = self.answered("n", "uninstall")
+        self.assertEqual(code, 1, out)
+        self.assertTrue(os.path.isdir(os.path.join(self.home, "omlx")))
+        code, out = self.answered("y", "uninstall")
+        self.assertEqual(code, 0, out)
+        self.assertIn("removed", out)
+        self.assertFalse(os.path.lexists(self.home), out)
+        self.assertEqual(os.listdir(self.user), [])  # nothing written to the user's real home
+
+    def test_uninstall_keep_model(self):
+        self.everything_install_and_serve_make()
+        code, out = self.answered("y", "uninstall", "--keep-model")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(os.listdir(self.home)), [".local-model-spike", "models"])
+        self.assertTrue(os.path.isfile(os.path.join(self.home, "models", NAME, ".complete")))
+        code, out = self.answered("y", "uninstall")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.lexists(self.home), out)
+
+    def test_uninstall_keeps_foreign_files(self):
+        write(os.path.join(self.home, "notes.txt"), "mine")
+        code, out = self.answered("y", "uninstall")
+        self.assertEqual(code, 0, out)
+        self.assertIn("holds files install did not make", out)
+        self.assertEqual(os.listdir(self.home), ["notes.txt"])
+
+    def test_uninstall_refuses_a_running_backend(self):
+        srv = socket.socket()
+        self.addCleanup(srv.close)
+        srv.bind(("127.0.0.1", int(self.env["LOCAL_MODEL_BACKEND_PORT"])))
+        srv.listen()
+        def answer():
+            c, _ = srv.accept()
+            with c:
+                c.sendall(b"HTTP/1.0 200 OK\r\n\r\n")
+        threading.Thread(target=answer, daemon=True).start()
+        self.assertIn("a backend still answers", self.fails("uninstall"))
+        self.assertTrue(os.path.isdir(os.path.join(self.home, "venv")))
+
 
 class Config(unittest.TestCase):
     def setUp(self):
@@ -284,19 +384,24 @@ class Config(unittest.TestCase):
             self.assertIn(m["backend"], config.BACKENDS)
 
     def test_defaults(self):
-        m = self.load({"v": 1, "backend": "mlx-lm", "parser": "none",
-                       "weights": {"repo": "a/b", "revision": "0" * 40}})
-        self.assertEqual((m["server_args"], m["weights"]["exclude"]), ([], []))
+        m = self.load({"v": 1, "backend": "omlx", "weights": {"repo": "a/b", "revision": "0" * 40}})
+        self.assertEqual((m["server_args"], m["weights"]["exclude"], m["model_settings"]), ([], [], {}))
 
     def test_refused(self):
         w = self.good["weights"]
         for bad, why in (({"v": 2}, "v must be 1"), ({"backend": "vllm"}, "backend must be"),
-                         ({"parser": "x"}, "parser must be"), ({"extra": 1}, "unknown keys"),
+                         ({"backend": "vllm"}, r"backend must be one of \['omlx'\]"),
+                         ({"extra": 1}, "unknown keys"),
                          ({"weights": {**w, "revision": "main"}}, "40-hex"),
                          ({"weights": {**w, "repo": "x"}}, "ORG/NAME"),
                          ({"server_args": "--temp 1"}, "list of non-empty strings"),
                          ({"server_args": ["--port", "1"]}, "must not set --port"),
-                         ({"server_args": ["--model=x"]}, "must not set --model")):
+                         ({"server_args": ["--model-dir=x"]}, "must not set --model-dir"),
+                         ({"server_args": ["--base-path", "/x"]}, "must not set --base-path"),
+                         ({"server_args": ["--api-key", "k"]}, "must not set --api-key"),
+                         ({"server_args": ["--hf-cache"]}, "must not set --hf-cache"),
+                         ({"model_settings": []}, "model_settings must be an object"),
+                         ({"model_settings": {"is_pinned": False}}, "must not set is_pinned")):
             with self.subTest(why), self.assertRaisesRegex(config.ConfigError, why):
                 self.load({**self.good, **bad})
 

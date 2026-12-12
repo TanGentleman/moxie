@@ -1,18 +1,31 @@
-"""gateway.py against a fake backend."""
+"""gateway.py against a fake backend that answers like oMLX: the model's
+markup already parsed into reasoning_content, content and tool_calls."""
+import contextlib
 import http.client
+import io
 import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import gateway
 
-REPLY = ('<|message_model|><|content_thinking|>Need weather.<|end_message|>'
-         '<|message_model|>get_weather<|content_invoke_tool_json|>'
-         '{"name":"get_weather","args":{"city":"Paris"}}<|end_message|><|content_model_end_sampling|>')
-TEXT = '<|message_model|><|content_thinking|>hm<|end_message|><|message_model|><|content_text|>Hello there<|end_message|>'
+CALL = {"id": "call_1", "type": "function",
+        "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'}}
+USAGE = {"prompt_tokens": 5, "completion_tokens": 9, "total_tokens": 14}
+
+
+def keepalive(model):
+    return {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": model,
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}]}
+
+
+def chunk(delta, finish=None):
+    return {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "inkling-2-mini",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -28,20 +41,45 @@ class Fake(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         Fake.seen.append(body)
-        reply = REPLY if body.get("tools") else TEXT
+        tools = bool(body.get("tools"))
         self.send_response(200)
         if not body.get("stream"):
-            data = json.dumps({"choices": [{"index": 0, "message": {"role": "assistant", "content": reply},
-                                            "finish_reason": "stop"}], "usage": {"completion_tokens": 9}}).encode()
-            self.send_header("Content-Length", str(len(data)))
+            msg = {"role": "assistant", "content": None if tools else "Hello there",
+                   "reasoning_content": "Need weather." if tools else "hm"}
+            if tools:
+                msg["tool_calls"] = [CALL]
+            data = {"model": body["model"], "usage": USAGE,
+                    "choices": [{"index": 0, "message": msg, "finish_reason": "tool_calls" if tools else "stop"}]}
+            if body.get("messages") == ["fail"]:
+                data = {"error": {"message": "out of memory", "type": "server_error"}}
+            # oMLX sends spaces ahead of a slow reply's JSON.
+            raw = b"  " + json.dumps(data).encode()
+            self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
-            return self.wfile.write(data)
+            return self.wfile.write(raw)
         self.end_headers()
-        for i in range(0, len(reply), 5):  # split markers across chunks
-            d = {"choices": [{"index": 0, "delta": {"content": reply[i:i + 5]}, "finish_reason": None}]}
-            self.wfile.write(b"data: " + json.dumps(d).encode() + b"\n\n")
-        d = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
-        self.wfile.write(b"data: " + json.dumps(d).encode() + b"\n\ndata: [DONE]\n\n")
+
+        def send(obj):
+            self.wfile.write(b"data: " + json.dumps(obj).encode() + b"\n\n")
+
+        send(keepalive(body["model"]))
+        if body.get("messages") == ["fail"]:
+            send({"error": {"message": "boom", "type": "server_error"}})
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
+        for t in ("Need ", "weather."):
+            send(chunk({"reasoning_content": t}))
+        send(keepalive(body["model"]))
+        if tools:
+            send(chunk({"tool_calls": [{"index": 0, **CALL}]}))
+        else:
+            for t in ("Hello", " there"):
+                send(chunk({"content": t}))
+        send(chunk({}, "tool_calls" if tools else "stop"))
+        if (body.get("stream_options") or {}).get("include_usage"):
+            send({"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "x",
+                  "choices": [], "usage": USAGE})
+        self.wfile.write(b"data: [DONE]\n\n")
 
 
 def serve(handler):
@@ -53,8 +91,8 @@ def serve(handler):
 class T(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        handler = type("H", (gateway.Handler,), {"upstream": ("127.0.0.1", serve(Fake)), "parser": "inkling",
-                                                 "upstream_model": "default_model", "model_name": "m1"})
+        handler = type("H", (gateway.Handler,), {"upstream": ("127.0.0.1", serve(Fake)),
+                                                 "upstream_model": "inkling-2-mini", "model_name": "m1"})
         cls.handler, cls.port = handler, serve(handler)
 
     def post(self, path, body, headers=None):
@@ -62,24 +100,36 @@ class T(unittest.TestCase):
         c.request("POST", path, json.dumps(body), {"Content-Type": "application/json", **(headers or {})})
         return c.getresponse()
 
-    def test_log_has_session_not_text(self):
+    def logged(self, *bodies):
         with tempfile.TemporaryDirectory() as d:
             self.handler.log_file = os.path.join(d, "requests.jsonl")
             try:
-                for sid in ("0198c5a2-7d1e-7abc-9def-0123456789ab", "bad id\"x", "a" * 129, None):
-                    self.post("/api/v1/chat/completions",
-                              {"stream": True, "messages": [{"role": "user", "content": "SECRET-PROMPT"}]},
-                              {"x-session-id": sid} if sid else {}).read()
-                with open(self.handler.log_file) as f:
-                    text = f.read()
+                for body, headers in bodies:
+                    self.post("/api/v1/chat/completions", body, headers).read()
+                # The gateway logs after the reply has gone out.
+                for _ in range(100):
+                    with open(self.handler.log_file) as f:
+                        text = f.read()
+                    if text.count("\n") >= len(bodies):
+                        break
+                    time.sleep(0.02)
             finally:
                 self.handler.log_file = None
-        recs = [json.loads(l) for l in text.splitlines()]
+        return text, [json.loads(l) for l in text.splitlines()]
+
+    def test_log_has_session_not_text(self):
+        text, recs = self.logged(*[
+            ({"stream": True, "messages": [{"role": "user", "content": "SECRET-PROMPT"}]},
+             {"x-session-id": sid} if sid else {})
+            for sid in ("0198c5a2-7d1e-7abc-9def-0123456789ab", "bad id\"x", "a" * 129, None)])
         self.assertEqual([r.get("session") for r in recs],
                          ["0198c5a2-7d1e-7abc-9def-0123456789ab", None, None, None])
         self.assertNotIn("SECRET-PROMPT", text)
-        self.assertNotIn("Hello there", text)
-        self.assertTrue(all("ttft_ms" in r for r in recs))
+        self.assertNotIn("Hello", text)
+        for r in recs:
+            self.assertIn("ttft_ms", r)
+            self.assertEqual((r["finish"], r["usage"], r["reasoning_chars"], r["content_chars"]),
+                             ("stop", USAGE, len("Need weather."), len("Hello there")))
 
     def test_tool_call_whole(self):
         r = self.post("/api/v1/chat/completions", {"model": "client/name", "tools": [{}],
@@ -88,45 +138,46 @@ class T(unittest.TestCase):
         c = d["choices"][0]
         self.assertEqual(c["finish_reason"], "tool_calls")
         self.assertEqual(c["message"]["reasoning_content"], "Need weather.")
+        self.assertEqual(c["message"]["reasoning"], "Need weather.")
         self.assertIsNone(c["message"]["content"])
-        self.assertEqual(c["message"]["tool_calls"][0]["function"],
-                         {"name": "get_weather", "arguments": '{"city": "Paris"}'})
+        self.assertEqual(c["message"]["tool_calls"], [CALL])
         self.assertEqual(d["model"], "client/name")
         up = Fake.seen[-1]
-        self.assertEqual(up["chat_template_kwargs"], {"reasoning_effort": "low"})
-        self.assertNotIn("provider", up)
-        self.assertEqual(up["model"], "default_model")
+        self.assertEqual(up["reasoning_effort"], "low")
+        for k in ("provider", "reasoning", "chat_template_kwargs", "stream_options"):
+            self.assertNotIn(k, up)
+        self.assertEqual(up["model"], "inkling-2-mini")
+
+    def test_effort(self):
+        for body, want in (({"reasoning_effort": "high"}, "high"), ({"reasoning": {"effort": "none"}}, "none"),
+                           ({"reasoning": {"effort": "bogus"}}, None), ({}, None)):
+            self.post("/v1/chat/completions", {"messages": [], **body}).read()
+            self.assertEqual(Fake.seen[-1].get("reasoning_effort"), want, body)
 
     def test_stream(self):
         for body, want in (({"tools": [{}]}, "tool_calls"), ({}, "stop")):
-            r = self.post("/v1/chat/completions", {"stream": True, "messages": [], **body})
+            r = self.post("/v1/chat/completions", {"model": "client/name", "stream": True, "messages": [], **body})
             chunks = [json.loads(l[6:]) for l in r if l.startswith(b"data: {")]
-            deltas = [c["choices"][0]["delta"] for c in chunks]
-            self.assertEqual(deltas[0]["role"], "assistant")
-            self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], want)
+            with_choices = [c for c in chunks if c["choices"]]
+            deltas = [c["choices"][0]["delta"] for c in with_choices]
+            self.assertEqual(deltas[0], {"role": "assistant", "reasoning_content": "Need ", "reasoning": "Need "})
+            self.assertEqual(["role" in d for d in deltas].count(True), 1)  # keepalives dropped
+            self.assertTrue(all(c["model"] == "client/name" for c in chunks))
+            self.assertEqual(with_choices[-1]["choices"][0]["finish_reason"], want)
+            self.assertEqual(chunks[-1]["usage"], USAGE)
+            self.assertEqual("".join(d.get("reasoning") or "" for d in deltas), "Need weather.")
             text = "".join(d.get("content") or "" for d in deltas)
             calls = [t for d in deltas for t in d.get("tool_calls", [])]
-            self.assertNotIn("<|", text)
-            if want == "stop":
-                self.assertEqual(text, "Hello there")
-            else:
-                self.assertEqual([c["function"]["name"] for c in calls], ["get_weather"])
+            self.assertEqual(text, "" if calls else "Hello there")
+            self.assertEqual([c["function"]["name"] for c in calls], ["get_weather"] if body else [])
+            self.assertEqual(Fake.seen[-1]["stream_options"], {"include_usage": True})
 
-    def test_parser_none_passes_through(self):
-        self.handler.parser, self.handler.upstream_model = "none", None
-        try:
-            r = self.post("/v1/chat/completions", {"tools": [{}], "reasoning": {"effort": "low"}, "messages": []})
-            d = json.loads(r.read())
-            s = self.post("/v1/chat/completions", {"stream": True, "messages": []})
-            text = "".join(json.loads(l[6:])["choices"][0]["delta"].get("content") or ""
-                           for l in s if l.startswith(b"data: {"))
-        finally:
-            self.handler.parser, self.handler.upstream_model = "inkling", "default_model"
-        self.assertEqual(d["choices"][0]["message"]["content"], REPLY)
-        self.assertEqual(d["model"], "m1")
-        up = Fake.seen[-2]
-        self.assertEqual((up["reasoning_effort"], "chat_template_kwargs" in up, "model" in up), ("low", False, False))
-        self.assertEqual(text, TEXT)
+    def test_backend_errors_reach_the_client_and_log(self):
+        text, recs = self.logged(({"stream": True, "messages": ["fail"]}, {}), ({"messages": ["fail"]}, {}))
+        self.assertIn("boom", recs[0]["error"])
+        self.assertIn("out of memory", recs[1]["error"])
+        r = self.post("/v1/chat/completions", {"stream": True, "messages": ["fail"]})
+        self.assertIn(b'"boom"', r.read())
 
     def test_get(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port)
@@ -137,6 +188,44 @@ class T(unittest.TestCase):
             self.assertEqual(r.status, code, p)
             if p.endswith("models"):
                 self.assertEqual(body["data"][0]["id"], "m1")
+
+    def check(self, port):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as e:
+            gateway.check(f"http://127.0.0.1:{port}", "m1")
+        return e.exception.code, out.getvalue()
+
+    def test_check(self):
+        code, out = self.check(self.port)
+        self.assertEqual(code, 0, out)
+        self.assertIn("'Hello there'", out)
+
+        class Failing(Fake):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                body["messages"] = ["fail"]
+                data = json.dumps(body).encode()
+                c = http.client.HTTPConnection("127.0.0.1", T.port)
+                c.request("POST", "/v1/chat/completions", data, {"Content-Type": "application/json"})
+                r = c.getresponse()
+                raw = r.read()
+                self.send_response(r.status)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+        code, out = self.check(serve(Failing))
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL  {'message': 'out of memory'", out)
+
+    def test_health_follows_the_backend(self):
+        class Loading(Fake):
+            def do_GET(self):
+                self.send_response(503)
+                self.end_headers()
+        h = type("H", (gateway.Handler,), {"upstream": ("127.0.0.1", serve(Loading))})
+        c = http.client.HTTPConnection("127.0.0.1", serve(h))
+        c.request("GET", "/health")
+        self.assertEqual(c.getresponse().status, 503)
 
 
 if __name__ == "__main__":

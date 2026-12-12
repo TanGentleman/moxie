@@ -3,8 +3,10 @@ name = "local-model-spike"
 version = "0"
 requires-python = "==3.12.*"
 dependencies = [
-    # mlx-lm backend. Inkling 2 Mini support is ml-explore/mlx-lm#2086, not yet in a release.
-    "mlx-lm @ git+https://github.com/ml-explore/mlx-lm.git@e2b5bbd3bd9d186dea895e60802aa765e70b9d93",
+    # oMLX v0.8.6rc1 (a pre-release; not on PyPI). Built from source without its
+    # optional custom kernels, so the build needs no Xcode or Metal toolchain.
+    "omlx @ git+https://github.com/jundot/omlx.git@9f86abb63f5c23066933cc9a96e0f35e4b3c40c7",
+    # `hf download` for model install; oMLX needs it too.
     "huggingface-hub",
 ]
 

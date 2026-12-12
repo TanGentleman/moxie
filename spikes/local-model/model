@@ -20,8 +20,8 @@ containers_flag() { # args; prints 1 for --containers, 0 for none
     *) usage ;;
   esac
 }
-probe() { # host; up, loading or down, from the gateway's /health
-  case $(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$1:$port/health" 2>/dev/null) in
+probe() { # host [port]; up, loading or down, from the gateway's (or backend's) /health
+  case $(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$1:${2:-$port}/health" 2>/dev/null) in
     200) echo up ;;
     503) echo loading ;;
     *) echo down ;;
@@ -83,7 +83,8 @@ cmd_uninstall() {
   [ -f "$marker" ] || die "$home has no $(basename "$marker"); not deleting anything"
   need_jq
   [ "$(state)" = down ] || die "a server is running; stop it with Ctrl-C in its terminal"
-  for f in venv python uv-cache hf logs run evals models; do
+  [ "$(probe 127.0.0.1 "$backend_port")" = down ] || die "a backend still answers on 127.0.0.1:$backend_port; stop it first"
+  for f in venv python uv-cache hf logs run evals omlx models; do
     if [ "$f" = models ] && [ "$keep" = 1 ]; then continue; fi
     if [ -e "$home/$f" ]; then items+=("$home/$f"); fi
   done
@@ -178,6 +179,7 @@ cmd_serve() {
   name=$(jq -r .name <<<"$info"); backend=$(jq -r .backend <<<"$info")
   [ "$(jq -r .installed <<<"$info")" = true ] || die "weights for $name missing; run: $cli install"
   [ "$(state)" = down ] || die "already serving on 127.0.0.1:$port, in another terminal; stop it there with Ctrl-C"
+  [ "$(probe 127.0.0.1 "$backend_port")" = down ] || die "something already answers on 127.0.0.1:$backend_port (LOCAL_MODEL_BACKEND_PORT); stop it first"
   listen=(--listen "127.0.0.1:$port")
   if [ "$containers" = 1 ]; then listen+=(--listen "$(container_gateway):$port"); fi
   mkdir -p "$home/logs"
@@ -188,7 +190,7 @@ cmd_serve() {
   pids+=($!)
   echo "backend $backend pid $! loading $name (log: $home/logs/backend.log)"
   "$venv/bin/python" "$spike_dir/gateway.py" "${listen[@]}" --upstream "127.0.0.1:$backend_port" \
-    --upstream-model "$(jq -r .upstream_model <<<"$info")" --parser "$(jq -r .parser <<<"$info")" \
+    --upstream-model "$(jq -r .upstream_model <<<"$info")" \
     --model-name "$name" --log "$home/logs/requests.jsonl" &
   pids+=($!)
   # macOS /bin/bash is 3.2, which has no wait -n.

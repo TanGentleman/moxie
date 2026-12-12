@@ -20,15 +20,17 @@ Guide: [GUIDE.md](GUIDE.md).
 Needs [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
 `jq` ships with macOS 26. uv installs Python 3.12 itself. Everything goes in
 `~/.local/share/local-model` (`LOCAL_MODEL_HOME`): Python, uv cache, venv,
-Hugging Face cache, weights (`models/<name>/`), logs, evals.
+Hugging Face cache, weights (`models/<name>/`), logs, evals, and the backend's
+state (`omlx/`: settings, logs, KV cache, and its HOME and TMPDIR), so
+`uninstall` removes all of it.
 
 ## Layout
 
 | File | What |
 |---|---|
 | `model` | the CLI; `lib.sh` holds paths and ports |
-| `models/<name>.json` | what to serve: backend, pinned weights, response parser, backend flags |
-| `config.py` | reads and checks those files; one class per backend (`mlx-lm` only, for now) |
+| `models/<name>.json` | what to serve: backend, pinned weights, the model's sampling settings, backend flags |
+| `config.py` | reads and checks those files; one class per backend (`omlx` only, for now) |
 | `gateway.py` | OpenAI-compatible front on port 8090; logs one line per request, never prompt or reply text |
 | `eval.py`, `eval.sh`, `evals/` | offline evals through `pi-container/run.sh --image min` |
 
@@ -36,10 +38,13 @@ Hugging Face cache, weights (`models/<name>/`), logs, evals.
 
 | | Choice | Why |
 |---|---|---|
-| Runtime | `mlx-lm` at [ml-explore/mlx-lm#2086](https://github.com/ml-explore/mlx-lm/pull/2086), pinned in `uv.lock` | Inkling support is not in a release yet. |
-| Weights | [mlx-community/Inkling-2-Mini-4bit](https://huggingface.co/mlx-community/Inkling-2-Mini-4bit), pinned revision | Converted with the same PR; 17.3 GB vs 20.2 GB for the official checkpoint. |
-| `server_args` | temperature 1.0, top-p 0.95, top-k 20, max 32768 tokens; 2 decodes batched, 1 prefill, prompt cache 4 entries / 4 GB | The model's `generation_config`; the server's defaults (0.0, 512) are wrong for it. Fits 30 GB with two Pi VMs. |
-| `parser: inkling` | `gateway.py` parses `<\|message_model\|>…<\|content_invoke_tool_json\|>…` | `mlx_lm.server` returns Inkling's markup as plain text, so clients would get no `tool_calls`. Use `"none"` once the backend parses it. |
+| Runtime | [oMLX](https://github.com/jundot/omlx) v0.8.6rc1, a git dependency pinned to its commit in `uv.lock` | Loads Inkling 2 and parses its markup into `tool_calls` and `reasoning_content` itself, streaming or not; continuous batching and a paged KV cache on disk. A pre-release, not on PyPI; built without its optional custom kernels, so no Xcode is needed. |
+| Weights | [mlx-community/Inkling-2-Mini-4bit](https://huggingface.co/mlx-community/Inkling-2-Mini-4bit), pinned revision | 17.3 GB vs 20.2 GB for the official checkpoint. |
+| `model_settings` | temperature 1.0, top-p 0.95, top-k 20, max 32768 tokens | The model's `generation_config`. `serve` also pins the model, so oMLX loads it at start rather than on the first request. |
+| `server_args` | 2 requests at once; KV cache on disk capped at 16 GB | Fits 30 GB with two Pi VMs; oMLX's default cache cap is sized from the free disk. |
 
 If the backend fails to load the weights on a 32 GB Mac, macOS's GPU memory
 limit is too low: `sudo sysctl iogpu.wired_limit_mb=28672` raises it until reboot.
+oMLX's memory guard (default `balanced`, keeps about 8% of RAM free) can also
+refuse a load or a long prompt; its tier is a `server_args` flag
+(`--memory-guard safe|balanced|aggressive|off`), and `$LOCAL_MODEL_HOME/omlx/logs/server.log` says why.

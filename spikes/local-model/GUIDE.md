@@ -1,7 +1,7 @@
 # Guide: a local model for Pi in a container
 
 ```
-Pi VM -> pi-proxy (--egress offline) -> gateway:8090 gateway.py -> 127.0.0.1:8091 backend (mlx_lm.server)
+Pi VM -> pi-proxy (--egress offline) -> gateway:8090 gateway.py -> 127.0.0.1:8091 backend (omlx serve)
 ```
 
 With `--egress offline`, `pi-proxy` sends model calls only to `--model-url`,
@@ -33,9 +33,14 @@ sees the weights and skips the download.
 $S/model install
 ```
 
-Runs `uv sync`, then shows the `hf download` command and asks before running
-it. The weights repo is public; `HF_TOKEN` or an existing `hf auth login`
-token only raises rate limits. Serving never contacts Hugging Face.
+Runs `uv sync` (oMLX and its dependencies, about 1.3 GB; oMLX itself is built
+from its git tag, which needs `git` from the Command Line Tools), then shows the
+`hf download` command and asks before running it. The weights repo is public;
+`HF_TOKEN` or an existing `hf auth login` token only raises rate limits.
+Serving never contacts Hugging Face.
+
+An install from an earlier version of this spike upgrades in place: run
+`install` again (the weights stay; `uv sync` swaps the venv's packages).
 
 ## 2. Serve
 
@@ -45,6 +50,13 @@ runs, the model is in memory; when it stops, it is not.
 ```sh
 $S/model serve --containers   # prints "ready after Ns ..." once loaded; Ctrl-C unloads
 ```
+
+`serve` writes oMLX's `settings.json` and `model_settings.json` fresh under
+`$LOCAL_MODEL_HOME/omlx` each time, from `models/<name>.json`, and pins the
+model, so oMLX loads it at start and its `/health` answers 503 until then.
+oMLX also logs to `omlx/logs/server.log`; `logs/backend.log` has its console.
+It runs with `--headless` (no web admin UI) and `--no-hf-cache` (it sees only
+`$LOCAL_MODEL_HOME/models`), with HOME and TMPDIR inside `omlx/`.
 
 Ctrl-C, closing the tab, or `kill` stops the backend and returns only after it
 has exited (KILL after 60 s). Without `--containers` it listens only on
@@ -99,16 +111,26 @@ through a symlink. Checks: `file_equals` (ignores surrounding whitespace),
 `models/<name>.json` says what to serve; `config.py` refuses anything else:
 
 ```json
-{"v": 1, "backend": "mlx-lm", "parser": "inkling",
+{"v": 1, "backend": "omlx",
  "weights": {"repo": "ORG/NAME", "revision": "<40-hex commit>", "exclude": ["GLOB"]},
- "server_args": ["--temp", "1.0"]}
+ "model_settings": {"temperature": 1.0, "top_k": 20},
+ "server_args": ["--max-concurrent-requests", "2"]}
 ```
 
-- `backend`: `mlx-lm` (Apple silicon). Another backend (llama.cpp, vLLM) is
+- `backend`: `omlx` (Apple silicon). Another backend (llama.cpp, vLLM) is
   another class in `config.py`'s `BACKENDS`.
-- `server_args` go to the backend as they are, after the flags the CLI owns
-  (`--model`, `--host`, `--port`). Edit them here, then restart `serve`.
-- `parser`: `inkling` translates Inkling's markup; `none` passes replies through.
+- `model_settings`: the model's entry in oMLX's `model_settings.json`
+  (sampling: `temperature`, `top_p`, `top_k`, `max_tokens`; also
+  `max_context_window`, `chat_template_kwargs`, `ttl_seconds`, ...). The CLI
+  sets `is_pinned`, `is_default` and `model_alias`.
+- `server_args` go to `omlx serve` as they are (`omlx serve --help`), after the
+  flags the CLI owns (`--model-dir`, `--base-path`, `--host`, `--port`,
+  `--api-key`, `--hf-cache`, `--no-hf-cache`, `--headless`, `--mcp-config`).
+- Edit either here, then restart `serve`; oMLX keeps nothing from an earlier
+  start.
+- oMLX parses the model's markup itself (tool calls, reasoning), so the
+  gateway passes replies through. It names a model by its folder under
+  `models/`, so the gateway asks for `<name>` whatever model Pi asked for.
 
 With more than one model file, pick one with `LOCAL_MODEL=<name>` (the same
 for every command). `install` downloads its weights to `models/<name>/`.
@@ -124,12 +146,19 @@ Pi's `--model-url` must use the same port as `LOCAL_MODEL_PORT`.
 $S/model uninstall               # stops the server; --keep-model keeps the weights
 ```
 
-It deletes only what `install` made (venv, Python, caches, logs, run, evals,
-models) and refuses a folder without its `.local-model-spike` marker.
+It deletes only what `install` and `serve` made (venv, Python, caches, logs,
+evals, oMLX's state in `omlx/`, models) and refuses a folder without its
+`.local-model-spike` marker, or while the gateway or the backend answers.
+Nothing is written outside `$LOCAL_MODEL_HOME` except macOS's own Metal
+shader cache: oMLX's `~/.omlx` and temp files go to the HOME and TMPDIR that
+`serve` gives it inside `omlx/`.
 
 ## Security notes
 
 - The gateway listens on loopback and, with `--containers`, the container
   network's host address, not your LAN. It serves only the model.
+- oMLX listens on loopback only (`127.0.0.1:8091`), without its web UI. With no
+  API key on a loopback bind, its inference API is open to local processes;
+  its admin API still needs a login.
 - Offline, `pi-proxy` sends a placeholder key; the gateway reads and logs no key.
 - Request logs hold timings and token counts, not prompts or replies.

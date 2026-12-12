@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Model configs for the local model server. Stdlib only.
 
-models/<name>.json, "v": 1, every key required but "exclude" and "server_args":
-  {"v": 1, "backend": "mlx-lm", "parser": "inkling" | "none",
+models/<name>.json, "v": 1, every key required but "exclude", "model_settings"
+and "server_args":
+  {"v": 1, "backend": "omlx",
    "weights": {"repo": "ORG/NAME", "revision": "<40-hex commit>", "exclude": ["GLOB", ...]},
+   "model_settings": {"temperature": 1.0, ...},
    "server_args": ["--flag", "value", ...]}
-server_args go to the backend unchanged, after the flags it owns (model, host,
-port). LOCAL_MODEL=<name> picks the model; without it, models/ must hold
-exactly one.
+model_settings is the model's entry in the backend's per-model settings;
+server_args go to the backend unchanged, after the flags it owns. Both are
+written fresh on every start, so this file is the only place to change them.
+LOCAL_MODEL=<name> picks the model; without it, models/ must hold exactly one.
 
   config.py show       the selected model as one JSON object
   config.py exec PORT  replace this process with the backend on 127.0.0.1:PORT
@@ -22,28 +25,69 @@ V = 1
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 REPO = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 REVISION = re.compile(r"^[0-9a-f]{40}$")
-PARSERS = ("inkling", "none")
 
 
 class ConfigError(ValueError):
     pass
 
 
-class MlxLm:
-    """mlx_lm.server from the uv env (pyproject.toml)."""
+def write_json(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+class Omlx:
+    """`omlx serve` from the uv env (pyproject.toml). It discovers every model
+    folder under --model-dir and names each by its folder; the gateway asks
+    for the selected one. Its state (settings, logs, KV cache) lives under
+    --base-path, and so do HOME and TMPDIR: oMLX writes ~/.omlx/bin and reads
+    ~/.omlx/cluster whatever --base-path says, and MLX keeps compiled kernels
+    in the temp folder, so uninstall finds all of it in one place."""
     platform = "Darwin/arm64"
-    owned = ("--model", "--host", "--port")
-    upstream_model = "default_model"  # mlx_lm.server's name for the --model it loaded
-    env = {"HF_HUB_OFFLINE": "1"}
+    owned = ("--model-dir", "--base-path", "--host", "--port", "--api-key",
+             "--hf-cache", "--no-hf-cache", "--headless", "--mcp-config")
+    # The CLI sets these; is_pinned makes oMLX load the model at start, and
+    # its /health answers 503 until it has.
+    owned_settings = ("is_pinned", "is_default", "model_alias")
 
     @staticmethod
-    def argv(venv, model_dir, port, server_args):
-        return [os.path.join(venv, "bin", "mlx_lm.server"), "--model", model_dir,
-                "--host", "127.0.0.1", "--port", str(port), *server_args]
+    def base(home):
+        return os.path.join(home, "omlx")
+
+    @classmethod
+    def env(cls, home):
+        base = cls.base(home)
+        return {"HOME": os.path.join(base, "home"), "TMPDIR": os.path.join(base, "tmp"), "HF_HUB_OFFLINE": "1"}
+
+    @classmethod
+    def prepare(cls, home, name, model_settings):
+        """Fresh settings files, so nothing from an earlier start carries over
+        (oMLX saves its command-line flags into settings.json)."""
+        base = cls.base(home)
+        for d in ("home", "tmp"):
+            os.makedirs(os.path.join(base, d), exist_ok=True)
+        # server_aliases set: oMLX skips its reverse-DNS lookup of this host.
+        write_json(os.path.join(base, "settings.json"), {
+            "version": "1.0",
+            "server": {"server_aliases": ["127.0.0.1", "localhost"]},
+            "huggingface": {"hf_cache_enabled": False}})
+        write_json(os.path.join(base, "model_settings.json"), {
+            "version": 3,
+            "models": {name: {**model_settings, "is_pinned": True, "is_default": True}}})
+
+    @classmethod
+    def argv(cls, venv, home, port, server_args):
+        return [os.path.join(venv, "bin", "omlx"), "serve",
+                "--model-dir", os.path.join(home, "models"), "--base-path", cls.base(home),
+                "--host", "127.0.0.1", "--port", str(port), "--no-hf-cache", "--headless",
+                *server_args]
 
 
 # A new backend (llama.cpp, vLLM) is another class with the same attributes.
-BACKENDS = {"mlx-lm": MlxLm}
+BACKENDS = {"omlx": Omlx}
 
 
 def read_json(path):
@@ -66,13 +110,12 @@ def exact_keys(obj, required, optional, where):
 
 def load_model(path):
     m = read_json(path)
-    exact_keys(m, {"v", "backend", "weights", "parser"}, {"server_args"}, path)
+    exact_keys(m, {"v", "backend", "weights"}, {"model_settings", "server_args"}, path)
     if m["v"] != V:
         raise ConfigError(f"{path}: v must be {V}, got {m['v']!r}")
     if m["backend"] not in BACKENDS:
         raise ConfigError(f"{path}: backend must be one of {sorted(BACKENDS)}")
-    if m["parser"] not in PARSERS:
-        raise ConfigError(f"{path}: parser must be one of {list(PARSERS)}")
+    b = BACKENDS[m["backend"]]
     w = m["weights"]
     exact_keys(w, {"repo", "revision"}, {"exclude"}, f"{path}: weights")
     if not isinstance(w["repo"], str) or not REPO.match(w["repo"]):
@@ -84,10 +127,15 @@ def load_model(path):
     for key, val in (("weights.exclude", w["exclude"]), ("server_args", args)):
         if not isinstance(val, list) or not all(isinstance(x, str) and x for x in val):
             raise ConfigError(f"{path}: {key} must be a list of non-empty strings")
-    owned = BACKENDS[m["backend"]].owned
     for a in args:
-        if a.split("=", 1)[0] in owned:
-            raise ConfigError(f"{path}: server_args must not set {a.split('=', 1)[0]}; the CLI sets {', '.join(owned)}")
+        if a.split("=", 1)[0] in b.owned:
+            raise ConfigError(f"{path}: server_args must not set {a.split('=', 1)[0]}; the CLI sets {', '.join(b.owned)}")
+    ms = m.setdefault("model_settings", {})
+    if not isinstance(ms, dict):
+        raise ConfigError(f"{path}: model_settings must be an object")
+    for k in ms:
+        if k in b.owned_settings:
+            raise ConfigError(f"{path}: model_settings must not set {k}; the CLI sets {', '.join(b.owned_settings)}")
     return m
 
 
@@ -119,9 +167,10 @@ def info(here, home, user_home, name=""):
             installed = f.read().strip() == m["weights"]["revision"]
     except OSError:
         installed = False
-    return {"name": name, "backend": m["backend"], "parser": m["parser"], "weights": m["weights"],
-            "server_args": m["server_args"], "dir": d, "installed": installed,
-            "platform": b.platform, "upstream_model": b.upstream_model}
+    return {"name": name, "backend": m["backend"], "weights": m["weights"],
+            "model_settings": m["model_settings"], "server_args": m["server_args"],
+            "dir": d, "installed": installed, "platform": b.platform,
+            "upstream_model": name}  # the backend names a model by its folder
 
 
 def main():
@@ -140,8 +189,9 @@ def main():
         if not i["installed"]:
             sys.exit(f"model: weights for {i['name']} missing; run: model install")
         b = BACKENDS[i["backend"]]
-        argv = b.argv(os.path.join(home, "venv"), i["dir"], int(sys.argv[2]), i["server_args"])
-        os.execve(argv[0], argv, {**os.environ, **b.env})
+        b.prepare(home, i["name"], i["model_settings"])
+        argv = b.argv(os.path.join(home, "venv"), home, int(sys.argv[2]), i["server_args"])
+        os.execve(argv[0], argv, {**os.environ, **b.env(home)})
     else:
         sys.exit(usage)
 
