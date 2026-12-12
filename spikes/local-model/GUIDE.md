@@ -71,7 +71,8 @@ $S/model status --json   # {"v": 1, "state", "model", "backend", "url", "model_u
 ```
 
 `status` asks the gateway's `/health`; it keeps no pid files. `state` is `up`,
-`loading` or `down`. `model_url` is `http://gateway:8090` when the gateway also
+`loading`, `failed` (the backend runs but could not load the model; `serve`
+then stops and shows its errors) or `down`. `model_url` is `http://gateway:8090` when the gateway also
 answers on the container network, else null.
 
 ## 3. Check and use Pi
@@ -121,8 +122,10 @@ through a symlink. Checks: `file_equals` (ignores surrounding whitespace),
   another class in `config.py`'s `BACKENDS`.
 - `model_settings`: the model's entry in oMLX's `model_settings.json`
   (sampling: `temperature`, `top_p`, `top_k`, `max_tokens`; also
-  `max_context_window`, `chat_template_kwargs`, `ttl_seconds`, ...). The CLI
-  sets `is_pinned`, `is_default` and `model_alias`.
+  `max_context_window`, `chat_template_kwargs`, `mtp_enabled`, ...). `serve`
+  refuses a key oMLX does not know or a value it would refuse, and sets
+  `is_pinned` and `is_default` itself; `model_alias` is refused (the gateway
+  asks for the folder name).
 - `server_args` go to `omlx serve` as they are (`omlx serve --help`), after the
   flags the CLI owns (`--model-dir`, `--base-path`, `--host`, `--port`,
   `--api-key`, `--hf-cache`, `--no-hf-cache`, `--headless`, `--mcp-config`).

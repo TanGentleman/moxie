@@ -1,5 +1,6 @@
 """The model CLI and config.py with a fake venv (fake oMLX and gateway), so
 no MLX, oMLX or weights are needed."""
+import dataclasses
 import json
 import os
 import shutil
@@ -10,7 +11,9 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
+import unittest.mock
 
 import config
 
@@ -33,15 +36,24 @@ for n in ("settings.json", "model_settings.json"):
         files[n] = json.load(f)
 with open(os.path.join(home, "backend.argv"), "w") as f:
     json.dump({"argv": sys.argv[1:], "offline": os.environ.get("HF_HUB_OFFLINE"), "pid": os.getpid(),
-               "home": os.environ.get("HOME"), "tmp": os.environ.get("TMPDIR"), "files": files}, f)
+               "home": os.environ.get("HOME"), "tmp": os.environ.get("TMPDIR"), "files": files,
+               "omlx_env": sorted(k for k in os.environ if k.startswith("OMLX_"))}, f)
 if os.environ.get("FAKE_FAIL"):
     sys.exit("fake backend: failing on purpose")
 port = int(sys.argv[sys.argv.index("--port") + 1])
 ready = time.monotonic() + float(os.environ.get("FAKE_LOAD_S", "0.3"))
+failed = bool(os.environ.get("FAKE_LOAD_FAIL"))
+if failed:  # oMLX logs a failed preload and then answers 200 with nothing loaded
+    os.makedirs(os.path.join(base, "logs"), exist_ok=True)
+    with open(os.path.join(base, "logs", "server.log"), "w") as f:
+        f.write("INFO - Preloading pinned model\\nERROR - Failed to preload pinned model x: out of memory\\n")
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
-        self.send_response(200 if time.monotonic() >= ready else 503); self.end_headers()
+        up = time.monotonic() >= ready
+        body = json.dumps({"status": "healthy" if up else "loading",
+                           "engine_pool": {"loaded_count": 0 if failed or not up else 1}}).encode()
+        self.send_response(200 if up else 503); self.end_headers(); self.wfile.write(body)
 def term(*_):
     time.sleep(float(os.environ.get("FAKE_EXIT_S", "0.5")))
     with open(os.path.join(home, "backend.exited"), "w") as f:
@@ -53,9 +65,11 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 while True: time.sleep(1)
 '''
 
-# Takes gateway.py's arguments; /health asks the upstream, like the real one.
-FAKE_GATEWAY = '''
+# Takes gateway.py's arguments; /health is the real one's.
+FAKE_GATEWAY = f'''
 import http.client, json, os, signal, sys
+sys.path.insert(0, {HERE!r})
+from gateway import backend_health
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 a = sys.argv[1:]
 if "--check" in a:
@@ -67,12 +81,8 @@ uh, up = a[a.index("--upstream") + 1].rsplit(":", 1)
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
-        try:
-            c = http.client.HTTPConnection(uh, int(up), timeout=2); c.request("GET", "/health")
-            ok = c.getresponse().status == 200
-        except OSError:
-            ok = False
-        self.send_response(200 if ok else 503); self.end_headers()
+        self.send_response({{"ok": 200, "loading": 503, "failed": 500}}[backend_health((uh, int(up)))])
+        self.end_headers()
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 ThreadingHTTPServer((host, int(port)), H).serve_forever()
 '''
@@ -258,6 +268,20 @@ class CLI(unittest.TestCase):
         self.assertIn("failing on purpose", out)
         self.assertEqual(self.status()["state"], "down")
 
+    def test_serve_reports_a_failed_load(self):
+        p = self.serve(FAKE_LOAD_FAIL="1")
+        out, _ = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 1, out)
+        self.assertNotIn("ready after", out)
+        self.assertIn(f"the backend could not load {NAME}", out)
+        self.assertIn("Failed to preload pinned model x: out of memory", out)
+        self.assertFalse(running(self.backend_pid()))
+        self.assertEqual(self.status()["state"], "down")
+
+    def test_users_omlx_variables_stay_out(self):
+        self.wait_up(self.serve(OMLX_API_KEY="k", OMLX_SSD_CACHE_DIR="/elsewhere"))
+        self.assertEqual(self.argv("backend")["omlx_env"], [])
+
     def test_missing_weights(self):
         os.remove(os.path.join(self.home, "models", NAME, ".complete"))
         self.assertIn("weights for inkling-2-mini missing", self.fails("serve"))
@@ -404,6 +428,27 @@ class Config(unittest.TestCase):
                          ({"model_settings": {"is_pinned": False}}, "must not set is_pinned")):
             with self.subTest(why), self.assertRaisesRegex(config.ConfigError, why):
                 self.load({**self.good, **bad})
+
+    def test_model_settings_checked_against_omlx(self):
+        config.Omlx.check_settings({"bogus": 1})  # no oMLX here: nothing to check against
+        ms = types.ModuleType("omlx.model_settings")
+
+        @dataclasses.dataclass
+        class ModelSettings:
+            temperature: float = None
+            mtp_enabled: bool = False
+            dflash_enabled: bool = False
+
+            def __post_init__(self):
+                if self.mtp_enabled and self.dflash_enabled:
+                    raise ValueError("mtp_enabled and dflash_enabled cannot both be True")
+        ms.ModelSettings = ModelSettings
+        with unittest.mock.patch.dict(sys.modules, {"omlx": types.ModuleType("omlx"), "omlx.model_settings": ms}):
+            config.Omlx.check_settings({"temperature": 0.5})
+            with self.assertRaisesRegex(config.ConfigError, r"unknown keys \['top-p'\]"):
+                config.Omlx.check_settings({"top-p": 0.9})
+            with self.assertRaisesRegex(config.ConfigError, "cannot both be True"):
+                config.Omlx.check_settings({"mtp_enabled": True, "dflash_enabled": True})
 
     def test_selection(self):
         models = os.path.join(self.dir, "models")

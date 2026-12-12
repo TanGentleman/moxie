@@ -49,8 +49,9 @@ class Omlx:
     platform = "Darwin/arm64"
     owned = ("--model-dir", "--base-path", "--host", "--port", "--api-key",
              "--hf-cache", "--no-hf-cache", "--headless", "--mcp-config")
-    # The CLI sets these; is_pinned makes oMLX load the model at start, and
-    # its /health answers 503 until it has.
+    # The CLI sets is_pinned and is_default: oMLX loads a pinned model at
+    # start, and its /health answers 503 until it has. An alias would rename
+    # the model the gateway asks for.
     owned_settings = ("is_pinned", "is_default", "model_alias")
 
     @staticmethod
@@ -58,9 +59,35 @@ class Omlx:
         return os.path.join(home, "omlx")
 
     @classmethod
-    def env(cls, home):
+    def log(cls, home):
+        return os.path.join(cls.base(home), "logs", "server.log")
+
+    @staticmethod
+    def check_settings(model_settings):
+        """oMLX ignores a key it does not know, and drops the model's whole
+        entry, pin included, when it refuses a value, saying so only in its
+        log; refuse both here instead."""
+        try:
+            from omlx.model_settings import ModelSettings
+        except ImportError:  # not the venv's Python; nothing to check against
+            return
+        import dataclasses
+        unknown = sorted(set(model_settings) - {f.name for f in dataclasses.fields(ModelSettings)})
+        if unknown:
+            raise ConfigError(f"model_settings: unknown keys {unknown}")
+        try:
+            ModelSettings(**model_settings)
+        except (TypeError, ValueError) as e:
+            raise ConfigError(f"model_settings: {e}")
+
+    @classmethod
+    def env(cls, home, environ):
+        """The backend's environment: none of the user's OMLX_* variables,
+        which override its settings (OMLX_API_KEY would lock the gateway out,
+        OMLX_SSD_CACHE_DIR would move its cache out of reach of uninstall)."""
         base = cls.base(home)
-        return {"HOME": os.path.join(base, "home"), "TMPDIR": os.path.join(base, "tmp"), "HF_HUB_OFFLINE": "1"}
+        return {**{k: v for k, v in environ.items() if not k.startswith("OMLX_")},
+                "HOME": os.path.join(base, "home"), "TMPDIR": os.path.join(base, "tmp"), "HF_HUB_OFFLINE": "1"}
 
     @classmethod
     def prepare(cls, home, name, model_settings):
@@ -169,7 +196,7 @@ def info(here, home, user_home, name=""):
         installed = False
     return {"name": name, "backend": m["backend"], "weights": m["weights"],
             "model_settings": m["model_settings"], "server_args": m["server_args"],
-            "dir": d, "installed": installed, "platform": b.platform,
+            "dir": d, "installed": installed, "platform": b.platform, "backend_log": b.log(home),
             "upstream_model": name}  # the backend names a model by its folder
 
 
@@ -189,9 +216,13 @@ def main():
         if not i["installed"]:
             sys.exit(f"model: weights for {i['name']} missing; run: model install")
         b = BACKENDS[i["backend"]]
+        try:
+            b.check_settings(i["model_settings"])
+        except ConfigError as e:
+            sys.exit(f"model: models/{i['name']}.json: {e}")
         b.prepare(home, i["name"], i["model_settings"])
         argv = b.argv(os.path.join(home, "venv"), home, int(sys.argv[2]), i["server_args"])
-        os.execve(argv[0], argv, {**os.environ, **b.env(home)})
+        os.execve(argv[0], argv, b.env(home, os.environ))
     else:
         sys.exit(usage)
 

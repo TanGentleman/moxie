@@ -4,7 +4,7 @@
 #   model install                   uv sync, then asks before downloading the weights
 #   model uninstall [--keep-model]  remove what install made
 #   model serve [--containers]      serve in this terminal; Ctrl-C or closing it unloads the model
-#   model status [--json]           up, loading or down; model, url, model_url
+#   model status [--json]           up, loading, failed or down; model, url, model_url
 #   model check                     one tool call and one stream through the gateway
 # --containers also listens on the Apple container network, for
 #   pi-container/run.sh --egress offline --model-url http://gateway:8090
@@ -20,10 +20,11 @@ containers_flag() { # args; prints 1 for --containers, 0 for none
     *) usage ;;
   esac
 }
-probe() { # host [port]; up, loading or down, from the gateway's (or backend's) /health
+probe() { # host [port]; up, loading, failed or down, from the gateway's (or backend's) /health
   case $(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$1:${2:-$port}/health" 2>/dev/null) in
     200) echo up ;;
     503) echo loading ;;
+    500) echo failed ;;
     *) echo down ;;
   esac
 }
@@ -171,7 +172,7 @@ stop_children() {
 }
 
 cmd_serve() {
-  local containers info name backend listen waited=0 ready=0
+  local containers info name backend listen blog waited=0 ready=0
   containers=$(containers_flag "$@")
   need_jq
   [ -x "$venv/bin/python" ] || die "run install first: $cli install"
@@ -195,9 +196,16 @@ cmd_serve() {
   pids+=($!)
   # macOS /bin/bash is 3.2, which has no wait -n.
   while pid_alive "${pids[0]}" && pid_alive "${pids[1]}"; do
-    if [ "$ready" = 0 ] && [ "$(state)" = up ]; then
-      ready=1
-      echo "ready after ${waited}s on http://127.0.0.1:$port/v1$([ "$containers" = 1 ] && echo ", model_url http://gateway:$port"). Ctrl-C here unloads the model."
+    if [ "$ready" = 0 ]; then
+      case $(state) in
+        up)
+          ready=1
+          echo "ready after ${waited}s on http://127.0.0.1:$port/v1$([ "$containers" = 1 ] && echo ", model_url http://gateway:$port"). Ctrl-C here unloads the model." ;;
+        failed)
+          blog=$(jq -r .backend_log <<<"$info")
+          echo "--- errors in $blog" >&2; grep -E 'ERROR|Error' "$blog" 2>/dev/null | tail -n 15 >&2 || true
+          die "the backend could not load $name (errors above); stopped" ;;
+      esac
     fi
     sleep 1; waited=$((waited + 1))
   done

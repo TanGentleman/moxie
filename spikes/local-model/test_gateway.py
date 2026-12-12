@@ -54,6 +54,8 @@ class Fake(BaseHTTPRequestHandler):
                 data = {"error": {"message": "out of memory", "type": "server_error"}}
             # oMLX sends spaces ahead of a slow reply's JSON.
             raw = b"  " + json.dumps(data).encode()
+            if body.get("messages") == ["garbage"]:
+                raw = b"<html>no</html>"
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             return self.wfile.write(raw)
@@ -156,7 +158,8 @@ class T(unittest.TestCase):
 
     def test_stream(self):
         for body, want in (({"tools": [{}]}, "tool_calls"), ({}, "stop")):
-            r = self.post("/v1/chat/completions", {"model": "client/name", "stream": True, "messages": [], **body})
+            r = self.post("/v1/chat/completions", {"model": "client/name", "stream": True, "messages": [],
+                                                   "stream_options": {"include_usage": True}, **body})
             chunks = [json.loads(l[6:]) for l in r if l.startswith(b"data: {")]
             with_choices = [c for c in chunks if c["choices"]]
             deltas = [c["choices"][0]["delta"] for c in with_choices]
@@ -172,12 +175,29 @@ class T(unittest.TestCase):
             self.assertEqual([c["function"]["name"] for c in calls], ["get_weather"] if body else [])
             self.assertEqual(Fake.seen[-1]["stream_options"], {"include_usage": True})
 
+    def test_usage_chunk_only_when_asked(self):
+        r = self.post("/v1/chat/completions", {"stream": True, "messages": []})
+        chunks = [json.loads(l[6:]) for l in r if l.startswith(b"data: {")]
+        self.assertTrue(all(c["choices"] for c in chunks))
+        self.assertEqual(Fake.seen[-1]["stream_options"], {"include_usage": True})
+        _, recs = self.logged(({"stream": True, "messages": []}, {}))
+        self.assertEqual(recs[0]["usage"], USAGE)  # still logged
+
     def test_backend_errors_reach_the_client_and_log(self):
-        text, recs = self.logged(({"stream": True, "messages": ["fail"]}, {}), ({"messages": ["fail"]}, {}))
+        text, recs = self.logged(({"stream": True, "messages": ["fail"]}, {}), ({"messages": ["fail"]}, {}),
+                                 ({"messages": ["garbage"]}, {}))
         self.assertIn("boom", recs[0]["error"])
+        self.assertEqual((recs[1]["status"], recs[2]["status"]), (500, 502))
         self.assertIn("out of memory", recs[1]["error"])
         r = self.post("/v1/chat/completions", {"stream": True, "messages": ["fail"]})
         self.assertIn(b'"boom"', r.read())
+        # Sent after the backend's 200: the gateway gives it a status.
+        r = self.post("/v1/chat/completions", {"messages": ["fail"]})
+        self.assertEqual(r.status, 500)
+        self.assertEqual(json.loads(r.read())["error"]["message"], "out of memory")
+        r = self.post("/v1/chat/completions", {"messages": ["garbage"]})
+        self.assertEqual(r.status, 502)
+        self.assertIn("backend reply", json.loads(r.read())["error"]["message"])
 
     def test_get(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port)
@@ -218,14 +238,22 @@ class T(unittest.TestCase):
         self.assertIn("FAIL  {'message': 'out of memory'", out)
 
     def test_health_follows_the_backend(self):
-        class Loading(Fake):
-            def do_GET(self):
-                self.send_response(503)
-                self.end_headers()
-        h = type("H", (gateway.Handler,), {"upstream": ("127.0.0.1", serve(Loading))})
-        c = http.client.HTTPConnection("127.0.0.1", serve(h))
-        c.request("GET", "/health")
-        self.assertEqual(c.getresponse().status, 503)
+        def backend(status, loaded):
+            class B(Fake):
+                def do_GET(self):
+                    body = json.dumps({"status": "x", "engine_pool": {"loaded_count": loaded}}).encode()
+                    self.send_response(status)
+                    self.end_headers()
+                    self.wfile.write(body)
+            return serve(B)
+        # 503 while oMLX preloads; a failed preload is 200 with nothing loaded.
+        for status, loaded, want, state in ((503, 0, 503, "loading"), (200, 1, 200, "ok"), (200, 0, 500, "failed")):
+            h = type("H", (gateway.Handler,), {"upstream": ("127.0.0.1", backend(status, loaded))})
+            c = http.client.HTTPConnection("127.0.0.1", serve(h))
+            c.request("GET", "/health")
+            r = c.getresponse()
+            self.assertEqual((r.status, json.loads(r.read())["status"]), (want, state))
+        self.assertEqual(gateway.backend_health(("127.0.0.1", 1)), "loading")  # nothing listening
 
 
 if __name__ == "__main__":

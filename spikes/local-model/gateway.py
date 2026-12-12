@@ -35,10 +35,37 @@ def rewrite(body, upstream_model):
         body["reasoning_effort"] = effort
     if upstream_model:
         body["model"] = upstream_model
-    if body.get("stream"):
-        # The backend sends usage only when asked; the log line wants it.
-        body["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
     return effort
+
+
+def want_usage(body):
+    """Ask the backend for stream usage, which it sends only when asked and the
+    log line wants; True when the client asked for it too."""
+    if not body.get("stream"):
+        return True
+    asked = bool((body.get("stream_options") or {}).get("include_usage"))
+    body["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
+    return asked
+
+
+def backend_health(upstream):
+    """ok, loading or failed. The backend answers 503 while it loads the pinned
+    model; when that load fails it only logs it and answers 200 with nothing
+    loaded, so the reply's loaded_count tells the two apart."""
+    try:
+        c = http.client.HTTPConnection(*upstream, timeout=5)
+        c.request("GET", "/health")
+        r = c.getresponse()
+        body = r.read()
+    except OSError:
+        return "loading"
+    if r.status != 200:
+        return "loading"
+    try:
+        pool = json.loads(body).get("engine_pool") or {}
+    except (ValueError, AttributeError):
+        pool = {}
+    return "failed" if pool.get("loaded_count") == 0 else "ok"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -68,13 +95,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0].removeprefix("/api")
         if path == "/health":
-            try:
-                c = http.client.HTTPConnection(*self.upstream, timeout=5)
-                c.request("GET", "/health")
-                ok = c.getresponse().status == 200
-            except OSError:
-                ok = False
-            self._json(200 if ok else 503, {"status": "ok" if ok else "loading"})
+            status = backend_health(self.upstream)
+            self._json({"ok": 200, "loading": 503, "failed": 500}[status], {"status": status})
         elif path == "/v1/models":
             self._json(200, {"object": "list", "data": [
                 {"id": self.model_name, "object": "model", "owned_by": "local"}]})
@@ -94,6 +116,7 @@ class Handler(BaseHTTPRequestHandler):
         rec = {"ts": time.time(), "model": model, "stream": stream,
                "effort": rewrite(body, self.upstream_model), "messages": len(body.get("messages", [])),
                "tools": len(body.get("tools") or [])}
+        send_usage = want_usage(body)
         session = self.headers.get("x-session-id", "")
         if SESSION.match(session):
             rec["session"] = session
@@ -117,9 +140,16 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         try:
-            (self._stream if stream else self._whole)(resp, model, rec, t0)
+            if stream:
+                self._stream(resp, model, rec, t0, send_usage)
+            else:
+                self._whole(resp, model, rec, t0)
         except (BrokenPipeError, ConnectionResetError):
             rec["error"] = "client disconnected"
+        except ValueError as e:  # not JSON
+            rec.update(status=502, error=f"backend reply: {e}"[:500])
+            if not stream:
+                self._json(502, {"error": {"message": f"backend reply: {e}"}})
         rec["ms"] = round((time.monotonic() - t0) * 1000)
         self._record(rec)
 
@@ -128,7 +158,12 @@ class Handler(BaseHTTPRequestHandler):
         # an error found after that is in the body, not the status.
         data = json.loads(resp.read())
         if "error" in data:
-            rec["error"] = json.dumps(data["error"])[:500]
+            # Too late for the backend to set the status; set it here.
+            err = data["error"]
+            code = err.get("code") if isinstance(err, dict) else None
+            status = code if isinstance(code, int) and 400 <= code < 600 else 500
+            rec.update(status=status, error=json.dumps(err)[:500])
+            return self._json(status, data)
         data["model"] = model
         for choice in data.get("choices", []):
             msg = choice.get("message") or {}
@@ -140,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
         rec["usage"] = data.get("usage")
         self._json(200, data)
 
-    def _stream(self, resp, model, rec, t0):
+    def _stream(self, resp, model, rec, t0, send_usage):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
@@ -166,6 +201,8 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             usage = chunk.get("usage") or usage
             chunk["model"] = model
+            if not chunk.get("choices") and not send_usage:
+                continue  # the usage chunk, which this client did not ask for
             useful = bool(chunk.get("usage"))
             for choice in chunk.get("choices", []):
                 delta = choice.get("delta") or {}
@@ -208,8 +245,11 @@ def check(base, model):
         try:
             c = http.client.HTTPConnection(host, timeout=5)
             c.request("GET", "/health")
-            if c.getresponse().status == 200:
+            status = c.getresponse().status
+            if status == 200:
                 break
+            if status == 500:
+                sys.exit("the backend failed to load the model; see its log")
         except OSError:
             pass
         if time.monotonic() - t > 600:
