@@ -59,7 +59,7 @@ class Omlx:
         return os.path.join(home, "omlx")
 
     @classmethod
-    def log(cls, home):
+    def server_log(cls, home):
         return os.path.join(cls.base(home), "logs", "server.log")
 
     @staticmethod
@@ -82,12 +82,16 @@ class Omlx:
 
     @classmethod
     def env(cls, home, environ):
-        """The backend's environment: none of the user's OMLX_* variables,
-        which override its settings (OMLX_API_KEY would lock the gateway out,
-        OMLX_SSD_CACHE_DIR would move its cache out of reach of uninstall)."""
+        """The backend's environment. None of the user's OMLX_* variables,
+        which override its settings (OMLX_SSD_CACHE_DIR would move its cache
+        out of reach of uninstall). The API key serve makes for each start,
+        which the gateway sends: without one, oMLX lets any local process set
+        its key over loopback, locking the gateway out."""
         base = cls.base(home)
-        return {**{k: v for k, v in environ.items() if not k.startswith("OMLX_")},
-                "HOME": os.path.join(base, "home"), "TMPDIR": os.path.join(base, "tmp"), "HF_HUB_OFFLINE": "1"}
+        env = {k: v for k, v in environ.items() if not k.startswith("OMLX_") and k != "LOCAL_MODEL_BACKEND_KEY"}
+        if environ.get("LOCAL_MODEL_BACKEND_KEY"):
+            env["OMLX_API_KEY"] = environ["LOCAL_MODEL_BACKEND_KEY"]
+        return {**env, "HOME": os.path.join(base, "home"), "TMPDIR": os.path.join(base, "tmp"), "HF_HUB_OFFLINE": "1"}
 
     @classmethod
     def prepare(cls, home, name, model_settings):
@@ -96,11 +100,10 @@ class Omlx:
         base = cls.base(home)
         for d in ("home", "tmp"):
             os.makedirs(os.path.join(base, d), exist_ok=True)
+        os.chmod(base, 0o700)  # oMLX saves the API key into settings.json
         # server_aliases set: oMLX skips its reverse-DNS lookup of this host.
         write_json(os.path.join(base, "settings.json"), {
-            "version": "1.0",
-            "server": {"server_aliases": ["127.0.0.1", "localhost"]},
-            "huggingface": {"hf_cache_enabled": False}})
+            "version": "1.0", "server": {"server_aliases": ["127.0.0.1", "localhost"]}})
         write_json(os.path.join(base, "model_settings.json"), {
             "version": 3,
             "models": {name: {**model_settings, "is_pinned": True, "is_default": True}}})
@@ -155,8 +158,10 @@ def load_model(path):
         if not isinstance(val, list) or not all(isinstance(x, str) and x for x in val):
             raise ConfigError(f"{path}: {key} must be a list of non-empty strings")
     for a in args:
-        if a.split("=", 1)[0] in b.owned:
-            raise ConfigError(f"{path}: server_args must not set {a.split('=', 1)[0]}; the CLI sets {', '.join(b.owned)}")
+        flag = a.split("=", 1)[0]
+        # argparse also takes an unambiguous prefix (--base for --base-path).
+        if flag.startswith("--") and len(flag) > 2 and any(o.startswith(flag) for o in b.owned):
+            raise ConfigError(f"{path}: server_args must not set {flag}; the CLI sets {', '.join(b.owned)}")
     ms = m.setdefault("model_settings", {})
     if not isinstance(ms, dict):
         raise ConfigError(f"{path}: model_settings must be an object")
@@ -193,7 +198,7 @@ def info(here, home, name=""):
         installed = False
     return {"name": name, "backend": m["backend"], "weights": m["weights"],
             "model_settings": m["model_settings"], "server_args": m["server_args"],
-            "dir": d, "installed": installed, "platform": b.platform, "backend_log": b.log(home)}
+            "dir": d, "installed": installed, "platform": b.platform, "server_log": b.server_log(home)}
 
 
 def main():

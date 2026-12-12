@@ -8,11 +8,13 @@ request (no prompt or reply text). The backend parses the model's markup into
 reasoning_content, content and tool_calls; replies pass through, with
 reasoning_content copied to reasoning for clients that read that name.
 Each line carries Pi's session id (x-session-id, which Pi sends to OpenRouter)
-so overlapping runs can tell their requests apart. Stdlib only."""
+so overlapping runs can tell their requests apart. The backend's API key, if
+any, comes from $LOCAL_MODEL_BACKEND_KEY, not argv. Stdlib only."""
 import argparse
 import errno
 import http.client
 import json
+import os
 import re
 import sys
 import threading
@@ -22,6 +24,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 SESSION = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 DROP = ("provider", "transforms", "models", "route", "usage", "plugins")
+# The backend's error types, for an error it can send only in a 200 body.
+ERROR_STATUS = {"invalid_request_error": 400, "authentication_error": 401,
+                "not_found_error": 404, "rate_limit_error": 429}
 
 
 def rewrite(body, model):
@@ -52,7 +57,7 @@ def backend_health(upstream):
     model; when that load fails it only logs it and answers 200 with nothing
     loaded, so the reply's loaded_count tells the two apart."""
     try:
-        c = http.client.HTTPConnection(*upstream, timeout=5)
+        c = http.client.HTTPConnection(*upstream, timeout=3)  # under `model`'s curl -m 10
         c.request("GET", "/health")
         r = c.getresponse()
         body = r.read()
@@ -70,6 +75,7 @@ def backend_health(upstream):
 class Handler(BaseHTTPRequestHandler):
     upstream = ("127.0.0.1", 8091)
     model_name = None  # the backend's name for the model it serves
+    backend_key = ""
     log_file = None
 
     def log_message(self, *a):
@@ -120,8 +126,10 @@ class Handler(BaseHTTPRequestHandler):
             rec["session"] = session
         try:
             conn = http.client.HTTPConnection(*self.upstream, timeout=1800)
-            conn.request("POST", "/v1/chat/completions", json.dumps(body),
-                         {"Content-Type": "application/json"})
+            headers = {"Content-Type": "application/json"}
+            if self.backend_key:
+                headers["Authorization"] = "Bearer " + self.backend_key
+            conn.request("POST", "/v1/chat/completions", json.dumps(body), headers)
             resp = conn.getresponse()
         except OSError as e:
             rec.update(status=502, error=str(e))
@@ -141,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
             if stream:
                 self._stream(resp, model, rec, t0, send_usage)
             else:
-                self._whole(resp, model, rec, t0)
+                self._whole(resp, model, rec)
         except (BrokenPipeError, ConnectionResetError):
             rec["error"] = "client disconnected"
         except ValueError as e:  # not JSON
@@ -151,15 +159,14 @@ class Handler(BaseHTTPRequestHandler):
         rec["ms"] = round((time.monotonic() - t0) * 1000)
         self._record(rec)
 
-    def _whole(self, resp, model, rec, t0):
+    def _whole(self, resp, model, rec):
         # A slow reply comes as 200 with spaces sent ahead of the JSON (keepalive);
         # an error found after that is in the body, not the status.
         data = json.loads(resp.read())
         if "error" in data:
             # Too late for the backend to set the status; set it here.
             err = data["error"]
-            code = err.get("code") if isinstance(err, dict) else None
-            status = code if isinstance(code, int) and 400 <= code < 600 else 500
+            status = ERROR_STATUS.get(err.get("type") if isinstance(err, dict) else None, 500)
             rec.update(status=status, error=json.dumps(err)[:500])
             return self._json(status, data)
         data["model"] = model
@@ -238,7 +245,7 @@ def check(base, model):
     tool = {"type": "function", "function": {
         "name": "get_weather", "description": "Current weather for a city.",
         "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}
-    t, host = time.monotonic(), base.split("//")[1]
+    t, host, said = time.monotonic(), base.split("//")[1], False
     while True:
         try:
             c = http.client.HTTPConnection(host, timeout=5)
@@ -248,6 +255,9 @@ def check(base, model):
                 break
             if status == 500:
                 sys.exit("the backend failed to load the model; see its log")
+            if not said:
+                print("waiting for the model to load", flush=True)
+                said = True
         except OSError:
             pass
         if time.monotonic() - t > 600:
@@ -297,6 +307,7 @@ def main():
         return check(a.check, a.model_name)
     uh, up = a.upstream.rsplit(":", 1)
     Handler.upstream, Handler.log_file, Handler.model_name = (uh, int(up)), a.log, a.model_name
+    Handler.backend_key = os.environ.get("LOCAL_MODEL_BACKEND_KEY", "")
     first, *rest = [(h, int(p)) for h, p in (x.rsplit(":", 1) for x in a.listen or ["127.0.0.1:8090"])]
     for addr in rest:
         threading.Thread(target=serve, args=(addr, a.upstream), daemon=True).start()

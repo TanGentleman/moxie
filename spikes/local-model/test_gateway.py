@@ -41,6 +41,7 @@ class Fake(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         Fake.seen.append(body)
+        Fake.auth = self.headers.get("Authorization")
         tools = bool(body.get("tools"))
         self.send_response(200)
         if not body.get("stream"):
@@ -51,7 +52,11 @@ class Fake(BaseHTTPRequestHandler):
             data = {"model": body["model"], "usage": USAGE,
                     "choices": [{"index": 0, "message": msg, "finish_reason": "tool_calls" if tools else "stop"}]}
             if body.get("messages") == ["fail"]:
-                data = {"error": {"message": "out of memory", "type": "server_error"}}
+                data = {"error": {"message": "out of memory", "type": "server_error", "param": None, "code": None}}
+            if body.get("messages") == ["prefill"]:  # oMLX's memory-guard refusal, after keepalives
+                data = {"type": "error", "error": {"message": "prompt too large", "type": "invalid_request_error",
+                                                   "param": None, "code": "prefill_memory_exceeded",
+                                                   "omlx_code": "prefill_memory_exceeded"}}
             # oMLX sends spaces ahead of a slow reply's JSON.
             raw = b"  " + json.dumps(data).encode()
             if body.get("messages") == ["garbage"]:
@@ -65,6 +70,7 @@ class Fake(BaseHTTPRequestHandler):
             self.wfile.write(b"data: " + json.dumps(obj).encode() + b"\n\n")
 
         send(keepalive(body["model"]))
+        send(chunk({"role": "assistant"}))  # oMLX's first chunk carries only the role
         if body.get("messages") == ["fail"]:
             send({"error": {"message": "boom", "type": "server_error"}})
             self.wfile.write(b"data: [DONE]\n\n")
@@ -94,7 +100,7 @@ class T(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         handler = type("H", (gateway.Handler,), {"upstream": ("127.0.0.1", serve(Fake)),
-                                                 "model_name": "inkling-2-mini"})
+                                                 "model_name": "inkling-2-mini", "backend_key": "k1"})
         cls.handler, cls.port = handler, serve(handler)
 
     def post(self, path, body, headers=None):
@@ -149,6 +155,7 @@ class T(unittest.TestCase):
         for k in ("provider", "reasoning", "chat_template_kwargs", "stream_options"):
             self.assertNotIn(k, up)
         self.assertEqual(up["model"], "inkling-2-mini")
+        self.assertEqual(Fake.auth, "Bearer k1")
 
     def test_effort(self):
         for body, want in (({"reasoning_effort": "high"}, "high"), ({"reasoning": {"effort": "none"}}, "none"),
@@ -195,6 +202,9 @@ class T(unittest.TestCase):
         r = self.post("/v1/chat/completions", {"messages": ["fail"]})
         self.assertEqual(r.status, 500)
         self.assertEqual(json.loads(r.read())["error"]["message"], "out of memory")
+        r = self.post("/v1/chat/completions", {"messages": ["prefill"]})
+        self.assertEqual(r.status, 400)  # its type, not its string code, gives the status
+        self.assertEqual(json.loads(r.read())["error"]["code"], "prefill_memory_exceeded")
         r = self.post("/v1/chat/completions", {"messages": ["garbage"]})
         self.assertEqual(r.status, 502)
         self.assertIn("backend reply", json.loads(r.read())["error"]["message"])

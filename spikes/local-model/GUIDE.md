@@ -43,8 +43,8 @@ Each start writes oMLX's `settings.json` and `model_settings.json` fresh in
 `$LOCAL_MODEL_HOME/omlx`, from `models/<name>.json`, and pins the model, so
 oMLX loads it before `serve` prints "ready". oMLX runs with `--headless` (no
 web UI) and `--no-hf-cache` (it sees only `$LOCAL_MODEL_HOME/models`), with
-HOME and TMPDIR inside `omlx/`. It logs to `omlx/logs/server.log`;
-`logs/backend.log` has its console output.
+HOME and TMPDIR inside `omlx/`. It logs to `omlx/logs/server.log` (`status`
+shows it as `server_log`); `logs/backend.log` has its console output.
 
 Ctrl-C, closing the tab, or `kill` stops the backend and returns only after it
 has exited (KILL after 60 s). Without `--containers` it listens only on
@@ -85,7 +85,7 @@ $S/eval.sh $S/evals/fix-add.json
 
 Needs `model serve --containers` running. Each task runs
 `pi-container/run.sh --egress offline --model-url http://gateway:8090 --image min --instance eval pi --mode json -p ...`
-in a fresh folder, `~/.local/share/local-model/evals/<time>-<id>/work`, that
+in a fresh folder, `$LOCAL_MODEL_HOME/evals/<time>-<id>/work`, that
 holds only the task's files; then `eval.py` checks the files Pi left. It never
 runs anything Pi wrote. Each run folder has `pi.jsonl`, `pi.log` and
 `result.json`; `requests` there are the gateway log lines with Pi's session id.
@@ -119,8 +119,8 @@ through a symlink. Checks: `file_equals` (ignores surrounding whitespace),
 - `server_args` go to `omlx serve` as they are (`omlx serve --help`), after the
   flags the CLI owns (`--model-dir`, `--base-path`, `--host`, `--port`,
   `--api-key`, `--hf-cache`, `--no-hf-cache`, `--headless`, `--mcp-config`).
-- Edit either here, then restart `serve`; oMLX keeps nothing from an earlier
-  start.
+- Edit either here, then restart `serve`; oMLX keeps no settings from an
+  earlier start.
 - oMLX parses the model's markup itself (tool calls, reasoning), so the
   gateway passes replies through.
 
@@ -149,8 +149,10 @@ shader cache: oMLX's `~/.omlx` and temp files go to the HOME and TMPDIR that
 
 - The gateway listens on loopback and, with `--containers`, the container
   network's host address, not your LAN. It serves only the model.
-- oMLX listens on loopback only (`127.0.0.1:8091`), without its web UI. With no
-  API key on a loopback bind, its inference API is open to local processes;
-  its admin API still needs a login.
+- oMLX listens on loopback only (`127.0.0.1:8091`), without its web UI, and
+  requires an API key that `serve` makes for each start and hands to oMLX and
+  the gateway in their environment, never argv. (Without a key, any local
+  process could set one and lock the gateway out.) oMLX saves the key in
+  `omlx/settings.json`; `omlx/` is mode 700.
 - Offline, `pi-proxy` sends a placeholder key; the gateway reads and logs no key.
 - Request logs hold timings and token counts, not prompts or replies.

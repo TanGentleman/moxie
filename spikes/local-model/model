@@ -4,7 +4,7 @@
 #   model install                   uv sync, then asks before downloading the weights
 #   model uninstall [--keep-model]  remove what install and serve made
 #   model serve [--containers]      serve in this terminal; Ctrl-C or closing it unloads the model
-#   model status [--json]           up, loading, failed or down; model, url, model_url
+#   model status [--json]           state (up, loading, failed or down), model, backend, url, model_url
 #   model check                     one tool call and one stream through the gateway
 # --containers also listens on the Apple container network, for
 #   pi-container/run.sh --egress offline --model-url http://gateway:8090
@@ -21,7 +21,7 @@ containers_flag() { # args; prints 1 for --containers, 0 for none
   esac
 }
 probe() { # host [port]; up, loading, failed or down, from the gateway's (or backend's) /health
-  case $(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$1:${2:-$port}/health" 2>/dev/null) in
+  case $(curl -s -m 10 -o /dev/null -w '%{http_code}' "http://$1:${2:-$port}/health" 2>/dev/null) in
     200) echo up ;;
     503) echo loading ;;
     500) echo failed ;;
@@ -29,6 +29,11 @@ probe() { # host [port]; up, loading, failed or down, from the gateway's (or bac
   esac
 }
 state() { probe 127.0.0.1; }
+not_serving() { # what; dies while the gateway or anything on the backend port answers
+  [ "$(state)" = down ] || die "a server is running on 127.0.0.1:$port; stop it with Ctrl-C in its terminal, then $1"
+  [ "$(probe 127.0.0.1 "$backend_port")" = down ] ||
+    die "something answers on 127.0.0.1:$backend_port (LOCAL_MODEL_BACKEND_PORT); stop it, then $1"
+}
 need_jq() { command -v jq >/dev/null || die "needs jq"; }
 
 cmd_install() {
@@ -41,6 +46,7 @@ cmd_install() {
   [ "$(uname -s)/$(uname -m)" = "$plat" ] || die "backend $(jq -r .backend <<<"$info") needs $plat"
   mkdir -p "$home"
   [ -f "$marker" ] || [ -z "$(ls -A "$home")" ] || die "$home exists and was not made by model install"
+  not_serving "install again"
   printf 'created by tan-toolchains spikes/local-model\n' > "$marker"
   mkdir -p "$home/logs"
 
@@ -68,7 +74,6 @@ cmd_install() {
   echo "Installed in $home ($(du -sh "$home" | cut -f1)). Next: $cli serve --containers"
 }
 
-
 cmd_uninstall() {
   local keep=0 f items=()
   case $# in 0) ;; 1) [ "$1" = --keep-model ] || usage; keep=1 ;; *) usage ;; esac
@@ -76,9 +81,9 @@ cmd_uninstall() {
   case $(cd "$home" && pwd -P) in /|"$(cd "$HOME" && pwd -P)") die "refusing to delete $home" ;; esac
   [ -f "$marker" ] || die "$home has no $(basename "$marker"); not deleting anything"
   need_jq
-  [ "$(state)" = down ] || die "a server is running; stop it with Ctrl-C in its terminal"
-  [ "$(probe 127.0.0.1 "$backend_port")" = down ] || die "a backend still answers on 127.0.0.1:$backend_port; stop it first"
-  for f in venv python uv-cache hf logs evals omlx models; do
+  not_serving "uninstall"
+  # run/ holds pid files from installs before Nov 2026.
+  for f in venv python uv-cache hf logs run evals omlx models; do
     if [ "$f" = models ] && [ "$keep" = 1 ]; then continue; fi
     if [ -e "$home/$f" ]; then items+=("$home/$f"); fi
   done
@@ -96,24 +101,24 @@ cmd_uninstall() {
   echo "removed. Not touched: uv itself, and macOS's own Metal shader cache."
 }
 
-
 status_json() {
-  local st gw="" model="" backend="" model_url="" info
+  local st gw="" model="" backend="" model_url="" server_log="" info
   st=$(state)
   if [ "$st" != down ] && gw=$( (container_gateway) 2>/dev/null ) && [ "$(probe "$gw")" != down ]; then
     model_url="http://gateway:$port"
   fi
   if info=$(model_info 2>/dev/null); then
-    model=$(jq -r .name <<<"$info"); backend=$(jq -r .backend <<<"$info")
+    model=$(jq -r .name <<<"$info"); backend=$(jq -r .backend <<<"$info"); server_log=$(jq -r .server_log <<<"$info")
   fi
   jq -n --arg state "$st" --arg model "$model" --arg backend "$backend" --argjson port "$port" \
-    --arg model_url "$model_url" --arg home "$home" \
+    --arg model_url "$model_url" --arg home "$home" --arg server_log "$server_log" \
     '{v: 1, state: $state,
       model: (if $model == "" then null else $model end),
       backend: (if $backend == "" then null else $backend end),
       url: "http://127.0.0.1:\($port)/v1",
       model_url: (if $model_url == "" then null else $model_url end),
-      home: $home, log: "\($home)/logs/backend.log"}'
+      home: $home, log: "\($home)/logs/backend.log",
+      server_log: (if $server_log == "" then null else $server_log end)}'
 }
 
 status_text() {
@@ -124,7 +129,8 @@ status_text() {
     (if .model_url then "model_url  \(.model_url)  (pi-container/run.sh --egress offline --model-url \(.model_url))"
      elif .state != "down" then "model_url  none: not on the container network; restart it with: \($cli) serve --containers"
      else empty end),
-    "log        \(.log)"'
+    "log        \(.log)",
+    (if .server_log then "server_log \(.server_log)" else empty end)'
 }
 
 cmd_status() {
@@ -142,6 +148,7 @@ cmd_check() {
   [ -x "$venv/bin/python" ] || die "run install first: $cli install"
   local info
   info=$(model_info) || exit 1
+  [ "$(state)" != down ] || die "nothing serves on 127.0.0.1:$port; start it in another terminal: $cli serve"
   exec "$venv/bin/python" "$spike_dir/gateway.py" --check "http://127.0.0.1:$port" \
     --model-name "$(jq -r .name <<<"$info")"
 }
@@ -165,18 +172,24 @@ stop_children() {
 }
 
 cmd_serve() {
-  local containers info name backend listen blog waited=0 ready=0
+  local containers info name backend listen slog slog_lines waited=0 ready=0
   containers=$(containers_flag "$@")
   need_jq
   [ -x "$venv/bin/python" ] || die "run install first: $cli install"
   info=$(model_info) || exit 1
   name=$(jq -r .name <<<"$info"); backend=$(jq -r .backend <<<"$info")
   [ "$(jq -r .installed <<<"$info")" = true ] || die "weights for $name missing; run: $cli install"
-  [ "$(state)" = down ] || die "already serving on 127.0.0.1:$port, in another terminal; stop it there with Ctrl-C"
-  [ "$(probe 127.0.0.1 "$backend_port")" = down ] || die "something already answers on 127.0.0.1:$backend_port (LOCAL_MODEL_BACKEND_PORT); stop it first"
+  not_serving "serve again"
   listen=(--listen "127.0.0.1:$port")
   if [ "$containers" = 1 ]; then listen+=(--listen "$(container_gateway):$port"); fi
   mkdir -p "$home/logs"
+
+  slog=$(jq -r .server_log <<<"$info")
+  slog_lines=$(wc -l <"$slog" 2>/dev/null || echo 0)
+  # A new key each start, in the environment only: config.py hands it to the
+  # backend as its API key, and the gateway sends it.
+  LOCAL_MODEL_BACKEND_KEY=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  export LOCAL_MODEL_BACKEND_KEY
 
   trap stop_children EXIT
   trap 'exit 130' INT TERM HUP
@@ -194,9 +207,9 @@ cmd_serve() {
           ready=1
           echo "ready after ${waited}s on http://127.0.0.1:$port/v1$([ "$containers" = 1 ] && echo ", model_url http://gateway:$port"). Ctrl-C here unloads the model." ;;
         failed)
-          blog=$(jq -r .backend_log <<<"$info")
-          echo "--- errors in $blog" >&2; grep -E 'ERROR|Error' "$blog" 2>/dev/null | tail -n 15 >&2 || true
-          die "the backend could not load $name (errors above); stopped" ;;
+          echo "--- warnings and errors from this start in $slog" >&2
+          tail -n "+$((slog_lines + 1))" "$slog" 2>/dev/null | grep -E 'WARNING|ERROR|Skipping' | tail -n 15 >&2 || true
+          die "the backend could not load $name; stopped" ;;
       esac
     fi
     sleep 1; waited=$((waited + 1))

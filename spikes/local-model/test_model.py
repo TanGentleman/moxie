@@ -37,7 +37,9 @@ for n in ("settings.json", "model_settings.json"):
 with open(os.path.join(home, "backend.argv"), "w") as f:
     json.dump({"argv": sys.argv[1:], "offline": os.environ.get("HF_HUB_OFFLINE"), "pid": os.getpid(),
                "home": os.environ.get("HOME"), "tmp": os.environ.get("TMPDIR"), "files": files,
-               "omlx_env": sorted(k for k in os.environ if k.startswith("OMLX_"))}, f)
+               "omlx_env": {k: v for k, v in os.environ.items() if k.startswith("OMLX_")},
+               "local_key": os.environ.get("LOCAL_MODEL_BACKEND_KEY"),
+               "mode": oct(os.stat(base).st_mode & 0o777)}, f)
 if os.environ.get("FAKE_FAIL"):
     sys.exit("fake backend: failing on purpose")
 port = int(sys.argv[sys.argv.index("--port") + 1])
@@ -75,7 +77,7 @@ a = sys.argv[1:]
 if "--check" in a:
     print("fake check", " ".join(a)); sys.exit(0)
 with open(os.path.join(os.environ["LOCAL_MODEL_HOME"], "gateway.argv"), "w") as f:
-    json.dump(a, f)
+    json.dump({{"argv": a, "key": os.environ.get("LOCAL_MODEL_BACKEND_KEY")}}, f)
 host, port = a[a.index("--listen") + 1].rsplit(":", 1)
 uh, up = a[a.index("--upstream") + 1].rsplit(":", 1)
 class H(BaseHTTPRequestHandler):
@@ -194,7 +196,7 @@ class CLI(unittest.TestCase):
         self.wait_up(p)
         s = self.status()
         self.assertEqual((s["url"], s["model_url"]), (f"http://127.0.0.1:{self.port}/v1", None))
-        self.assertIn("in another terminal", self.fails("serve"))
+        self.assertIn("a server is running on", self.fails("serve"))
         self.assertIn("a server is running", self.fails("uninstall"))
         backend = self.backend_pid()
         p.send_signal(signal.SIGINT)
@@ -231,9 +233,10 @@ class CLI(unittest.TestCase):
                                      "--no-hf-cache", "--headless", *m["server_args"]])
         self.assertEqual(b["files"]["model_settings.json"], {"version": 3, "models": {
             NAME: {**m["model_settings"], "is_pinned": True, "is_default": True}}})
-        self.assertEqual(b["files"]["settings.json"]["huggingface"], {"hf_cache_enabled": False})
-        self.assertTrue(b["files"]["settings.json"]["server"]["server_aliases"])
-        g = self.argv("gateway")
+        self.assertEqual(b["files"]["settings.json"], {
+            "version": "1.0", "server": {"server_aliases": ["127.0.0.1", "localhost"]}})
+        self.assertEqual(b["mode"], "0o700")  # oMLX saves the API key in it
+        g = self.argv("gateway")["argv"]
         for flag, val in (("--model-name", NAME),
                           ("--listen", f"127.0.0.1:{self.port}")):
             self.assertEqual(g[g.index(flag) + 1], val)
@@ -251,7 +254,7 @@ class CLI(unittest.TestCase):
         self.env["PATH"] = f"{self.fake_container}:{self.env['PATH']}"
         self.wait_up(self.serve("--containers"))
         self.assertEqual(self.status()["model_url"], f"http://gateway:{self.port}")
-        g = self.argv("gateway")
+        g = self.argv("gateway")["argv"]
         self.assertEqual([g[i + 1] for i, x in enumerate(g) if x == "--listen"], [f"127.0.0.1:{self.port}"] * 2)
         self.assertIn(f"--egress offline --model-url http://gateway:{self.port}", self.ok("status").stdout)
 
@@ -277,15 +280,39 @@ class CLI(unittest.TestCase):
         self.assertFalse(running(self.backend_pid()))
         self.assertEqual(self.status()["state"], "down")
 
-    def test_users_omlx_variables_stay_out(self):
-        self.wait_up(self.serve(OMLX_API_KEY="k", OMLX_SSD_CACHE_DIR="/elsewhere"))
-        self.assertEqual(self.argv("backend")["omlx_env"], [])
+    def test_failed_load_shows_only_this_starts_lines(self):
+        slog = os.path.join(self.home, "omlx", "logs", "server.log")
+        write(slog, "ERROR - stale error from an earlier start\n")
+        self.assertEqual(self.status()["server_log"], slog)
+        p = self.serve(FAKE_LOAD_FAIL="1")
+        out, _ = p.communicate(timeout=30)
+        self.assertIn("Failed to preload pinned model x", out)
+        self.assertNotIn("stale error", out)
+
+    def test_backend_key_and_the_users_omlx_variables(self):
+        keys = []
+        for _ in range(2):
+            p = self.serve(OMLX_API_KEY="k", OMLX_SSD_CACHE_DIR="/elsewhere")
+            self.wait_up(p)
+            b, g = self.argv("backend"), self.argv("gateway")
+            # A fresh key each start, the same one to both, never in argv.
+            self.assertEqual(list(b["omlx_env"]), ["OMLX_API_KEY"])
+            key = b["omlx_env"]["OMLX_API_KEY"]
+            self.assertRegex(key, r"^[0-9a-f]{32}$")
+            self.assertEqual((g["key"], b["local_key"]), (key, None))
+            self.assertNotIn(key, " ".join(b["argv"] + g["argv"]))
+            keys.append(key)
+            p.send_signal(signal.SIGINT)
+            p.communicate(timeout=30)
+        self.assertNotEqual(*keys)
 
     def test_missing_weights(self):
         os.remove(os.path.join(self.home, "models", NAME, ".complete"))
         self.assertIn("weights for inkling-2-mini missing", self.fails("serve"))
 
     def test_check_and_usage(self):
+        self.assertIn("nothing serves on", self.fails("check"))
+        self.wait_up(self.serve())
         out = self.ok("check").stdout
         self.assertIn(f"--check http://127.0.0.1:{self.port} --model-name {NAME}", out)
         for args in ((), ("bogus",), ("up",), ("down",), ("status", "--yaml"), ("serve", "x"),
@@ -303,6 +330,70 @@ class CLI(unittest.TestCase):
     @unittest.skipIf(sys.platform == "darwin", "the platform check passes on a Mac")
     def test_install_refuses_other_platforms(self):
         self.assertIn("needs Darwin/arm64", self.fails("install"))
+
+    def fake_install_tools(self, hf_fails=False):
+        """uname says Darwin/arm64; uv and the venv's hf record their arguments."""
+        bin_dir = os.path.join(self.dir, "install-bin")
+        write(os.path.join(bin_dir, "uname"),
+              '#!/bin/sh\ncase $1 in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 1 ;; esac\n', 0o755)
+        write(os.path.join(bin_dir, "uv"),
+              f'#!/bin/sh\necho "$PWD $*" >> "$LOCAL_MODEL_HOME/uv.calls"\n', 0o755)
+        write(os.path.join(self.home, "venv", "bin", "hf"), f"""#!{sys.executable}
+import json, os, sys
+a = sys.argv[1:]
+with open(os.path.join(os.environ["LOCAL_MODEL_HOME"], "hf.argv"), "w") as f:
+    json.dump(a, f)
+d = a[a.index("--local-dir") + 1]
+with open(os.path.join(d, "model.safetensors"), "w") as f:
+    f.write("w")
+sys.exit({1 if hf_fails else 0})
+""", 0o755)
+        self.env["PATH"] = f"{bin_dir}:{self.env['PATH']}"
+
+    def test_install_downloads_the_pinned_weights(self):
+        self.fake_install_tools()
+        d = os.path.join(self.home, "models", NAME)
+        shutil.rmtree(d)
+        write(os.path.join(d, "stale.bin"), "from an older revision")
+        m = config.load_model(os.path.join(HERE, "models", NAME + ".json"))
+        code, out = self.answered("n", "install")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Skipped", out)
+        self.assertFalse(os.path.exists(os.path.join(d, ".complete")))
+        code, out = self.answered("y", "install")
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.home, "hf.argv")) as f:
+            argv = json.load(f)
+        w = m["weights"]
+        self.assertEqual(argv[:6], ["download", w["repo"], "--revision", w["revision"], "--local-dir", d])
+        self.assertEqual(argv[6:], [x for p in w["exclude"] for x in ("--exclude", p)])
+        self.assertEqual(sorted(os.listdir(d)), [".complete", "model.safetensors"])
+        with open(os.path.join(d, ".complete")) as f:
+            self.assertEqual(f.read().strip(), w["revision"])
+        with open(os.path.join(self.home, "uv.calls")) as f:
+            self.assertEqual(f.read().splitlines(), [f"{HERE} sync --frozen"] * 2)
+        os.remove(os.path.join(self.home, "hf.argv"))
+        code, out = self.answered("y", "install")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"already at {w['revision']}", out)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "hf.argv")))
+
+    def test_install_failed_download_is_not_complete(self):
+        self.fake_install_tools(hf_fails=True)
+        os.remove(os.path.join(self.home, "models", NAME, ".complete"))
+        code, out = self.answered("y", "install")
+        self.assertNotEqual(code, 0, out)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "models", NAME, ".complete")))
+        self.assertIn("weights for inkling-2-mini missing", self.fails("serve"))
+
+    def test_install_refusals(self):
+        self.fake_install_tools()
+        os.remove(os.path.join(self.home, ".local-model-spike"))
+        self.assertIn("was not made by model install", self.fails("install"))
+        write(os.path.join(self.home, ".local-model-spike"), "")
+        self.wait_up(self.serve())
+        self.assertIn("a server is running on", self.fails("install"))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "uv.calls")))
 
     def test_uninstall_refuses_foreign_homes(self):
         os.remove(os.path.join(self.home, ".local-model-spike"))
@@ -383,7 +474,8 @@ class CLI(unittest.TestCase):
             with c:
                 c.sendall(b"HTTP/1.0 200 OK\r\n\r\n")
         threading.Thread(target=answer, daemon=True).start()
-        self.assertIn("a backend still answers", self.fails("uninstall"))
+        self.assertIn(f"something answers on 127.0.0.1:{self.env['LOCAL_MODEL_BACKEND_PORT']}",
+                      self.fails("uninstall"))
         self.assertTrue(os.path.isdir(os.path.join(self.home, "venv")))
 
 
@@ -410,8 +502,7 @@ class Config(unittest.TestCase):
 
     def test_refused(self):
         w = self.good["weights"]
-        for bad, why in (({"v": 2}, "v must be 1"), ({"backend": "vllm"}, "backend must be"),
-                         ({"backend": "vllm"}, r"backend must be one of \['omlx'\]"),
+        for bad, why in (({"v": 2}, "v must be 1"), ({"backend": "vllm"}, r"backend must be one of \['omlx'\]"),
                          ({"extra": 1}, "unknown keys"),
                          ({"weights": {**w, "revision": "main"}}, "40-hex"),
                          ({"weights": {**w, "repo": "x"}}, "ORG/NAME"),
@@ -421,6 +512,8 @@ class Config(unittest.TestCase):
                          ({"server_args": ["--base-path", "/x"]}, "must not set --base-path"),
                          ({"server_args": ["--api-key", "k"]}, "must not set --api-key"),
                          ({"server_args": ["--hf-cache"]}, "must not set --hf-cache"),
+                         ({"server_args": ["--base", "/x"]}, "must not set --base"),  # argparse prefixes
+                         ({"server_args": ["--api=k"]}, "must not set --api"),
                          ({"model_settings": []}, "model_settings must be an object"),
                          ({"model_settings": {"is_pinned": False}}, "must not set is_pinned")):
             with self.subTest(why), self.assertRaisesRegex(config.ConfigError, why):
