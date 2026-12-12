@@ -94,7 +94,7 @@ class T(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         handler = type("H", (gateway.Handler,), {"upstream": ("127.0.0.1", serve(Fake)),
-                                                 "upstream_model": "inkling-2-mini", "model_name": "m1"})
+                                                 "model_name": "inkling-2-mini"})
         cls.handler, cls.port = handler, serve(handler)
 
     def post(self, path, body, headers=None):
@@ -207,12 +207,12 @@ class T(unittest.TestCase):
             body = json.loads(r.read())
             self.assertEqual(r.status, code, p)
             if p.endswith("models"):
-                self.assertEqual(body["data"][0]["id"], "m1")
+                self.assertEqual(body["data"][0]["id"], "inkling-2-mini")
 
     def check(self, port):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as e:
-            gateway.check(f"http://127.0.0.1:{port}", "m1")
+            gateway.check(f"http://127.0.0.1:{port}", "inkling-2-mini")
         return e.exception.code, out.getvalue()
 
     def test_check(self):

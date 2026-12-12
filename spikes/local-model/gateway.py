@@ -24,7 +24,7 @@ SESSION = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 DROP = ("provider", "transforms", "models", "route", "usage", "plugins")
 
 
-def rewrite(body, upstream_model):
+def rewrite(body, model):
     effort = body.pop("reasoning_effort", None)
     reasoning = body.pop("reasoning", None)
     if isinstance(reasoning, dict):
@@ -33,8 +33,7 @@ def rewrite(body, upstream_model):
         body.pop(k, None)
     if effort in EFFORTS:
         body["reasoning_effort"] = effort
-    if upstream_model:
-        body["model"] = upstream_model
+    body["model"] = model
     return effort
 
 
@@ -70,8 +69,7 @@ def backend_health(upstream):
 
 class Handler(BaseHTTPRequestHandler):
     upstream = ("127.0.0.1", 8091)
-    upstream_model = None  # the backend's name for the model it serves
-    model_name = "local"
+    model_name = None  # the backend's name for the model it serves
     log_file = None
 
     def log_message(self, *a):
@@ -114,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
         model = body.get("model") or self.model_name
         stream = bool(body.get("stream"))
         rec = {"ts": time.time(), "model": model, "stream": stream,
-               "effort": rewrite(body, self.upstream_model), "messages": len(body.get("messages", [])),
+               "effort": rewrite(body, self.model_name), "messages": len(body.get("messages", [])),
                "tools": len(body.get("tools") or [])}
         send_usage = want_usage(body)
         session = self.headers.get("x-session-id", "")
@@ -291,16 +289,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--listen", action="append", help="HOST:PORT, repeatable (default 127.0.0.1:8090)")
     ap.add_argument("--upstream", default="127.0.0.1:8091", help="the backend, HOST:PORT")
-    ap.add_argument("--upstream-model", help="model name to send the backend")
-    ap.add_argument("--model-name", default="local", help="name in /v1/models and replies")
+    ap.add_argument("--model-name", required=True, help="the model the backend serves; in /v1/models")
     ap.add_argument("--log")
     ap.add_argument("--check", metavar="URL")
     a = ap.parse_args()
     if a.check:
         return check(a.check, a.model_name)
     uh, up = a.upstream.rsplit(":", 1)
-    Handler.upstream, Handler.log_file = (uh, int(up)), a.log
-    Handler.upstream_model, Handler.model_name = a.upstream_model, a.model_name
+    Handler.upstream, Handler.log_file, Handler.model_name = (uh, int(up)), a.log, a.model_name
     first, *rest = [(h, int(p)) for h, p in (x.rsplit(":", 1) for x in a.listen or ["127.0.0.1:8090"])]
     for addr in rest:
         threading.Thread(target=serve, args=(addr, a.upstream), daemon=True).start()

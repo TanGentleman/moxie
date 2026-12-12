@@ -2,7 +2,7 @@
 # model: a local OpenAI-compatible model server. What it serves, and the
 # backend's flags, come from models/<name>.json (GUIDE.md).
 #   model install                   uv sync, then asks before downloading the weights
-#   model uninstall [--keep-model]  remove what install made
+#   model uninstall [--keep-model]  remove what install and serve made
 #   model serve [--containers]      serve in this terminal; Ctrl-C or closing it unloads the model
 #   model status [--json]           up, loading, failed or down; model, url, model_url
 #   model check                     one tool call and one stream through the gateway
@@ -40,9 +40,7 @@ cmd_install() {
   plat=$(jq -r .platform <<<"$info")
   [ "$(uname -s)/$(uname -m)" = "$plat" ] || die "backend $(jq -r .backend <<<"$info") needs $plat"
   mkdir -p "$home"
-  # A home holding only models/ is weights moved in by hand (GUIDE.md, Migrate).
-  [ -f "$marker" ] || [ -z "$(ls -A "$home" | grep -vx models || true)" ] ||
-    die "$home exists and was not made by model install"
+  [ -f "$marker" ] || [ -z "$(ls -A "$home")" ] || die "$home exists and was not made by model install"
   printf 'created by tan-toolchains spikes/local-model\n' > "$marker"
   mkdir -p "$home/logs"
 
@@ -52,11 +50,6 @@ cmd_install() {
   name=$(jq -r .name <<<"$info"); dir=$(jq -r .dir <<<"$info")
   repo=$(jq -r .weights.repo <<<"$info"); rev=$(jq -r .weights.revision <<<"$info")
   echo "== 2/2 weights for $name"
-  old="$HOME/.local/share/$name/model" # where the first spike kept these weights
-  if [ "$(jq -r .installed <<<"$info")" != true ] && [ ! -e "$dir" ] && [ -f "$old/.complete" ] && [ "$(cat "$old/.complete")" = "$rev" ]; then
-    mkdir -p "$(dirname "$dir")" && mv "$old" "$dir" && echo "moved the weights from $old (no download)"
-    info=$(model_info) || exit 1
-  fi
   if [ "$(jq -r .installed <<<"$info")" = true ]; then
     echo "already at $rev"
   else
@@ -85,7 +78,7 @@ cmd_uninstall() {
   need_jq
   [ "$(state)" = down ] || die "a server is running; stop it with Ctrl-C in its terminal"
   [ "$(probe 127.0.0.1 "$backend_port")" = down ] || die "a backend still answers on 127.0.0.1:$backend_port; stop it first"
-  for f in venv python uv-cache hf logs run evals omlx models; do
+  for f in venv python uv-cache hf logs evals omlx models; do
     if [ "$f" = models ] && [ "$keep" = 1 ]; then continue; fi
     if [ -e "$home/$f" ]; then items+=("$home/$f"); fi
   done
@@ -191,7 +184,6 @@ cmd_serve() {
   pids+=($!)
   echo "backend $backend pid $! loading $name (log: $home/logs/backend.log)"
   "$venv/bin/python" "$spike_dir/gateway.py" "${listen[@]}" --upstream "127.0.0.1:$backend_port" \
-    --upstream-model "$(jq -r .upstream_model <<<"$info")" \
     --model-name "$name" --log "$home/logs/requests.jsonl" &
   pids+=($!)
   # macOS /bin/bash is 3.2, which has no wait -n.

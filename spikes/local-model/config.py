@@ -41,8 +41,8 @@ def write_json(path, obj):
 
 class Omlx:
     """`omlx serve` from the uv env (pyproject.toml). It discovers every model
-    folder under --model-dir and names each by its folder; the gateway asks
-    for the selected one. Its state (settings, logs, KV cache) lives under
+    folder under --model-dir and names each by its folder, which is the name
+    the gateway asks for. Its state (settings, logs, KV cache) lives under
     --base-path, and so do HOME and TMPDIR: oMLX writes ~/.omlx/bin and reads
     ~/.omlx/cluster whatever --base-path says, and MLX keeps compiled kernels
     in the temp folder, so uninstall finds all of it in one place."""
@@ -180,11 +180,8 @@ def selected(models_dir, name):
     return names[0]
 
 
-def info(here, home, user_home, name=""):
+def info(here, home, name=""):
     models = os.path.join(here, "models")
-    legacy = os.path.join(user_home, ".config", "local-model", "config.json")
-    if os.path.lexists(legacy):
-        raise ConfigError(f"{legacy} is no longer read; set LOCAL_MODEL=<name> instead, then delete the file")
     name = selected(models, name)
     m = load_model(os.path.join(models, name + ".json"))
     b = BACKENDS[m["backend"]]
@@ -196,8 +193,7 @@ def info(here, home, user_home, name=""):
         installed = False
     return {"name": name, "backend": m["backend"], "weights": m["weights"],
             "model_settings": m["model_settings"], "server_args": m["server_args"],
-            "dir": d, "installed": installed, "platform": b.platform, "backend_log": b.log(home),
-            "upstream_model": name}  # the backend names a model by its folder
+            "dir": d, "installed": installed, "platform": b.platform, "backend_log": b.log(home)}
 
 
 def main():
@@ -207,7 +203,7 @@ def main():
     if not home or len(sys.argv) < 2:
         sys.exit(usage)
     try:
-        i = info(here, home, os.environ["HOME"], os.environ.get("LOCAL_MODEL", ""))
+        i = info(here, home, os.environ.get("LOCAL_MODEL", ""))
     except ConfigError as e:
         sys.exit(f"model: {e}")
     if sys.argv[1:] == ["show"]:

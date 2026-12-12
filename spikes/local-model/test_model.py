@@ -206,7 +206,6 @@ class CLI(unittest.TestCase):
             self.assertEqual(int(f.read()), backend)  # exited before serve did
         self.assertFalse(running(backend))
         self.assertEqual(self.status(), down)
-        self.assertFalse(os.path.exists(os.path.join(self.home, "run")))
 
     def test_closing_the_terminal_unloads(self):
         for sig, group in ((signal.SIGHUP, True), (signal.SIGHUP, False), (signal.SIGTERM, False)):
@@ -235,7 +234,7 @@ class CLI(unittest.TestCase):
         self.assertEqual(b["files"]["settings.json"]["huggingface"], {"hf_cache_enabled": False})
         self.assertTrue(b["files"]["settings.json"]["server"]["server_aliases"])
         g = self.argv("gateway")
-        for flag, val in (("--upstream-model", NAME), ("--model-name", NAME),
+        for flag, val in (("--model-name", NAME),
                           ("--listen", f"127.0.0.1:{self.port}")):
             self.assertEqual(g[g.index(flag) + 1], val)
 
@@ -300,8 +299,6 @@ class CLI(unittest.TestCase):
         self.assertEqual(json.loads(self.ok("status", "--json", LOCAL_MODEL=NAME).stdout)["model"], NAME)
         self.assertIn("no model 'nope'", self.fails("check", LOCAL_MODEL="nope"))
         self.assertIn("LOCAL_MODEL must match", self.fails("serve", LOCAL_MODEL="../x"))
-        write(os.path.join(self.user, ".config", "local-model", "config.json"), '{"v": 1, "model": "%s"}' % NAME)
-        self.assertIn("is no longer read; set LOCAL_MODEL=<name>", self.fails("serve"))
 
     @unittest.skipIf(sys.platform == "darwin", "the platform check passes on a Mac")
     def test_install_refuses_other_platforms(self):
@@ -331,7 +328,7 @@ class CLI(unittest.TestCase):
 
     def everything_install_and_serve_make(self):
         """What a real install and a serve leave in the home, besides the fakes."""
-        for d in ("python", "uv-cache", "hf/hub", "evals/1-x/work", "run"):
+        for d in ("python", "uv-cache", "hf/hub", "evals/1-x/work"):
             os.makedirs(os.path.join(self.home, d), exist_ok=True)
         # uv leaves read-only files in its cache.
         write(os.path.join(self.home, "uv-cache", "ro"), "x", 0o444)
