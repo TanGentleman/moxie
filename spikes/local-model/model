@@ -131,12 +131,13 @@ status_json() {
 }
 
 status_text() {
-  status_json | jq -r --arg cli "$cli" '
+  status_json | jq -r --arg cli "$cli" --arg machine "${machine_env/#$HOME/\$HOME}" '
     "state      \(.state)",
     "model      \(.model // "none (see the error from: \($cli) check)") (\(.backend // "-"))",
     "url        \(.url)",
-    (if .model then "context    \(.context // "default") tokens, \(.requests // "default") request(s) at a time (LOCAL_MODEL_CONTEXT, LOCAL_MODEL_REQUESTS)" else empty end),
-    (if .model_url then "model_url  \(.model_url)  (\(if .context then "PI_MODEL_CONTEXT=\(.context) " else "" end)pi-container/run.sh --egress offline --model-url \(.model_url))"
+    (if .model then "context    \(.context // "default") tokens, \(.requests // "default") request(s) at a time (LOCAL_MODEL_CONTEXT, LOCAL_MODEL_REQUESTS; shell or machine.env)" else empty end),
+    (if .model_url then "model_url  \(.model_url)  (\(if .context then "PI_MODEL_CONTEXT=\(.context) " else "" end)pi-container/run.sh --egress offline --model-url \(.model_url))",
+      "machine    for every run.sh and fleet turn on this Mac, put in \($machine): PI_MODEL_URL=\(.model_url)\(if .context then " LOCAL_MODEL_CONTEXT=\(.context)" else "" end)"
      elif .state != "down" then "model_url  none yet: a serve --containers gateway joins the container network when a container starts; without --containers, restart serve with it"
      else empty end),
     "log        \(.log)",

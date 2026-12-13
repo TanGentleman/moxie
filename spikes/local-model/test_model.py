@@ -133,7 +133,7 @@ class CLI(unittest.TestCase):
         rev = config.load_model(os.path.join(HERE, "models", NAME + ".json"))["weights"]["revision"]
         write(os.path.join(home, "models", NAME, ".complete"), rev + "\n")
         write(os.path.join(home, ".local-model-spike"), "")
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LOCAL_MODEL", "PI_", "FAKE_"))}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("LOCAL_MODEL", "PI_", "PIC_", "FAKE_"))}
         self.port = free_port()
         self.env.update(HOME=self.user, LOCAL_MODEL_HOME=home, PATH=f"{fakes}:{os.environ['PATH']}",
                         LOCAL_MODEL_PORT=str(self.port), LOCAL_MODEL_BACKEND_PORT=str(free_port()))
@@ -259,6 +259,23 @@ class CLI(unittest.TestCase):
             with self.subTest(var=var, bad=bad):
                 self.assertIn(f"{var} must be a whole number", self.fails("serve", **{var: bad}))
 
+    def test_machine_env(self):
+        """$PIC_HOME/machine.env sizes this Mac; the shell wins; it holds no secrets."""
+        pic = os.path.join(self.user, ".pic")
+        write(os.path.join(pic, "machine.env"),
+              "# pic machine v1\nPI_IMAGE=min\nLOCAL_MODEL_CONTEXT=131072\nLOCAL_MODEL_REQUESTS=2\n")
+        s = json.loads(self.ok("status", "--json").stdout)
+        self.assertEqual((s["context"], s["requests"]), (131072, 2))
+        s = json.loads(self.ok("status", "--json", LOCAL_MODEL_REQUESTS="3").stdout)
+        self.assertEqual((s["context"], s["requests"]), (131072, 3))
+        other = os.path.join(self.dir, "pic2")
+        write(os.path.join(other, "machine.env"), "# pic machine v1\nLOCAL_MODEL_CONTEXT=98304\n")
+        self.assertEqual(json.loads(self.ok("status", "--json", PIC_HOME=other).stdout)["context"], 98304)
+        write(os.path.join(pic, "machine.env"), "# pic machine v1\nHF_TOKEN=x\n")
+        self.assertIn("HF_TOKEN looks like a secret; secrets go in the env file", self.fails("status"))
+        write(os.path.join(pic, "machine.env"), "# pic machine v1\nLOCAL_MODEL_CONTEXT=64k\n")
+        self.assertIn("LOCAL_MODEL_CONTEXT must be a whole number", self.fails("serve"))
+
     def test_serve_keeps_the_mac_awake(self):
         fakes = os.path.join(self.dir, "caffeinate-bin")
         write(os.path.join(fakes, "caffeinate"),
@@ -289,8 +306,9 @@ class CLI(unittest.TestCase):
         self.assertEqual(self.status()["model_url"], f"http://gateway:{self.port}")
         g = self.argv("gateway")["argv"]
         self.assertEqual([g[i + 1] for i, x in enumerate(g) if x == "--listen"], [f"127.0.0.1:{self.port}"] * 2)
-        self.assertIn(f"PI_MODEL_CONTEXT=65536 pi-container/run.sh --egress offline --model-url http://gateway:{self.port}",
-                      self.ok("status").stdout)
+        out = self.ok("status").stdout
+        self.assertIn(f"PI_MODEL_CONTEXT=65536 pi-container/run.sh --egress offline --model-url http://gateway:{self.port}", out)
+        self.assertIn(f"put in $HOME/.pic/machine.env: PI_MODEL_URL=http://gateway:{self.port} LOCAL_MODEL_CONTEXT=65536", out)
 
     def test_no_container_network(self):
         self.wait_up(self.serve())

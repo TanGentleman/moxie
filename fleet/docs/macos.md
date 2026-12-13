@@ -27,7 +27,7 @@ without it, zsh passes a trailing `# comment` to the command.
 | Repo | `$T`, your checkout; set `T` in each new terminal |
 | `fleetd` | `$T/fleet/bin/fleetd`, built by `build.sh fleet` |
 | Agent image | `pi-full:local`, built by `build.sh full`; `PI_IMAGE=min` or `zig` picks another |
-| Node config | `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL` (and, with a local model, `PI_MODEL_CONTEXT`) in the shell that runs `pic serve`; `pic config` prints it, `GET /v1/node` serves the first three |
+| Node config | `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL` (and, with a local model, `PI_MODEL_CONTEXT` or `LOCAL_MODEL_CONTEXT`) in `~/.pic/machine.env` or the shell that runs `pic serve`; `pic config` prints it and where each came from, `GET /v1/node` serves the first three |
 | OpenRouter key, GitHub token | `~/.pic/config/env`, mode 600; only the proxy and the VM read them |
 | Sessions | `~/.pic/fleet` (fixed); each turn's errors in `~/.pic/fleet/sessions/<sid>/stderr-N.log` |
 | Code | branch `fleet/<sid>` in the repo you picked; without a GitHub token, or on `min`, `~/.pic/fleet/sessions/<sid>/state/repo.bundle` |

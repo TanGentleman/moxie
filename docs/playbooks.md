@@ -25,8 +25,10 @@ optional: without it nothing in the VM can push
 ([no GitHub token](#5-no-github-token)). With a model on this Mac and no
 token, skip the env file entirely.
 
-Pick the image, egress profile and model route with env vars, best in
-aliases (a flag beats them):
+Pick the image, egress profile and model route with env vars, in aliases or
+in `~/.pic/machine.env` for this Mac (a flag beats them, and the shell beats
+the file;
+[machine file](../pi-container/docs/configuration.md#machine-file)):
 
 ```sh
 alias mpic='PI_IMAGE=min pic --instance min'
@@ -113,7 +115,7 @@ Mac. No OpenRouter key is needed, so `pi-proxy` holds none; with no
 [5](#5-no-github-token).
 
 ```sh
-echo 'export PI_MODEL_URL=http://gateway:8090' >> ~/.zshrc && source ~/.zshrc
+printf '# pic machine v1\nPI_MODEL_URL=http://gateway:8090\n' > ~/.pic/machine.env
 S=$T/spikes/local-model
 $S/model install                  # once
 $S/model serve --containers       # tab 1: owns the model; Ctrl-C unloads it
@@ -121,18 +123,19 @@ pic check you/your-repo           # tab 2: no FAIL lines; the OpenRouter line is
 cd ~/code/your-repo && pic
 ```
 
-`pic config` shows `model_url http://gateway:8090 env`, `models model_url
-only; no cloud key`, and the `context` Pi compacts below (65536 tokens, the
-model file's `context`). `serve` keeps the Mac awake while it runs. On a Mac
-with more memory, raise both sides together before `serve` and `pic`, e.g.
-on 128GB:
+`pic config` shows `model_url http://gateway:8090 machine`, `models
+model_url only; no cloud key`, and the `context` Pi compacts below (65536
+tokens, the default model file's `context`). `serve` keeps the Mac awake while
+it runs. On a Mac with more memory, size the server in the same file, and Pi
+follows, e.g. on 128GB:
 
 ```sh
-export LOCAL_MODEL_CONTEXT=262144 LOCAL_MODEL_REQUESTS=2 PI_MODEL_CONTEXT=262144
+printf 'LOCAL_MODEL_CONTEXT=262144\nLOCAL_MODEL_REQUESTS=2\n' >> ~/.pic/machine.env   # then restart serve
 ```
 
-`pic check` fails when the model server takes fewer tokens than Pi expects. For fleet, `pic serve` in that shell uses it too. Adding
-`OPENROUTER_API_KEY` later lets one run use `pic --model-url openrouter`.
+`pic check` fails when the model server takes fewer tokens than Pi expects.
+Fleet turns read the same file. Adding `OPENROUTER_API_KEY` later lets one run
+use `pic --model-url openrouter`.
 
 ## 5. No GitHub token
 

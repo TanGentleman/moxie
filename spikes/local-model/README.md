@@ -62,14 +62,19 @@ comes to about 32 KB per token, or 2 GB for 65536 tokens.
 
 On a 32 GB Mac, the `aggressive` guard leaves about 4.4 GB beside the weights.
 That is enough for one request at 65536 tokens; two would reach the limit, so
-the second waits in the queue. A bigger Mac sets its own sizes in the shell
-that runs `serve`, and Pi must be told the same context:
+the second waits in the queue. A bigger Mac sets its own sizes in
+`~/.pic/machine.env` (`$PIC_HOME`), which `pi-container/run.sh` reads too, so
+Pi is told the same context
+([machine file](../../pi-container/docs/configuration.md#machine-file)):
 
 ```sh
-export LOCAL_MODEL_CONTEXT=262144 LOCAL_MODEL_REQUESTS=2 PI_MODEL_CONTEXT=262144   # e.g. 128 GB
+# pic machine v1, 128 GB Mac
+LOCAL_MODEL_CONTEXT=262144
+LOCAL_MODEL_REQUESTS=2
 ```
 
-`model status` shows both values and the `PI_MODEL_CONTEXT` to use.
+A value in the shell wins over the file's. `model status` shows both values
+and the `machine.env` lines for Pi.
 `pi-container/run.sh check` fails when Pi's context is larger than the
 gateway's. These sizes are estimates from the model's config. To see real use,
 read the token counts in `logs/requests.jsonl`, and look for "memory guard" in

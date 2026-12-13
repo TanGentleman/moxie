@@ -6,8 +6,9 @@
 here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(CDPATH= cd -- "$here/.." && pwd -P)
 fixtures="$here/fixtures/container"
-# A developer's PIC_HOME must not leak into a hermetic test.
-unset PIC_HOME
+# A developer's PIC_HOME and local model sizes must not leak into a hermetic
+# test.
+unset PIC_HOME LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS
 
 t_pass=0
 t_fail=0

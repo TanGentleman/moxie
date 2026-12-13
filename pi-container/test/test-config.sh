@@ -51,8 +51,10 @@ contains "not 127.0.0.1" "$(pi_config_combo_check offline private http://127.0.0
 contains "egress lab needs model_url" "$(pi_config_combo_check lab private openrouter)" "a user profile is named"
 
 eq "" "$(pi_model_context openrouter 131072)" "openrouter has no model context"
-eq 65536 "$(pi_model_context http://gateway:8090 "")" "an http model_url defaults to 65536"
-eq 131072 "$(pi_model_context http://gateway:8090 131072)" "PI_MODEL_CONTEXT wins"
+eq "65536 default" "$(pi_model_context http://gateway:8090 "")" "an http model_url defaults to 65536"
+eq "131072 PI_MODEL_CONTEXT" "$(pi_model_context http://gateway:8090 131072 262144)" "PI_MODEL_CONTEXT wins"
+eq "262144 LOCAL_MODEL_CONTEXT" "$(pi_model_context http://gateway:8090 "" 262144)" "LOCAL_MODEL_CONTEXT sizes Pi too"
+eq "" "$(pi_model_context openrouter "" 262144)" "openrouter ignores LOCAL_MODEL_CONTEXT"
 printf '{"defaultProvider":"openrouter","defaultModel":"a/b"}\n' > "$tmp/settings.json"
 eq "$(printf 'a/b\nc/d\ne/f')" "$(pi_model_ids "$tmp/settings.json" pi --model openrouter/c/d:high --model=e/f -p "--model" --model a/b)" "ids: default, --model, once each"
 eq "x/y:free" "$(pi_model_ids /nonexistent --model x/y:free)" "an OpenRouter variant suffix stays; no settings file is fine"
@@ -62,8 +64,9 @@ eq '{"providers":{"openrouter":{"modelOverrides":{"a/b":{"contextWindow":65536,"
   "$(printf 'a/b\n' | pi_models_json 65536 | jq -c .)" "models.json"
 eq '{"providers":{"openrouter":{"modelOverrides":{}}}}' "$(printf '' | pi_models_json 65536 | jq -c .)" "models.json without ids"
 eq 32768 "$(printf 'a/b\n' | pi_models_json 1048576 | jq '.providers.openrouter.modelOverrides["a/b"].maxTokens')" "a reply stays at most 32768"
-json=$(pi_config_json min env offline flag http://gateway:8090 default pi-min:local /p/offline.json "" private false "" "" 65536)
+json=$(pi_config_json min env offline flag http://gateway:8090 default pi-min:local /p/offline.json "" private false "" "" 65536 "LOCAL_MODEL_CONTEXT, machine")
 eq 65536 "$(jq .model_context <<<"$json")" "json model context"
+eq "LOCAL_MODEL_CONTEXT, machine" "$(jq -r .source.model_context <<<"$json")" "json model context source"
 json=$(pi_config_json min env offline flag http://gateway:8090 default pi-min:local /p/offline.json "" private false)
 eq '{"file":"/p/offline.json","tunnel":[],"model_url":"private","github_token":false}' "$(jq -c .egress_profile <<<"$json")" "json egress profile"
 json2=$(pi_config_json full default standard default openrouter default pi-full:local /p/standard.json "a.com,b.com" any true)
@@ -72,6 +75,9 @@ eq 1 "$(jq -r .v <<<"$json")" "json v"
 eq "min offline http://gateway:8090 pi-min:local null" \
   "$(jq -r '"\(.image) \(.egress) \(.model_url) \(.tag) \(.config)"' <<<"$json")" "json values, no config file"
 eq "env flag default" "$(jq -r '"\(.source.image) \(.source.egress) \(.source.model_url)"' <<<"$json")" "json sources"
+eq false "$(jq '.source | has("model_context")' <<<"$json")" "no context source without a context"
+eq "min machine" "$(pi_config_pick "" min full machine)" "pick names machine.env as the source"
+eq "zig flag" "$(pi_config_pick zig min full machine)" "a flag beats machine.env"
 
 
 o="$tmp/overrides.env"
@@ -93,4 +99,39 @@ ln -s "$o" "$tmp/link.env"
 pi_overrides_load "$tmp/link.env" && fail "a symlinked overrides.env was read" || pass
 eq "0|$HOME/b|$HOME|" "$(load '# pic overrides v1\nPI_BACKUP_DIR=$HOME/b\nPI_ENV_FILE=$HOME\n')" "overrides.env expands a leading \$HOME"
 case $(load '# pic overrides v1\nPI_BACKUP_DIR=$HOMEX/b\n') in 1*) pass ;; *) fail "overrides.env accepted \$HOMEX" ;; esac
+contains "only PI_BACKUP_DIR PI_ENV_FILE may be set here" "$(load '# pic overrides v1\nPI_IMAGE=/min\n')" "overrides.env takes no machine.env name"
+
+# machine.env: the same reader, its own names, no secrets.
+m="$tmp/machine.env"
+mload() { # content -> "status|PI_IMAGE|PI_MODEL_URL|LOCAL_MODEL_CONTEXT|names|error"
+  printf '%b' "$1" > "$m"
+  (unset PI_IMAGE PI_MODEL_URL LOCAL_MODEL_CONTEXT; ${2:+export PI_IMAGE=$2}
+   pi_machine_load "$m"; printf '%s|%s|%s|%s|%s|%s' "$?" "${PI_IMAGE:-}" "${PI_MODEL_URL:-}" "${LOCAL_MODEL_CONTEXT:-}" "$pi_machine_names" "$pi_machine_error")
+}
+eq "0|min|http://gateway:8090|262144| PI_IMAGE PI_MODEL_URL LOCAL_MODEL_CONTEXT |" \
+  "$(mload '# pic machine v1, 128 GB Mac\n\n# sizes\nPI_IMAGE=min\r\nPI_MODEL_URL=http://gateway:8090\nLOCAL_MODEL_CONTEXT=262144')" "machine.env sets its names"
+eq "0|full||| |" "$(mload '# pic machine v1\nPI_IMAGE=min\n' full)" "the shell beats machine.env"
+eq "0|||| |" "$(mload '# pic machine v1\nPI_IMAGE=\n')" "an empty value sets nothing"
+eq "0|||| |" "$(pi_machine_load "$tmp/absent"; printf '%s||||%s|%s' "$?" "$pi_machine_names" "$pi_machine_error")" "no machine.env is fine"
+mbad() { # content, error part
+  local r
+  r=$(mload "$1")
+  case $r in 1*) contains "$2" "$r" "machine.env refused [$1]" ;; *) fail "machine.env accepted [$1]: $r" ;; esac
+}
+mbad '' 'is empty; line 1 must start "# pic machine v1"'
+mbad 'PI_IMAGE=min\n' 'line 1 must start "# pic machine v1"'
+mbad '# pic machine v2\n' 'this pic reads only v1'
+mbad '# pic overrides v1\n' 'line 1 must start "# pic machine v1"'
+mbad '# pic machine v1\nPI_BACKUP_DIR=/b\n' 'machine.env:2: only PI_IMAGE PI_EGRESS PI_MODEL_URL PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS may be set here'
+mbad '# pic machine v1\nOPENROUTER_API_KEY=sk\n' 'machine.env:2: OPENROUTER_API_KEY looks like a secret; secrets go in the env file'
+mbad '# pic machine v1\nGITHUB_TOKEN=x\n' 'GITHUB_TOKEN looks like a secret'
+mbad '# pic machine v1\nPI_IMAGE\n' 'machine.env:2: only'
+mbad '# pic machine v1\nexport PI_IMAGE=min\n' 'machine.env:2: only'
+mbad '# pic machine v1\nPI_IMAGE=min\nPI_IMAGE=full\n' 'machine.env:3: PI_IMAGE is set twice'
+mkdir "$tmp/machdir"
+pi_machine_load "$tmp/machdir" && fail "a directory was read as machine.env" || contains "must be a readable file" "$pi_machine_error" "a directory is refused"
+printf '# pic machine v1\nPI_IMAGE=min\n' > "$m"; ln -s "$m" "$tmp/machine-link.env"
+eq "0|min" "$(unset PI_IMAGE; pi_machine_load "$tmp/machine-link.env"; printf '%s|%s' "$?" "${PI_IMAGE:-}")" "a symlinked machine.env is read (it holds no secrets)"
+eq machine "$(pi_machine_names=" PI_IMAGE "; pi_machine_source PI_IMAGE)" "source machine"
+eq env "$(pi_machine_names=" PI_IMAGE "; pi_machine_source PI_EGRESS)" "source env"
 finish

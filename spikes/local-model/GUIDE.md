@@ -73,11 +73,19 @@ Choose the egress profile:
 No OpenRouter key is necessary with an http `--model-url`. Pi asks for its
 usual model name. The gateway always answers with the model it serves.
 
-`check` must pass. It compares Pi's context (`PI_MODEL_CONTEXT`, default
-65536) with the context of the model server. If the server takes fewer tokens,
-`check` fails and gives the value to set. Set the same value for every `run.sh`
-command, for example in the `opic` alias from
-[docs/playbooks.md](../../docs/playbooks.md).
+`check` must pass. It compares Pi's context with the context of the model
+server. Pi's context is `PI_MODEL_CONTEXT`, else `LOCAL_MODEL_CONTEXT`, else
+65536. If the server takes fewer tokens, `check` fails and gives the value to
+set.
+
+To skip the flags, put the route in `~/.pic/machine.env`; every `run.sh`
+command and fleet turn on this Mac then uses it, and a flag still wins
+([machine file](../../pi-container/docs/configuration.md#machine-file)):
+
+```sh
+printf '# pic machine v1\nPI_IMAGE=min\nPI_EGRESS=offline\nPI_MODEL_URL=http://gateway:8090\n' > ~/.pic/machine.env
+pi-container/run.sh check
+```
 
 After a Pi upgrade in the image, `check` gives this warning:
 `settings lastChangelogVersion=<old> but pi is <new>`. Set
@@ -123,8 +131,9 @@ Choose it with `LOCAL_MODEL=<name>` on every `model` command. Without
    PI_MODEL_CONTEXT=32768 pi-container/run.sh --image min --model-url http://gateway:8090 check
    ```
 
-To make the new model the default on this Mac, put `export LOCAL_MODEL=$NAME`
-in your shell profile. Or move `"default": true` to its file. Exactly one file
+To make the new model the default on this Mac, put `LOCAL_MODEL=$NAME` and
+its `LOCAL_MODEL_CONTEXT` in `~/.pic/machine.env`; `run.sh` then tells Pi that
+context with no `PI_MODEL_CONTEXT`. Or move `"default": true` to its file. Exactly one file
 can have `"default": true`; if two files have it, the error names them.
 
 ### Weights that are already on the Mac
@@ -214,7 +223,9 @@ The CLI sets these, and refuses them in the file: `--model-dir`,
 `is_default`, `model_alias`, `max_context_window`. `serve` writes oMLX's
 settings again at each start, so edit the model file and restart `serve`.
 
-Environment variables:
+Environment variables (`LOCAL_MODEL`, `LOCAL_MODEL_CONTEXT` and
+`LOCAL_MODEL_REQUESTS` can also go in `$PIC_HOME/machine.env`, default
+`~/.pic/machine.env`; the shell wins):
 
 | Variable | Default | Meaning |
 |---|---|---|

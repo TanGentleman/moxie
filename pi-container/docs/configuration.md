@@ -8,9 +8,9 @@ in the same change. Commands run from `pi-container/`.
 ## Run settings
 
 Three settings decide what a run is: the image, the egress profile, and where
-model calls go. Each comes from a flag, then an env var, then the default.
-There is no config file; set the env vars in an alias, or in the shell that
-starts `pic serve` for a fleet node:
+model calls go. Each comes from a flag, then an env var in the shell, then
+[`machine.env`](#machine-file), then the default. Set them for one Mac in
+`machine.env`, or for one kind of run in an alias:
 
 | Setting | Flag | Env var | Values | Default |
 | --- | --- | --- | --- | --- |
@@ -28,18 +28,49 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
   network's IPv4 gateway, the Mac's side of the bridge (e.g. `192.168.64.1`).
   A local model server for containers listens there on port 8090 and serves
   OpenAI-compatible `/v1` and `/health`.
-- With an http `model_url`, Pi is told the model server's context window,
-  `PI_MODEL_CONTEXT` (default 65536 tokens), so it compacts before the server
-  refuses a prompt: see [Model context](#model-context).
+- With an http `model_url`, Pi is told the model server's context window
+  (`PI_MODEL_CONTEXT`, else `LOCAL_MODEL_CONTEXT`, else 65536 tokens), so it
+  compacts before the server refuses a prompt: see [Model context](#model-context).
 - Secrets never go here; they stay in the [env file](#host-env-file).
 - `run.sh config` prints the effective values and the source of each (`flag`,
-  `env`, `default`); `run.sh config --json` prints
+  `env`, `machine`, `default`); `run.sh config --json` prints
   `{"v":1,"image","tag","egress","model_url","model_context","source":{...}}`
-  (`model_context` is null with `openrouter`).
+  (`model_context` is null with `openrouter`; `source.model_context` names
+  the variable and where it came from, e.g. `LOCAL_MODEL_CONTEXT, machine`).
   `run.sh check` starts with the same summary.
-- A fleet node is the env `pic serve` was started with: fleetd passes these
-  vars, and `PI_MODEL_CONTEXT`, to every `pi-ctr` turn, `GET /v1/node` reports them, and each turn
-  records what it ran with. Restart `pic serve` to change them.
+- A fleet node is `machine.env` plus the env `pic serve` was started with:
+  fleetd passes these vars, `PI_MODEL_CONTEXT` and `LOCAL_MODEL_CONTEXT` to
+  every `pi-ctr` turn, whose `run.sh` reads the same `machine.env`.
+  `GET /v1/node` reports the result, and each turn records what it ran with.
+  Restart `pic serve` after a change.
+
+### Machine file
+
+`$PIC_HOME/machine.env` (default `~/.pic/machine.env`) holds what differs
+between Macs: the run settings and the sizes of the local model server. You
+write it; no tool does. `run.sh`, `pic serve` (through `run.sh config`),
+fleet turns and `spikes/local-model`'s `model` read it. A value in the shell
+wins over the file's, and a flag wins over both.
+
+```sh
+# pic machine v1, 128 GB Mac with a local model
+PI_IMAGE=min
+PI_EGRESS=offline
+PI_MODEL_URL=http://gateway:8090
+LOCAL_MODEL_CONTEXT=262144
+LOCAL_MODEL_REQUESTS=2
+```
+
+- Line 1 starts `# pic machine v1`; text after a comma is a note. Then blank
+  lines, `#` comments and `NAME=value` lines. A value is the rest of the line:
+  no quotes, no `export`, no expansion. An empty value sets nothing.
+- Names: `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL`, `PI_MODEL_CONTEXT`,
+  `LOCAL_MODEL`, `LOCAL_MODEL_CONTEXT`, `LOCAL_MODEL_REQUESTS`, each once.
+  Every command refuses another name, a second line for a name, another
+  version, and names that look like secrets (`*_KEY`, `*_TOKEN`, `*_SECRET`,
+  `*_PASSWORD`): secrets stay in the [env file](#host-env-file).
+- Values are checked as the shell's are; a refusal names the file.
+- It holds no secrets, so any readable file works, a symlink included.
 
 ### Model context
 
@@ -57,15 +88,18 @@ for the settings file's `defaultModel` and for each `--model` in the command
 below the window, and its summary request fits too. With `openrouter`, no
 file is mounted, so Pi keeps its catalog's window.
 
-| `PI_MODEL_CONTEXT` | Default | Values |
+| Variable | Default | Values |
 | --- | --- | --- |
-| Context window, in tokens, of the model behind an http `model_url` | `65536` | 32768–1048576 |
+| `PI_MODEL_CONTEXT`: context window, in tokens, of the model behind an http `model_url` | `LOCAL_MODEL_CONTEXT`, else `65536` | 32768–1048576 |
 
-Set it to the model server's own limit: for `spikes/local-model`, that is
-`LOCAL_MODEL_CONTEXT`. `model status` prints the `PI_MODEL_CONTEXT` to use,
-and `run.sh check` compares the two. A larger value means Pi compacts too late
-and stops when the server refuses the prompt; a smaller one compacts earlier
-than needed.
+It must match the model server's own limit. For `spikes/local-model`, that
+limit is `LOCAL_MODEL_CONTEXT` when set, so set only that, in
+[`machine.env`](#machine-file): the server and Pi then read the same line. Set
+`PI_MODEL_CONTEXT` only for another server. Without either, 65536 matches the
+default model file's `context`. `run.sh check` compares Pi's value with the
+server's `context_length`. A larger value means Pi compacts too late and stops
+when the server refuses the prompt; a smaller one compacts earlier than
+needed.
 
 ## Design decisions
 
@@ -322,7 +356,7 @@ Most runs need only `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL`
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `PIC_HOME` | `~/.pic` | Root for the default profile, backups, fleet data, the lock and `overrides.env`. Profiles under another root don't share this root's lock. |
+| `PIC_HOME` | `~/.pic` | Root for the default profile, backups, fleet data, the lock, `overrides.env` and `machine.env`. Profiles under another root don't share this root's lock. |
 | `PI_CONFIG_DIR` | `~/.pic/config` | Profile directory. A different path gets its own proxy, network, subnet, settings, env file, and volumes. |
 | `PI_ENV_FILE` | `$PI_CONFIG_DIR/env` | Host env file. |
 | `PI_SETTINGS_FILE` | `$PI_CONFIG_DIR/settings.json` | Host settings file. |
@@ -341,6 +375,7 @@ Everything pi-container and fleetd write is below `PIC_HOME`:
 | `fleet/` | fleetd sessions, blobs and logs; `run.sh --fleet-state` mounts only from `fleet/sessions/` |
 | `lock` | Serializes image, network and builder-cache changes |
 | `overrides.env` | Paths `pic migrate` left in place |
+| `machine.env` | This Mac's run settings and model sizes; see [Machine file](#machine-file) |
 
 `run.sh` refuses to mount a project inside `PIC_HOME`. Only `~/.pic/config`
 keeps the default names (`pi-proxy`, `pi-locked`, `pi-agent-home`); another
@@ -349,7 +384,8 @@ root's `config/` hashes its path like any other profile.
 `overrides.env` (mode 600) starts with `# pic overrides v1`, then holds
 `PI_BACKUP_DIR=` or `PI_ENV_FILE=` lines with absolute paths; a leading
 `$HOME` is expanded, and `pic migrate` writes paths that way. An env var of
-the same name wins. `run.sh`, `clear.sh` and `pic serve` refuse any other key,
+the same name wins. It is read like `machine.env`, with its own names: no name
+is valid in both. `run.sh`, `clear.sh` and `pic serve` refuse any other key,
 version or mode.
 
 While a v7 path (`~/.config/pi-container`, `~/pi-backups` or `~/.fleet`)
@@ -373,7 +409,8 @@ exit 2 and name `pic migrate`; see
 | --- | --- | --- |
 | `PI_CPUS` | `4` | CPUs for normal and manual containers. |
 | `PI_MEMORY` | `4G` | Memory for normal and manual containers. |
-| `PI_MODEL_CONTEXT` | `65536` | Context window Pi is told for the model behind an http `model_url`. See [Model context](#model-context). |
+| `PI_MODEL_CONTEXT` | `LOCAL_MODEL_CONTEXT`, else `65536` | Context window Pi is told for the model behind an http `model_url`. See [Model context](#model-context). |
+| `LOCAL_MODEL_CONTEXT` | unset | The local model server's context (`spikes/local-model`); Pi's too, when `PI_MODEL_CONTEXT` is unset. |
 | `PI_NVIM_CONFIG` | `$PI_CONFIG_DIR/nvim` | Neovim config path on the Mac. |
 | `PI_NVIM_DATA` | `$PI_CONFIG_DIR/nvim-data` | Neovim data path on the Mac. |
 | `PI_NVIM_STATE` | `$PI_CONFIG_DIR/nvim-state` | Neovim state path on the Mac. |

@@ -189,8 +189,8 @@ Move these together:
 - `lib/*.sh` and `test/lib.sh` are sourced, never executed. They must not set
   shell options or call `exit`; return a status and let the caller decide.
 - Keep parsing in `lib/inspect.sh`, naming in `names.sh`, validation in
-  `lib/validate.sh`, run-setting precedence and `overrides.env` in
-  `lib/config.sh`, the pack catalog in `images.sh`, path/security logic in
+  `lib/validate.sh`, run-setting precedence and the `overrides.env` and
+  `machine.env` reader (`pi_kv_read`) in `lib/config.sh`, the pack catalog in `images.sh`, path/security logic in
   `lib/paths.sh`, and the v7 move in `migrate.sh`. Host paths derive from
   `PIC_HOME` in `names.sh`; don't add another root.
 - Zig targets the pinned version and uses the standard library only. Keep
@@ -203,9 +203,11 @@ Move these together:
   work only.
 - `pi-container/docs/configuration.md` is the source of truth for user-facing
   flags, environment variables, generated config files, and build arguments.
-  Image, egress and model_url are set only by the `--image`/`--egress`/
-  `--model-url` flags and `PI_IMAGE`/`PI_EGRESS`/`PI_MODEL_URL`; there is no
-  config file. Secrets stay in the env file.
+  Image, egress and model_url come from the `--image`/`--egress`/
+  `--model-url` flags, then `PI_IMAGE`/`PI_EGRESS`/`PI_MODEL_URL` in the
+  shell, then `$PIC_HOME/machine.env`, then the defaults (`full`, `standard`,
+  `openrouter`). `machine.env` is the only config file; it takes a fixed list
+  of names and never a secret. Secrets stay in the env file.
   Update it with the code and `--help` text.
 - Update docs in the same commit as behavior changes and delete stale text
   instead of appending corrections.

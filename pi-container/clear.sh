@@ -21,6 +21,7 @@ here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib/paths.sh"
 . "$here/lib/config.sh"
 pi_overrides_load "$(pi_pic_home)/overrides.env" || { printf 'clear.sh: %s\n' "$pi_overrides_error" >&2; exit 2; }
+pi_machine_load "$(pi_pic_home)/machine.env" || { printf 'clear.sh: %s\n' "$pi_machine_error" >&2; exit 2; }
 cli="${CONTAINER_CLI:-container}"
 cfg="${PI_CONFIG_DIR:-$(pi_default_config_dir)}"
 proxy_name="${PI_PROXY_NAME:-$(pi_proxy_name "$cfg")}"
@@ -72,9 +73,10 @@ pi_instance_valid "$instance" || die "invalid instance '$instance'"
 if [ -n "$flag_image" ]; then
   pi_pack_tag "$flag_image" >/dev/null || die "--image must be one of: $pi_pack_names"
 fi
-# The agent image: --image, then PI_IMAGE, then full; as run.sh picks it.
+# The agent image: --image, then PI_IMAGE (shell, then machine.env), then
+# full; as run.sh picks it.
 if [ -n "${PI_IMAGE:-}" ] && ! pi_pi_pack_valid "$PI_IMAGE"; then
-  die "PI_IMAGE must be min, full or zig"
+  die "PI_IMAGE$([ "$(pi_machine_source PI_IMAGE)" = env ] || printf ' (in %s)' "$(pi_show "$(pi_pic_home)/machine.env")") must be min, full or zig"
 fi
 read -r pi_pack _ <<<"$(pi_config_pick "$flag_image" "${PI_IMAGE:-}" "$pi_config_default_image")"
 legacy=$(pi_legacy_message "$backup_root")
@@ -114,8 +116,8 @@ the default is '$pi_default_instance'. list shows every profile and instance.
       takes no --instance: every instance goes.
 
   clear.sh nuke all [--image PACK] [--yes]
-      nuke profile, then the agent image ($pi_image: --image, else PI_IMAGE,
-      else full) and the builder cache. Other profiles and other pack tags
+      nuke profile, then the agent image ($pi_image: --image, else PI_IMAGE
+      from the shell or machine.env, else full) and the builder cache. Other profiles and other pack tags
       stay, but the agent image is shared, so other profiles must rebuild it.
 
   clear.sh export [DIR]

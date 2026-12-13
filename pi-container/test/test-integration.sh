@@ -1645,7 +1645,7 @@ case_model_context() {
   eq '{"thinkingmachines/inkling-2-small":{"contextWindow":65536,"maxTokens":16384},"acme/other":{"contextWindow":65536,"maxTokens":16384}}' \
     "$(jq -c .providers.openrouter.modelOverrides "$f")" "the default model and --model get the default window"
   (cd "$t/project" && pi "$run_sh" config)
-  contains 'context  65536 tokens, Pi compacts below it (PI_MODEL_CONTEXT, default); the model server must take as many' "$(o)" "config shows the context"
+  contains 'context  65536 tokens, Pi compacts below it (default); the model server must take as many' "$(o)" "config shows the context"
   (cd "$t/project" && pi "$run_sh" config --json)
   eq 65536 "$(o | jq .model_context)" "config --json has the context"
   : > "$logfile"
@@ -1749,6 +1749,65 @@ case_local_model_no_key() {
   contains '"label": "local"' "$(o)" "check reaches the local upstream"
   not_contains 'no credit limit' "$(o)" "local check does not warn about OpenRouter credit"
   contains 'Pi has the placeholder' "$(o)" "local check sees the placeholder"
+}
+
+# machine.env: below the shell and the flags, above the defaults; one
+# LOCAL_MODEL_CONTEXT sizes Pi as well as the model server.
+case_machine_env() {
+  offline_world machine
+  local f
+  image_json 1.4.0 > "$world/images/pi-min_local.json"
+  printf '# pic machine v1, test Mac\nPI_IMAGE=min\nPI_EGRESS=offline\nPI_MODEL_URL=http://gateway:8090\nLOCAL_MODEL_CONTEXT=262144\n' > "$home/.pic/machine.env"
+  case_env=""
+  (cd "$t/project" && pi "$run_sh" config)
+  contains 'image      min (pi-min:local)         machine' "$(o)" "config names machine.env for the image"
+  contains 'egress     offline                    machine' "$(o)" "config names machine.env for egress"
+  contains 'model_url  http://gateway:8090        machine' "$(o)" "config names machine.env for model_url"
+  contains 'context  262144 tokens, Pi compacts below it (LOCAL_MODEL_CONTEXT, machine)' "$(o)" "LOCAL_MODEL_CONTEXT sizes Pi"
+  (cd "$t/project" && pi "$run_sh" config --json)
+  eq "machine machine machine LOCAL_MODEL_CONTEXT, machine 262144" \
+    "$(o | jq -r '"\(.source.image) \(.source.egress) \(.source.model_url) \(.source.model_context) \(.model_context)"')" "config --json sources"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 0 "a run from machine.env alone"
+  contains 'image=pi-min:local pack=min' "$(e)" "the run uses machine.env's image"
+  contains 'egress=offline model_url=http://gateway:8090' "$(e)" "the run uses machine.env's route"
+  f=$(grep -o -- "-v [^ ]*/pi-models/models-[0-9]*\.json:" "$logfile" | head -n 1) f=${f#-v } f=${f%:}
+  eq 262144 "$(jq '.providers.openrouter.modelOverrides[].contextWindow' "$f" | sort -u)" "Pi gets machine.env's context"
+  # The shell beats machine.env; a flag beats both.
+  case_env="PI_IMAGE=full PI_MODEL_CONTEXT=131072 LOCAL_MODEL_CONTEXT=65536"
+  (cd "$t/project" && pi "$run_sh" --egress standard config)
+  contains 'image      full (pi-full:local)       env' "$(o)" "the shell beats machine.env"
+  contains 'egress     standard                   flag' "$(o)" "a flag beats machine.env"
+  contains '(PI_MODEL_CONTEXT, env)' "$(o)" "PI_MODEL_CONTEXT beats LOCAL_MODEL_CONTEXT"
+  case_env="LOCAL_MODEL_CONTEXT=98304"
+  (cd "$t/project" && pi "$run_sh" config)
+  contains 'context  98304 tokens, Pi compacts below it (LOCAL_MODEL_CONTEXT, env)' "$(o)" "a shell LOCAL_MODEL_CONTEXT beats the file's"
+  case_env=""
+  # Bad values name the file; a bad file stops every command.
+  printf '# pic machine v1\nPI_IMAGE=agent\n' > "$home/.pic/machine.env"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 2 "a bad PI_IMAGE in machine.env is refused"
+  contains 'PI_IMAGE (in $HOME/.pic/machine.env) must be min, full or zig' "$(e)" "the refusal names machine.env"
+  printf '# pic machine v1\nLOCAL_MODEL_CONTEXT=64k\n' > "$home/.pic/machine.env"
+  (cd "$t/project" && pi "$run_sh" config)
+  expect_status 2 "a bad LOCAL_MODEL_CONTEXT is refused"
+  contains 'LOCAL_MODEL_CONTEXT (in $HOME/.pic/machine.env) must be a whole number of tokens' "$(e)" "the context refusal names machine.env"
+  printf '# pic machine v1\nOPENROUTER_API_KEY=sk-or-v1-real\n' > "$home/.pic/machine.env"
+  (cd "$t/project" && pi "$run_sh" config)
+  expect_status 2 "a key in machine.env is refused"
+  contains 'OPENROUTER_API_KEY looks like a secret; secrets go in the env file' "$(e)" "the secret refusal"
+  log_lacks "CALL run" "a bad machine.env starts nothing"
+  # clear.sh picks the agent image as run.sh does.
+  printf '# pic machine v1\nPI_IMAGE=min\n' > "$home/.pic/machine.env"
+  run_it env HOME="$home" CONTAINER_CLI="$fake" bash "$clear_sh" help
+  contains 'the agent image (pi-min:local:' "$(o)$(e)" "clear.sh reads PI_IMAGE from machine.env"
+  printf '# pic machine v1\nPI_IMAGE=agent\n' > "$home/.pic/machine.env"
+  run_it env HOME="$home" CONTAINER_CLI="$fake" bash "$clear_sh" help
+  expect_status 1 "clear.sh refuses a bad PI_IMAGE in machine.env"
+  contains 'PI_IMAGE (in $HOME/.pic/machine.env) must be min, full or zig' "$(e)" "clear.sh names machine.env"
+  rm -f "$home/.pic/machine.env"
 }
 
 # The env file holds only secrets: a run that needs no key works without one.
@@ -1950,7 +2009,7 @@ for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_c
          case_netlock_modes case_netlock_capability case_proxy_running_no_addr case_model_url \
          case_config_command case_images_command \
          case_min case_enforcer_check_script case_offline_run case_offline_refusals case_offline_check \
-         case_local_model_no_key case_no_env_file case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
+         case_local_model_no_key case_no_env_file case_machine_env case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
   "$c"
 done
 

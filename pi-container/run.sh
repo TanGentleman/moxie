@@ -14,6 +14,7 @@ here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib/lock.sh"
 . "$here/lib/netlock.sh"
 pi_overrides_load "$(pi_pic_home)/overrides.env" || { echo "run.sh: $pi_overrides_error" >&2; exit 2; }
+pi_machine_load "$(pi_pic_home)/machine.env" || { echo "run.sh: $pi_machine_error" >&2; exit 2; }
 cfg="${PI_CONFIG_DIR:-$(pi_default_config_dir)}"
 env_file="${PI_ENV_FILE:-$cfg/env}"
 settings_file="${PI_SETTINGS_FILE:-$cfg/settings.json}"
@@ -77,13 +78,18 @@ Run options:
 PI_EXTRA_TUNNEL=HOST[,HOST...] (or https://HOST), in the shell or the env file,
 adds hosts to the profile's tunnel for runs behind pi-proxy.
 
-PI_MODEL_CONTEXT=TOKENS (default 65536): with an http model_url, the context
-window Pi is told, so it compacts before the model server refuses a prompt.
-Match the server's limit (spikes/local-model: LOCAL_MODEL_CONTEXT).
+PI_MODEL_CONTEXT=TOKENS (default LOCAL_MODEL_CONTEXT, else 65536): with an
+http model_url, the context window Pi is told, so it compacts before the model
+server refuses a prompt. spikes/local-model takes LOCAL_MODEL_CONTEXT too, so
+set that alone for it.
 
-Image, egress and model_url: a flag, then PI_IMAGE, PI_EGRESS, PI_MODEL_URL,
-then full, standard, openrouter. Set the env vars in an alias:
-  alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic --instance offline'
+Image, egress and model_url: a flag, then PI_IMAGE, PI_EGRESS, PI_MODEL_URL
+in the shell, then $PIC_HOME/machine.env (default ~/.pic), then full,
+standard, openrouter. machine.env, for this Mac (docs/configuration.md):
+  # pic machine v1
+  PI_IMAGE=min
+  PI_EGRESS=offline
+  PI_MODEL_URL=http://gateway:8090
 EOF
 }
 
@@ -185,25 +191,33 @@ if [ -n "$legacy" ]; then
   echo "run.sh: $legacy" >&2
   exit 2
 fi
+# Where a value came from, for messages: "" from the shell, else machine.env.
+from_machine() { # name
+  [ "$(pi_machine_source "$1")" = env ] || printf ' (in %s)' "$(pi_show "$(pi_pic_home)/machine.env")"
+}
 if [ -n "${PI_IMAGE:-}" ] && ! pi_pi_pack_valid "$PI_IMAGE"; then
-  echo "run.sh: PI_IMAGE must be min, full or zig" >&2; exit 2
+  echo "run.sh: PI_IMAGE$(from_machine PI_IMAGE) must be min, full or zig" >&2; exit 2
 fi
 if [ -n "${PI_EGRESS:-}" ] && ! pi_egress_valid "$PI_EGRESS"; then
-  echo "run.sh: PI_EGRESS must be a profile name: standard, offline, or NAME for $cfg/egress/NAME.json" >&2; exit 2
+  echo "run.sh: PI_EGRESS$(from_machine PI_EGRESS) must be a profile name: standard, offline, or NAME for $cfg/egress/NAME.json" >&2; exit 2
 fi
 if [ -n "${PI_MODEL_URL:-}" ] && ! pi_model_url_split "$PI_MODEL_URL" >/dev/null; then
-  echo "run.sh: PI_MODEL_URL must be openrouter or http://HOST:PORT" >&2; exit 2
+  echo "run.sh: PI_MODEL_URL$(from_machine PI_MODEL_URL) must be openrouter or http://HOST:PORT" >&2; exit 2
 fi
-if [ -n "${PI_MODEL_CONTEXT:-}" ] && ! pi_model_context_valid "$PI_MODEL_CONTEXT"; then
-  echo "run.sh: PI_MODEL_CONTEXT must be a whole number of tokens from 32768 to 1048576" >&2; exit 2
-fi
-read -r pack pack_source <<<"$(pi_config_pick "$flag_image" "${PI_IMAGE:-}" "$pi_config_default_image")"
-read -r egress_mode egress_source <<<"$(pi_config_pick "$flag_egress" "${PI_EGRESS:-}" "$pi_config_default_egress")"
-read -r model_url model_url_source <<<"$(pi_config_pick "$flag_model_url" "${PI_MODEL_URL:-}" "$pi_config_default_model_url")"
+for ctx_var in PI_MODEL_CONTEXT LOCAL_MODEL_CONTEXT; do
+  if [ -n "${!ctx_var:-}" ] && ! pi_model_context_valid "${!ctx_var}"; then
+    echo "run.sh: $ctx_var$(from_machine "$ctx_var") must be a whole number of tokens from 32768 to 1048576" >&2; exit 2
+  fi
+done
+read -r pack pack_source <<<"$(pi_config_pick "$flag_image" "${PI_IMAGE:-}" "$pi_config_default_image" "$(pi_machine_source PI_IMAGE)")"
+read -r egress_mode egress_source <<<"$(pi_config_pick "$flag_egress" "${PI_EGRESS:-}" "$pi_config_default_egress" "$(pi_machine_source PI_EGRESS)")"
+read -r model_url model_url_source <<<"$(pi_config_pick "$flag_model_url" "${PI_MODEL_URL:-}" "$pi_config_default_model_url" "$(pi_machine_source PI_MODEL_URL)")"
 model_key=$(pi_model_key_name "$model_url")
-model_context=$(pi_model_context "$model_url" "${PI_MODEL_CONTEXT:-}")
-model_context_source=default
-[ -z "${PI_MODEL_CONTEXT:-}" ] || model_context_source=env
+model_context="" model_context_source=""
+read -r model_context model_context_source <<<"$(pi_model_context "$model_url" "${PI_MODEL_CONTEXT:-}" "${LOCAL_MODEL_CONTEXT:-}")" || true
+case $model_context_source in
+  PI_MODEL_CONTEXT|LOCAL_MODEL_CONTEXT) model_context_source="$model_context_source, $(pi_machine_source "$model_context_source")" ;;
+esac
 image=$(pi_pack_tag "$pack")
 if ! egress_file=$(pi_egress_file "$egress_mode" "$here/egress" "$cfg/egress"); then
   echo "run.sh: egress \"$egress_mode\" is neither built in ($pi_egress_builtin_names) nor $cfg/egress/$egress_mode.json" >&2
@@ -253,7 +267,7 @@ config_summary() {
   elif [ "$model_url" = openrouter ]; then printf '  models   openrouter.ai with OPENROUTER_API_KEY from the env file\n'
   else printf '  models   model_url only; no cloud key\n'; fi
   if [ -n "$model_context" ]; then
-    printf '  context  %s tokens, Pi compacts below it (PI_MODEL_CONTEXT, %s); the model server must take as many\n' "$model_context" "$model_context_source"
+    printf '  context  %s tokens, Pi compacts below it (%s); the model server must take as many\n' "$model_context" "$model_context_source"
   fi
   if [ "$egress_token" != true ]; then printf '  token    none\n'
   elif ! pi_egress_tunnels "$pack_caps" gh; then printf '  token    none: the %s pack has no gh\n' "$pack"
@@ -282,7 +296,7 @@ case "${1:-}" in
       --json) [ $# -eq 2 ] || { echo "run.sh: config takes only --json" >&2; exit 2; }
           pi_config_json "$pack" "$pack_source" "$egress_mode" "$egress_source" \
             "$model_url" "$model_url_source" "$image" "$egress_file" "$egress_tunnel" "$egress_model_rule" "$egress_token" \
-            "$extra_tunnel" "$extra_source" "$model_context" ;;
+            "$extra_tunnel" "$extra_source" "$model_context" "$model_context_source" ;;
       *) echo "run.sh: config takes only --json" >&2; exit 2 ;;
     esac
     exit 0
