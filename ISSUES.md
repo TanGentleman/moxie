@@ -40,9 +40,11 @@ per-model fix is a `modelOverrides` entry in `<agent-dir>/models.json`:
 
 Not fixed. Options:
 
-- `run.sh` seeds `$PI_CONFIG_DIR/models.json` and mounts it read-only like
-  `settings.json`. Pi-native, also applies under `--allow-egress`, one model
-  per entry.
+- `run.sh` already writes and mounts a read-only `models.json` with
+  `modelOverrides` for an http `model_url`
+  ([model context](pi-container/docs/configuration.md#model-context)). Mount
+  one for `openrouter` too, with a `maxTokens` cap for the ids the run names.
+  Pi-native, one model per entry; `--allow-egress` would need the same mount.
 - `proxy.py` clamps `max_tokens` in OpenRouter request bodies to a
   `PI_MAX_TOKENS`. Covers every model, but not `--allow-egress`, and the proxy
   starts rewriting bodies.
