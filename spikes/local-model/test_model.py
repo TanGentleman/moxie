@@ -191,7 +191,9 @@ class CLI(unittest.TestCase):
         down = self.status()
         self.assertEqual((down["state"], down["model"], down["backend"], down["model_url"]),
                          ("down", NAME, "omlx", None))
-        p = self.serve(FAKE_LOAD_S="1")
+        # The fake load starts with the backend, before the gateway answers;
+        # 5 s keeps it loading past a slow gateway start.
+        p = self.serve(FAKE_LOAD_S="5")
         self.assertEqual(self.status()["state"], "loading")
         self.wait_up(p)
         s = self.status()
@@ -292,7 +294,10 @@ class CLI(unittest.TestCase):
 
     def test_no_container_network(self):
         self.wait_up(self.serve())
-        self.assertIn("serve --containers", self.ok("status").stdout)
+        # Also what a --containers gateway shows before the first container
+        # brings up the bridge address: it is not told to restart.
+        self.assertIn("model_url  none yet: a serve --containers gateway joins the container network when a container starts",
+                      self.ok("status").stdout)
 
     def test_serve_reports_a_failed_start(self):
         p = self.serve(FAKE_FAIL="1")
