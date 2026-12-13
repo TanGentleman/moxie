@@ -108,7 +108,7 @@ cmd_uninstall() {
 }
 
 status_json() {
-  local st gw="" model="" backend="" model_url="" server_log="" info context=null requests=null
+  local st gw="" model="" backend="" model_url="" server_log="" info context=null requests=null args=null extra=null
   st=$(state)
   if [ "$st" != down ] && gw=$( (container_gateway) 2>/dev/null ) && [ "$(probe "$gw")" != down ]; then
     model_url="http://gateway:$port"
@@ -116,14 +116,17 @@ status_json() {
   if info=$(model_info 2>/dev/null); then
     model=$(jq -r .name <<<"$info"); backend=$(jq -r .backend <<<"$info"); server_log=$(jq -r .server_log <<<"$info")
     context=$(jq .context <<<"$info"); requests=$(jq .requests <<<"$info")
+    args=$(jq -c .server_args <<<"$info"); extra=$(jq -c .extra_server_args <<<"$info")
   fi
   jq -n --arg state "$st" --arg model "$model" --arg backend "$backend" --argjson port "$port" \
     --arg model_url "$model_url" --arg home "$home" --arg server_log "$server_log" \
     --argjson context "$context" --argjson requests "$requests" \
+    --argjson args "$args" --argjson extra "$extra" \
     '{v: 1, state: $state,
       model: (if $model == "" then null else $model end),
       backend: (if $backend == "" then null else $backend end),
       context: $context, requests: $requests,
+      server_args: $args, extra_server_args: $extra,
       url: "http://127.0.0.1:\($port)/v1",
       model_url: (if $model_url == "" then null else $model_url end),
       home: $home, log: "\($home)/logs/backend.log",
@@ -136,6 +139,7 @@ status_text() {
     "model      \(.model // "none (see the error from: \($cli) check)") (\(.backend // "-"))",
     "url        \(.url)",
     (if .model then "context    \(.context // "default") tokens, \(.requests // "default") request(s) at a time (LOCAL_MODEL_CONTEXT, LOCAL_MODEL_REQUESTS; shell or machine.env)" else empty end),
+    (if .model then "args       \(if (.server_args | length) > 0 then .server_args | join(" ") else "none" end) (models/\(.model).json)\(if (.extra_server_args | length) > 0 then ", then \(.extra_server_args | join(" ")) (LOCAL_MODEL_SERVER_ARGS); the last value of a flag wins" else "" end)" else empty end),
     (if .model_url then "model_url  \(.model_url)  (\(if .context then "PI_MODEL_CONTEXT=\(.context) " else "" end)pi-container/run.sh --egress offline --model-url \(.model_url))",
       "machine    for every run.sh and fleet turn on this Mac, put in \($machine): PI_MODEL_URL=\(.model_url)\(if .context then " LOCAL_MODEL_CONTEXT=\(.context)" else "" end)"
      elif .state != "down" then "model_url  none yet: a serve --containers gateway joins the container network when a container starts; without --containers, restart serve with it"

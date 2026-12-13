@@ -76,6 +76,11 @@ LOCAL_MODEL_REQUESTS=2
 
 A value in the shell wins over the file's. `model status` shows both values
 and the `machine.env` lines for Pi.
+`LOCAL_MODEL_SERVER_ARGS` (shell or `machine.env`) adds this Mac's flags for
+the backend after the model file's `server_args`; the last value of a flag
+wins, so `LOCAL_MODEL_SERVER_ARGS=--memory-guard balanced` replaces
+`aggressive` on a Mac with memory to spare. It is split on whitespace and takes
+no quotes, and the flags the CLI sets are refused. `model status` shows both.
 `pi-container/run.sh check` fails when Pi's context is larger than the
 gateway's. These sizes are estimates from the model's config. To see real use,
 read the token counts in `logs/requests.jsonl`, and look for "memory guard" in

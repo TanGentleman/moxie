@@ -12,7 +12,10 @@ runs at once; size both for the smallest Mac the file targets.
 LOCAL_MODEL_CONTEXT and LOCAL_MODEL_REQUESTS override them on a bigger one.
 model_settings is the model's entry in the backend's per-model settings;
 server_args go to the backend unchanged, after the flags it owns. Both are
-written fresh on every start, so this file is the only place to change them.
+written fresh on every start, so this file is the only place to change them,
+but for LOCAL_MODEL_SERVER_ARGS: this Mac's backend flags, split on whitespace
+and given after server_args, so a flag in both takes this value (argparse keeps
+the last).
 LOCAL_MODEL=<name> picks the model; without it, the only model in models/, else
 the one with "default": true.
 
@@ -160,6 +163,24 @@ def count(value, bounds, where):
     return value
 
 
+def refuse_owned(args, owned, where):
+    for a in args:
+        flag = a.split("=", 1)[0]
+        # argparse also takes an unambiguous prefix (--base for --base-path).
+        if flag.startswith("--") and len(flag) > 2 and any(o.startswith(flag) for o in owned):
+            raise ConfigError(f"{where} must not set {flag}; the CLI sets {', '.join(owned)}")
+
+
+def extra_args(value, owned):
+    """LOCAL_MODEL_SERVER_ARGS as a list. machine.env has no quoting, so
+    neither does this: a quote would reach the backend as part of a flag."""
+    if any(q in value for q in "\"'"):
+        raise ConfigError("LOCAL_MODEL_SERVER_ARGS is split on whitespace and takes no quotes")
+    args = value.split()
+    refuse_owned(args, owned, "LOCAL_MODEL_SERVER_ARGS")
+    return args
+
+
 def load_model(path):
     m = read_json(path)
     exact_keys(m, {"v", "backend", "weights"}, {"default", "context", "requests", "model_settings", "server_args"}, path)
@@ -186,11 +207,7 @@ def load_model(path):
     for key, val in (("weights.exclude", w["exclude"]), ("server_args", args)):
         if not isinstance(val, list) or not all(isinstance(x, str) and x for x in val):
             raise ConfigError(f"{path}: {key} must be a list of non-empty strings")
-    for a in args:
-        flag = a.split("=", 1)[0]
-        # argparse also takes an unambiguous prefix (--base for --base-path).
-        if flag.startswith("--") and len(flag) > 2 and any(o.startswith(flag) for o in b.owned):
-            raise ConfigError(f"{path}: server_args must not set {flag}; the CLI sets {', '.join(b.owned)}")
+    refuse_owned(args, b.owned, f"{path}: server_args")
     ms = m.setdefault("model_settings", {})
     if not isinstance(ms, dict):
         raise ConfigError(f"{path}: model_settings must be an object")
@@ -248,6 +265,7 @@ def info(here, home, name="", environ=None):
     return {"name": name, "default": m["default"], "context": m["context"], "requests": m["requests"],
             "backend": m["backend"], "weights": m["weights"],
             "model_settings": m["model_settings"], "server_args": m["server_args"],
+            "extra_server_args": extra_args(environ.get("LOCAL_MODEL_SERVER_ARGS", ""), b.owned),
             "dir": d, "installed": installed, "platform": b.platform, "server_log": b.server_log(home)}
 
 
@@ -272,7 +290,8 @@ def main():
         except ConfigError as e:
             sys.exit(f"model: models/{i['name']}.json: {e}")
         b.prepare(home, i["name"], i["model_settings"], i["context"])
-        argv = b.argv(os.path.join(home, "venv"), home, int(sys.argv[2]), i["server_args"], i["requests"])
+        argv = b.argv(os.path.join(home, "venv"), home, int(sys.argv[2]),
+                      i["server_args"] + i["extra_server_args"], i["requests"])
         os.execve(argv[0], argv, b.env(home, os.environ))
     else:
         sys.exit(usage)

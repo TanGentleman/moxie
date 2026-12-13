@@ -276,6 +276,34 @@ class CLI(unittest.TestCase):
         write(os.path.join(pic, "machine.env"), "# pic machine v1\nLOCAL_MODEL_CONTEXT=64k\n")
         self.assertIn("LOCAL_MODEL_CONTEXT must be a whole number", self.fails("serve"))
 
+    def test_extra_server_args(self):
+        """LOCAL_MODEL_SERVER_ARGS goes after the file's server_args, so its value
+        of a flag wins (argparse keeps the last); the shell beats machine.env."""
+        m = config.load_model(os.path.join(HERE, "models", NAME + ".json"))
+        s = self.status()
+        self.assertEqual((s["server_args"], s["extra_server_args"]), (m["server_args"], []))
+        self.assertNotIn("LOCAL_MODEL_SERVER_ARGS", self.ok("status").stdout)
+        write(os.path.join(self.user, ".pic", "machine.env"),
+              "# pic machine v1\nLOCAL_MODEL_SERVER_ARGS=--memory-guard  balanced\t--max-num-seqs=4\n")
+        extra = ["--memory-guard", "balanced", "--max-num-seqs=4"]
+        self.assertEqual(self.status()["extra_server_args"], extra)
+        self.assertIn(f"args       {' '.join(m['server_args'])} (models/{NAME}.json), then {' '.join(extra)} "
+                      "(LOCAL_MODEL_SERVER_ARGS); the last value of a flag wins", self.ok("status").stdout)
+        p = self.serve()
+        self.wait_up(p)
+        self.assertEqual(self.argv("backend")["argv"][-len(m["server_args"]) - 3:], m["server_args"] + extra)
+        p.send_signal(signal.SIGINT)
+        p.communicate(timeout=30)
+        shell = json.loads(self.ok("status", "--json", LOCAL_MODEL_SERVER_ARGS="--memory-guard off").stdout)
+        self.assertEqual(shell["extra_server_args"], ["--memory-guard", "off"])
+        for bad, why in (("--port 1", "must not set --port"), ("--base=/x", "must not set --base"),
+                         ("--memory-guard balanced --api k", "must not set --api"),
+                         ('"--memory-guard balanced"', "is split on whitespace and takes no quotes")):
+            with self.subTest(bad=bad):
+                self.assertIn(f"LOCAL_MODEL_SERVER_ARGS {why}", self.fails("serve", LOCAL_MODEL_SERVER_ARGS=bad))
+        write(os.path.join(self.user, ".pic", "machine.env"), "# pic machine v1\nLOCAL_MODEL_SERVER_ARGS=--host 0.0.0.0\n")
+        self.assertIn("LOCAL_MODEL_SERVER_ARGS must not set --host; the CLI sets --model-dir", self.fails("serve"))
+
     def test_serve_keeps_the_mac_awake(self):
         fakes = os.path.join(self.dir, "caffeinate-bin")
         write(os.path.join(fakes, "caffeinate"),
@@ -638,6 +666,17 @@ class Config(unittest.TestCase):
             config.selected(models, "c")
         with self.assertRaisesRegex(config.ConfigError, "must match"):
             config.selected(models, "B/../a")
+
+    def test_extra_args(self):
+        owned = config.Omlx.owned
+        self.assertEqual(config.extra_args("", owned), [])
+        self.assertEqual(config.extra_args(" --x 1\t--y=2 ", owned), ["--x", "1", "--y=2"])
+        for bad, why in (("--headless", "must not set --headless"), ("--mcp=x", "must not set --mcp"),
+                         ("--x 'a b'", "is split on whitespace and takes no quotes")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(config.ConfigError, "LOCAL_MODEL_SERVER_ARGS " + why):
+                config.extra_args(bad, owned)
+        i = config.info(HERE, self.dir, NAME, {"LOCAL_MODEL_SERVER_ARGS": "--memory-guard balanced"})
+        self.assertEqual(i["extra_server_args"], ["--memory-guard", "balanced"])
 
     def test_default_is_a_bool(self):
         self.assertTrue(self.load({**self.good, "default": True})["default"])

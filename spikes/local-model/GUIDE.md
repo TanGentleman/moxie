@@ -221,17 +221,19 @@ The CLI sets these, and refuses them in the file: `--model-dir`,
 `--base-path`, `--host`, `--port`, `--api-key`, `--hf-cache`, `--no-hf-cache`,
 `--headless`, `--mcp-config`, `--max-concurrent-requests`, `is_pinned`,
 `is_default`, `model_alias`, `max_context_window`. `serve` writes oMLX's
-settings again at each start, so edit the model file and restart `serve`.
+settings again at each start, so edit the model file (or
+`LOCAL_MODEL_SERVER_ARGS`) and restart `serve`.
 
-Environment variables (`LOCAL_MODEL`, `LOCAL_MODEL_CONTEXT` and
-`LOCAL_MODEL_REQUESTS` can also go in `$PIC_HOME/machine.env`, default
-`~/.pic/machine.env`; the shell wins):
+Environment variables (`LOCAL_MODEL`, `LOCAL_MODEL_CONTEXT`,
+`LOCAL_MODEL_REQUESTS` and `LOCAL_MODEL_SERVER_ARGS` can also go in
+`$PIC_HOME/machine.env`, default `~/.pic/machine.env`; the shell wins):
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `LOCAL_MODEL` | the `"default": true` file | The model file to use. |
 | `LOCAL_MODEL_HOME` | `~/.local/share/local-model` | Everything that `install` and `serve` make. |
 | `LOCAL_MODEL_CONTEXT`, `LOCAL_MODEL_REQUESTS` | the model file | This Mac's sizes. |
+| `LOCAL_MODEL_SERVER_ARGS` | none | This Mac's flags for `omlx serve`, after the file's `server_args`, so the last value of a flag wins (`--memory-guard balanced`). Split on whitespace; no quotes. The CLI's own flags are refused here too. |
 | `LOCAL_MODEL_PORT` | 8090 | The gateway. Pi's `--model-url` must use the same port. |
 | `LOCAL_MODEL_BACKEND_PORT` | 8091 | oMLX, on loopback only. |
 

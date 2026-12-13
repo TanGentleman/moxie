@@ -9,7 +9,7 @@ spike_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 machine_env=${PIC_HOME:-${HOME%/}/.pic}
 machine_env=${machine_env%/}/machine.env
 pi_machine_load "$machine_env" || { echo "${0##*/}: $pi_machine_error" >&2; exit 1; }
-for v in LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS; do
+for v in LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS LOCAL_MODEL_SERVER_ARGS; do
   if [ -n "${!v:-}" ]; then export "$v"; fi
 done
 export LOCAL_MODEL_HOME=${LOCAL_MODEL_HOME:-$HOME/.local/share/local-model}
