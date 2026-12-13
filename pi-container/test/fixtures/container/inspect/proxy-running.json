@@ -3,7 +3,7 @@
     "configuration": {
       "capAdd": [],
       "capDrop": [],
-      "creationDate": "2026-11-28T05:25:56Z",
+      "creationDate": "2026-12-13T07:41:43Z",
       "dns": {
         "nameservers": [],
         "options": [],
@@ -15,10 +15,10 @@
           "annotations": {
             "com.apple.containerization.image.name": "docker.io/library/pi-proxy:local",
             "io.containerd.image.name": "docker.io/library/pi-proxy:local",
-            "org.opencontainers.image.created": "2026-11-27T07:39:50Z",
+            "org.opencontainers.image.created": "2026-12-13T07:34:23Z",
             "org.opencontainers.image.ref.name": "local"
           },
-          "digest": "sha256:5fa3dd1fa70e331b109f86bce990f6b380e5bb35cd698c49cb7f439c5821e1b8",
+          "digest": "sha256:08f4b93dc054cd0f59498474d36caf77acff22fb1472b660de8e8ba865f55809",
           "mediaType": "application/vnd.oci.image.index.v1+json",
           "size": 375
         },
@@ -30,21 +30,23 @@
           "/usr/local/bin/proxy.py"
         ],
         "environment": [
-          "PI_PROXY_CERT=redacted",
-          "PI_PROXY_ADDR_FILE=redacted",
           "PI_PROXY_LOCKED_CIDR=redacted",
-          "PI_PROXY_TUNNEL=redacted",
-          "LANG=redacted",
-          "GPG_KEY=redacted",
-          "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-          "PI_PROXY_MODEL_RULE=redacted",
-          "PYTHON_SHA256=redacted",
-          "PI_PROXY_KEY=redacted",
-          "PYTHON_VERSION=redacted",
+          "PI_PROXY_MODEL_PORT=redacted",
+          "PI_PROXY_MODEL_HOST=redacted",
           "PI_PROXY_PORT=redacted",
           "PI_PROXY_CA=redacted",
+          "PI_PROXY_MODEL_RULE=redacted",
+          "PI_ENV_FILE=redacted",
+          "PI_PROXY_ADDR_FILE=redacted",
+          "PYTHON_SHA256=redacted",
+          "PI_PROXY_KEY=redacted",
+          "PI_PROXY_CERT=redacted",
+          "PYTHON_VERSION=redacted",
+          "LANG=redacted",
+          "GPG_KEY=redacted",
           "PI_PROXY_EGRESS=redacted",
-          "PI_ENV_FILE=redacted"
+          "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "PI_PROXY_TUNNEL=redacted"
         ],
         "executable": "python3",
         "rlimits": [],
@@ -117,7 +119,7 @@
       "networks": [
         {
           "hostname": "pi-proxy",
-          "ipv4Address": "192.168.64.3/24",
+          "ipv4Address": "192.168.64.8/24",
           "ipv4Gateway": "192.168.64.1",
           "ipv6Address": "2001:db8::/64",
           "macAddress": "02:00:00:00:00:00",
@@ -127,7 +129,7 @@
         },
         {
           "hostname": "pi-proxy",
-          "ipv4Address": "172.30.240.2/24",
+          "ipv4Address": "172.30.240.17/24",
           "ipv4Gateway": "172.30.240.1",
           "ipv6Address": "2001:db8::/64",
           "macAddress": "02:00:00:00:00:00",
@@ -136,7 +138,7 @@
           "variant": "reserved"
         }
       ],
-      "startedDate": "2026-11-28T19:14:51Z",
+      "startedDate": "2026-12-13T07:41:43Z",
       "state": "running"
     }
   }

@@ -47,12 +47,6 @@ Not fixed. Options:
   `PI_MAX_TOKENS`. Covers every model, but not `--allow-egress`, and the proxy
   starts rewriting bodies.
 
-## The recorded image fixture still names Pi 1.6.0
-
-`pi-container/test/fixtures/container/image/inspect.json` was recorded from a
-1.6.0 image. Fixtures are recorder-owned; after building a 1.7.0 image, run
-`pi-container/test/record-fixtures.sh` on the Mac and review `git diff`.
-
 ## CI warning: `mlugg/setup-zig` targets Node 20
 
 GitHub runs it on Node 24 and annotates every run with a deprecation warning.

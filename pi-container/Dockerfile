@@ -3,7 +3,7 @@
 # `min` is Pi without enforcer or gh, so it skips the Zig build. `agent` and
 # `agent-gh` are intermediate stages, not packs. images.sh maps pack names to
 # targets and tags. Keep the common pins here.
-ARG PI_VERSION=1.7.0
+ARG PI_VERSION=1.10.0
 ARG ZIG_VERSION=0.17.0
 ARG ZIG_PUBKEY=RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U
 ARG NVIM_VERSION=0.12.6
@@ -11,7 +11,7 @@ ARG NVIM_SHA256=8f1f64a0bdb97247034038c3823c6cbad5bdf9ecd5751b85494b71c3ee04c815
 ARG ZLS_VERSION=0.17.0
 ARG ZLS_SHA256=0d314f3cab30da770328e1b8c84ab89bb308e56dbc26a85ac82429ff02b44873
 
-FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS base
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS base
 ARG PI_VERSION
 
 LABEL pi-container.pi-version="${PI_VERSION}"
