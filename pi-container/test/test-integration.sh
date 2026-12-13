@@ -1422,6 +1422,7 @@ done
 case $url in
   */egress) cat "$(dirname "$0")/egress" 2>/dev/null || echo offline ;;
   https://openrouter.ai/api/v1/key) printf '{"data":{"label":"local","limit":null}}\n' ;;
+  https://openrouter.ai/api/v1/models) cat "$(dirname "$0")/models" 2>/dev/null || exit 22 ;;
   https://github.com/|https://api.github.com/)
     [ "$w" != '%{http_connect}' ] || cat "$(dirname "$0")/connect" 2>/dev/null || printf 403; exit 56 ;;
   *) [ -z "$w" ] || printf '000'; exit 7 ;;
@@ -1500,7 +1501,7 @@ case_tokenless_clone() {
   contains 'token    none: no GITHUB_TOKEN in the env file' "$(o)" "config says the env file has no token"
   contains 'clone    --clone O/R from $HOME/.pic/config/mirrors/O/R.git if it exists, else GitHub (public repos only); nothing is pushed: there is no GITHUB_TOKEN in $HOME/.pic/config/env' "$(o)" "config says where --clone clones from"
   (cd "$t/project" && pi "$run_sh" config --json)
-  eq '["egress","egress_profile","image","model_url","source","tag","v"]' "$(o | jq -c 'keys')" "config --json keeps its keys"
+  eq '["egress","egress_profile","image","model_context","model_url","source","tag","v"]' "$(o | jq -c 'keys')" "config --json keeps its keys"
   # check and the proxy commands clone nothing, whatever PI_CLONE says.
   rm -rf "$cfg/mirrors"
   fake_vm_curl "$t/vmbin"
@@ -1628,6 +1629,77 @@ case_clone_boot_origin() {
   git -C "$t/work/repo" remote remove origin
   (cd "$t" && HOME="$t/home" PI_CLONE=owner/repo bash -c "$d" boot true)
   eq https://github.com/owner/repo.git "$(git -C "$t/work/repo" remote get-url origin 2>/dev/null)" "a kept volume with no origin gets one"
+}
+
+# With an http model_url, Pi's models.json gives the models it may name the
+# model server's context window, so Pi compacts before the server refuses.
+case_model_context() {
+  offline_world modelcontext
+  local models_mount f
+  case_env="PI_MODEL_URL=http://gateway:8090"
+  (cd "$t/project" && pi "$run_sh" pi --model openrouter/acme/other:high -p hi)
+  expect_status 0 "a local run with the default context"
+  models_mount=$(grep -o -- "-v [^ ]*/pi-models/models-[0-9]*\.json:/root/\.pi/agent/models\.json:ro" "$logfile" | head -n 1)
+  [ -n "$models_mount" ] && pass || fail "no read-only models.json mount: $(cat "$logfile")"
+  f=${models_mount#-v } f=${f%%:*}
+  eq '{"thinkingmachines/inkling-2-small":{"contextWindow":65536,"maxTokens":16384},"acme/other":{"contextWindow":65536,"maxTokens":16384}}' \
+    "$(jq -c .providers.openrouter.modelOverrides "$f")" "the default model and --model get the default window"
+  (cd "$t/project" && pi "$run_sh" config)
+  contains 'context  65536 tokens, Pi compacts below it (PI_MODEL_CONTEXT, default); the model server must take as many' "$(o)" "config shows the context"
+  (cd "$t/project" && pi "$run_sh" config --json)
+  eq 65536 "$(o | jq .model_context)" "config --json has the context"
+  : > "$logfile"
+  case_env="PI_MODEL_URL=http://gateway:8090 PI_MODEL_CONTEXT=262144"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 0 "a local run with a bigger context"
+  f=$(grep -o -- "-v [^ ]*/pi-models/models-[0-9]*\.json:" "$logfile" | head -n 1) f=${f#-v } f=${f%:}
+  eq '{"thinkingmachines/inkling-2-small":{"contextWindow":262144,"maxTokens":32768}}' \
+    "$(jq -c .providers.openrouter.modelOverrides "$f")" "PI_MODEL_CONTEXT sets the window; a reply stays at most 32768"
+  (cd "$t/project" && pi "$run_sh" config)
+  contains '(PI_MODEL_CONTEXT, env)' "$(o)" "config names the env source"
+  for bad in 1000 0131072 64k 2000000; do
+    : > "$logfile"
+    case_env="PI_MODEL_URL=http://gateway:8090 PI_MODEL_CONTEXT=$bad"
+    (cd "$t/project" && pi "$run_sh" pi)
+    expect_status 2 "PI_MODEL_CONTEXT=$bad is refused"
+    contains "PI_MODEL_CONTEXT must be a whole number of tokens from 32768 to 1048576" "$(e)" "PI_MODEL_CONTEXT=$bad reason"
+    log_lacks "CALL run" "a refused context starts nothing"
+  done
+  # OpenRouter: Pi's catalog has the model's own window.
+  printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' > "$cfg/env"
+  : > "$logfile"
+  case_env=""
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 0 "an openrouter run"
+  log_lacks "models.json" "openrouter mounts no models.json"
+  (cd "$t/project" && pi "$run_sh" config --json)
+  eq null "$(o | jq .model_context)" "openrouter has no model context"
+  (cd "$t/project" && pi "$run_sh" config)
+  not_contains '  context  ' "$(o)" "config shows no context for openrouter"
+  # check compares Pi's window with the gateway's context_length.
+  : > "$cfg/env"
+  fake_vm_curl "$t/vmbin"
+  printf 'standard\n' > "$t/vmbin/egress"
+  mkdir -p "$t/disk"
+  local have want
+  for have in 65536 131072 32768 none; do
+    case $have in
+      65536) want='the model server and Pi both use 65536 tokens' ;;
+      131072) want='the model server takes 131072 tokens; Pi compacts below PI_MODEL_CONTEXT=65536' ;;
+      32768) want='FAIL: the model server takes 32768 tokens, fewer than PI_MODEL_CONTEXT=65536; Pi would compact too late. Set PI_MODEL_CONTEXT=32768' ;;
+      none) want='WARN: the model server names no context limit; make sure it takes 65536 tokens (PI_MODEL_CONTEXT)' ;;
+    esac
+    if [ "$have" = none ]; then printf '{"data":[{"id":"x"}]}\n' > "$t/vmbin/models"
+    else printf '{"data":[{"id":"x","context_length":%s}]}\n' "$have" > "$t/vmbin/models"; fi
+    : > "$logfile"
+    (
+      cd "$t/project" || exit 1
+      export FAKE_CONTAINER_EXEC="$t/disk" FAKE_CONTAINER_PATH="$t/vmbin" PI_MODEL_URL=http://gateway:8090
+      pi "$run_sh" check
+    )
+    contains "$want" "$(o)" "check with a server context of $have"
+    [ "$have" = 32768 ] || not_contains 'FAIL: the model server' "$(o)" "check with a server context of $have fails nothing"
+  done
 }
 
 # A local model_url needs no OpenRouter key, under standard egress too.
@@ -1843,7 +1915,7 @@ for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_c
          case_netlock_modes case_netlock_capability case_proxy_running_no_addr case_model_url \
          case_config_command case_images_command \
          case_min case_enforcer_check_script case_offline_run case_offline_refusals case_offline_check \
-         case_local_model_no_key case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
+         case_local_model_no_key case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
   "$c"
 done
 

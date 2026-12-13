@@ -63,4 +63,7 @@ for h in '' openrouter.ai github.com localhost 127.0.0.1 1.1.1.1 100.100.100.100
   rc 1 "offline upstream [$h] should be invalid" pi_offline_upstream_valid "$h"
 done
 
+for n in 32768 65536 1048576; do rc 0 "context $n" pi_model_context_valid "$n"; done
+for n in '' 0 32767 1048577 065536 64k 1e5 -65536 99999999999; do rc 1 "context [$n] refused" pi_model_context_valid "$n"; done
+
 finish

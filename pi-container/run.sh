@@ -77,6 +77,10 @@ Run options:
 PI_EXTRA_TUNNEL=HOST[,HOST...] (or https://HOST), in the shell or the env file,
 adds hosts to the profile's tunnel for runs behind pi-proxy.
 
+PI_MODEL_CONTEXT=TOKENS (default 65536): with an http model_url, the context
+window Pi is told, so it compacts before the model server refuses a prompt.
+Match the server's limit (spikes/local-model: LOCAL_MODEL_CONTEXT).
+
 Image, egress and model_url: a flag, then PI_IMAGE, PI_EGRESS, PI_MODEL_URL,
 then full, standard, openrouter. Set the env vars in an alias:
   alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic --instance offline'
@@ -190,10 +194,16 @@ fi
 if [ -n "${PI_MODEL_URL:-}" ] && ! pi_model_url_split "$PI_MODEL_URL" >/dev/null; then
   echo "run.sh: PI_MODEL_URL must be openrouter or http://HOST:PORT" >&2; exit 2
 fi
+if [ -n "${PI_MODEL_CONTEXT:-}" ] && ! pi_model_context_valid "$PI_MODEL_CONTEXT"; then
+  echo "run.sh: PI_MODEL_CONTEXT must be a whole number of tokens from 32768 to 1048576" >&2; exit 2
+fi
 read -r pack pack_source <<<"$(pi_config_pick "$flag_image" "${PI_IMAGE:-}" "$pi_config_default_image")"
 read -r egress_mode egress_source <<<"$(pi_config_pick "$flag_egress" "${PI_EGRESS:-}" "$pi_config_default_egress")"
 read -r model_url model_url_source <<<"$(pi_config_pick "$flag_model_url" "${PI_MODEL_URL:-}" "$pi_config_default_model_url")"
 model_key=$(pi_model_key_name "$model_url")
+model_context=$(pi_model_context "$model_url" "${PI_MODEL_CONTEXT:-}")
+model_context_source=default
+[ -z "${PI_MODEL_CONTEXT:-}" ] || model_context_source=env
 image=$(pi_pack_tag "$pack")
 if ! egress_file=$(pi_egress_file "$egress_mode" "$here/egress" "$cfg/egress"); then
   echo "run.sh: egress \"$egress_mode\" is neither built in ($pi_egress_builtin_names) nor $cfg/egress/$egress_mode.json" >&2
@@ -242,6 +252,9 @@ config_summary() {
   if [ "$egress_model_rule" = private ]; then printf '  models   model_url only, on gateway or a private IPv4 address\n'
   elif [ "$model_url" = openrouter ]; then printf '  models   openrouter.ai with OPENROUTER_API_KEY from the env file\n'
   else printf '  models   model_url only; no cloud key\n'; fi
+  if [ -n "$model_context" ]; then
+    printf '  context  %s tokens, Pi compacts below it (PI_MODEL_CONTEXT, %s); the model server must take as many\n' "$model_context" "$model_context_source"
+  fi
   if [ "$egress_token" != true ]; then printf '  token    none\n'
   elif ! pi_egress_tunnels "$pack_caps" gh; then printf '  token    none: the %s pack has no gh\n' "$pack"
   elif [ -n "$gh_token_set" ]; then printf '  token    GITHUB_TOKEN from the env file\n'
@@ -269,7 +282,7 @@ case "${1:-}" in
       --json) [ $# -eq 2 ] || { echo "run.sh: config takes only --json" >&2; exit 2; }
           pi_config_json "$pack" "$pack_source" "$egress_mode" "$egress_source" \
             "$model_url" "$model_url_source" "$image" "$egress_file" "$egress_tunnel" "$egress_model_rule" "$egress_token" \
-            "$extra_tunnel" "$extra_source" ;;
+            "$extra_tunnel" "$extra_source" "$model_context" ;;
       *) echo "run.sh: config takes only --json" >&2; exit 2 ;;
     esac
     exit 0
@@ -723,6 +736,23 @@ EOF
   )
 }
 
+# With an http model_url, Pi's models.json gives the model it may name the
+# context window of the model server (pi_model_context), so Pi compacts in
+# time. Each content gets its own file, never rewritten, so a run starting
+# with another PI_MODEL_CONTEXT cannot change the file under a running one.
+write_models_json() { # command args
+  local json file
+  json=$(pi_model_ids "$settings_file" "$@" | pi_models_json "$model_context") ||
+    { echo "run.sh: cannot write Pi's models.json" >&2; exit 1; }
+  mkdir -p "$cfg/pi-models"
+  file="$cfg/pi-models/models-$(printf '%s\n' "$json" | cksum | cut -d' ' -f1).json"
+  if [ ! -f "$file" ]; then
+    printf '%s\n' "$json" > "$file.$$" && mv -f "$file.$$" "$file" ||
+      { echo "run.sh: cannot write $file" >&2; exit 1; }
+  fi
+  printf '%s\n' "$file"
+}
+
 # Refuse project mounts that expose secrets.
 guard_mount() {
   local pwd_phys home_phys secret
@@ -1087,6 +1117,7 @@ fi
 # no session or install outlives the run.
 [ -n "$fleet_state" ] || [ "$scratch" = 1 ] || args+=(-v "$agent_volume:/root/.pi/agent")
 args+=(-v "$settings_file:/root/.pi/agent/settings.json:ro")
+if [ -n "$model_context" ]; then args+=(-v "$(write_models_json "$@"):/root/.pi/agent/models.json:ro"); fi
 if [ "$egress" != 1 ] && [ -s "$cfg/pi.env" ]; then args+=(--env-file "$cfg/pi.env"); fi
 if [ -n "$clone" ]; then
   add_zig_cache_args "/work/${clone#*/}"
@@ -1114,7 +1145,7 @@ if [ "$1" = check ]; then
   fi
   read -r -d '' script <<'EOF' || true
 s=0
-mode=${2:-standard} token=${3:-true} tunnel=${4:-} rule=${5:-any} url=${6:-openrouter} gets=${7:-1}
+mode=${2:-standard} token=${3:-true} tunnel=${4:-} rule=${5:-any} url=${6:-openrouter} gets=${7:-1} ctx=${8:-}
 echo "== egress"
 echo "profile $mode: tunnel ${tunnel:-none}, model_url $rule, token $token"
 # Ask pi-proxy itself, so check reports the profile it enforces.
@@ -1147,6 +1178,22 @@ if r=$(curl -fsS -m 20 --cacert /etc/pi-proxy-ca/ca.pem https://openrouter.ai/ap
 else
   echo "FAIL: OpenRouter. See: run.sh proxy"
   s=1
+fi
+if [ -n "$ctx" ]; then
+  # Pi compacts below PI_MODEL_CONTEXT; a server that takes fewer tokens
+  # refuses the prompt first. The gateway names its limit as context_length.
+  echo "== context"
+  have=$(curl -fsS -m 20 --cacert /etc/pi-proxy-ca/ca.pem https://openrouter.ai/api/v1/models 2>/dev/null |
+    jq -r '.data[0].context_length // empty' 2>/dev/null || true)
+  case $have in
+    '') echo "WARN: the model server names no context limit; make sure it takes $ctx tokens (PI_MODEL_CONTEXT)" ;;
+    *[!0-9]*) echo "FAIL: the model server's context_length is not a number: $have"; s=1 ;;
+    *)
+      if [ "$have" -lt "$ctx" ]; then
+        echo "FAIL: the model server takes $have tokens, fewer than PI_MODEL_CONTEXT=$ctx; Pi would compact too late. Set PI_MODEL_CONTEXT=$have"; s=1
+      elif [ "$have" -gt "$ctx" ]; then echo "the model server takes $have tokens; Pi compacts below PI_MODEL_CONTEXT=$ctx"
+      else echo "the model server and Pi both use $ctx tokens"; fi ;;
+  esac
 fi
 echo "== GitHub"
 if [ "$gets" != 1 ]; then
@@ -1221,7 +1268,7 @@ EOF
   script="$script"$'\n'"$(enforcer_check_script)"
   # The lock's own checks (capabilities, DNS) end the script with exit $s.
   script="$script"$'\n'"$(pi_lock_check_script)"
-  set -- bash -c "$script" check "$check_repo" "$egress_mode" "$egress_token" "$egress_tunnel" "$egress_model_rule" "$model_url" "$pi_gets_token"
+  set -- bash -c "$script" check "$check_repo" "$egress_mode" "$egress_token" "$egress_tunnel" "$egress_model_rule" "$model_url" "$pi_gets_token" "$model_context"
   args+=(-w /tmp)
 elif [ -n "$fleet_state" ]; then
   args+=(-v "$fleet_state:$fleet_state" -e "FLEET_STATE=$fleet_state" -w /work)

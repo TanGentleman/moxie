@@ -26,6 +26,39 @@ pi_model_key_name() { # model_url
   esac
 }
 
+# The context window Pi is told for the model behind an http model_url, in
+# tokens; empty for openrouter. Pi's catalog has the cloud model's window (1M
+# for Inkling 2) and compacts only 16384 tokens below it, far past what a Mac
+# holds, so a local model would refuse the prompt first and Pi would stop.
+pi_model_context_default=65536
+pi_model_context() { # model_url, PI_MODEL_CONTEXT
+  [ "$1" = openrouter ] || printf '%s\n' "${2:-$pi_model_context_default}"
+}
+
+# The OpenRouter model ids a run's Pi may use, once each: the settings file's
+# defaultModel, then each --model in the command (fleet passes the session's),
+# without an openrouter/ prefix or a :thinking suffix.
+pi_model_ids() { # settings file, command args...
+  local f=$1 prev="" a
+  shift
+  {
+    jq -r 'select((.defaultProvider // "openrouter") == "openrouter") | .defaultModel // empty' "$f" 2>/dev/null || true
+    for a in "$@"; do
+      case $a in --model=*) printf '%s\n' "${a#--model=}" ;; esac
+      [ "$prev" != --model ] || printf '%s\n' "$a"
+      prev=$a
+    done
+  } | sed -E -e 's#^openrouter/##' -e 's#:(off|minimal|low|medium|high|xhigh|max)$##' | awk 'NF && !/^-/ && !seen[$0]++'
+}
+
+# Pi's models.json for those ids (stdin, one per line): each gets the context
+# window, and a quarter of it, at most 32768, for one reply.
+pi_models_json() { # context
+  jq -Rn --argjson n "$1" '{providers: {openrouter: {modelOverrides:
+    ([inputs | select(. != "") | {key: ., value: {contextWindow: $n, maxTokens: ([($n / 4 | floor), 32768] | min)}}]
+     | from_entries)}}}'
+}
+
 # The last NAME=value in an env file, carriage returns removed; nothing when
 # the file or the line is missing.
 pi_env_value() { # file, name
@@ -82,11 +115,12 @@ pi_config_combo_check() { # egress name, its model_url rule, model_url
 }
 
 # run.sh config --json.
-pi_config_json() { # image, image-source, egress, egress-source, model_url, model_url-source, tag, profile file, tunnel csv, model_url rule, github_token, extra tunnel, extra-source
+pi_config_json() { # image, image-source, egress, egress-source, model_url, model_url-source, tag, profile file, tunnel csv, model_url rule, github_token, extra tunnel, extra-source, model context
   jq -cn --arg image "$1" --arg is "$2" --arg egress "$3" --arg es "$4" \
     --arg url "$5" --arg us "$6" --arg tag "$7" --arg pf "$8" --arg tunnel "$9" --arg rule "${10}" --arg token "${11}" \
-    --arg extra "${12:-}" --arg xs "${13:-}" \
+    --arg extra "${12:-}" --arg xs "${13:-}" --arg ctx "${14:-}" \
     '{v: 1, image: $image, tag: $tag, egress: $egress, model_url: $url,
+      model_context: (if $ctx == "" then null else ($ctx | tonumber) end),
       source: ({image: $is, egress: $es, model_url: $us} + (if $extra == "" then {} else {extra_tunnel: $xs} end)),
       egress_profile: {file: $pf, tunnel: ($tunnel | split(",") | map(select(. != ""))), model_url: $rule, github_token: ($token == "true")}}
       + (if $extra == "" then {} else {extra_tunnel: ($extra | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))} end)'

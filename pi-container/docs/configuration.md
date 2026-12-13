@@ -28,14 +28,44 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
   network's IPv4 gateway, the Mac's side of the bridge (e.g. `192.168.64.1`).
   A local model server for containers listens there on port 8090 and serves
   OpenAI-compatible `/v1` and `/health`.
+- With an http `model_url`, Pi is told the model server's context window,
+  `PI_MODEL_CONTEXT` (default 65536 tokens), so it compacts before the server
+  refuses a prompt: see [Model context](#model-context).
 - Secrets never go here; they stay in the [env file](#host-env-file).
 - `run.sh config` prints the effective values and the source of each (`flag`,
   `env`, `default`); `run.sh config --json` prints
-  `{"v":1,"image","tag","egress","model_url","source":{...}}`.
+  `{"v":1,"image","tag","egress","model_url","model_context","source":{...}}`
+  (`model_context` is null with `openrouter`).
   `run.sh check` starts with the same summary.
 - A fleet node is the env `pic serve` was started with: fleetd passes these
-  vars to every `pi-ctr` turn, `GET /v1/node` reports them, and each turn
+  vars, and `PI_MODEL_CONTEXT`, to every `pi-ctr` turn, `GET /v1/node` reports them, and each turn
   records what it ran with. Restart `pic serve` to change them.
+
+### Model context
+
+Pi takes a model's context window from its catalog: 1,048,576 tokens for
+`thinkingmachines/inkling-2-small`, the cloud model. Pi compacts the
+conversation 16384 tokens below that window. A model on the Mac holds far
+fewer tokens, because its KV cache must fit in memory beside the weights. Past
+that point the server refuses the prompt, and Pi stops.
+
+So with an http `model_url`, `run.sh` mounts a `models.json` read-only at
+`/root/.pi/agent/models.json`. It sets `contextWindow` to `PI_MODEL_CONTEXT`
+for the settings file's `defaultModel` and for each `--model` in the command
+(fleet passes a session's model that way). It also caps one reply at
+`maxTokens`, a quarter of the window and at most 32768. Pi then compacts
+below the window, and its summary request fits too. With `openrouter`, no
+file is mounted, so Pi keeps its catalog's window.
+
+| `PI_MODEL_CONTEXT` | Default | Values |
+| --- | --- | --- |
+| Context window, in tokens, of the model behind an http `model_url` | `65536` | 32768–1048576 |
+
+Set it to the model server's own limit: for `spikes/local-model`, that is
+`LOCAL_MODEL_CONTEXT`. `model status` prints the `PI_MODEL_CONTEXT` to use,
+and `run.sh check` compares the two. A larger value means Pi compacts too late
+and stops when the server refuses the prompt; a smaller one compacts earlier
+than needed.
 
 ## Design decisions
 
@@ -76,6 +106,10 @@ mode does not require it.
   `pi-proxy`; empty with an http `model_url`, so no key stays in the proxy.
 - `$PI_CONFIG_DIR/private/egress.env`: the OpenRouter key plus the `pi.env`
   values, passed only to `--allow-egress`. See [Egress mode](egress.md).
+- `$PI_CONFIG_DIR/pi-models/models-<checksum>.json`: Pi's
+  [models.json](#model-context) for a run with an http `model_url`, mounted
+  read-only. One file per content, never rewritten; deleting the folder is
+  safe when no run is starting.
 - `$PI_CONFIG_DIR/pi.env`: the GitHub token and commit identity, passed only to
   Pi. With egress `offline`, or a pack without `gh` (`min`), it holds the
   commit identity only. It is created only when at least one value is present; removing a token
@@ -172,7 +206,7 @@ image has it, and always with its own GitHub token patterns.
 | `--manual [CMD]` | Open a shell without Pi or the proxy. See [Manual mode](manual.md). |
 | `--allow-egress` | Run Pi or `COMMAND` on the default network with the real OpenRouter key. Needs model_url `openrouter` and egress `standard`. See [Egress mode](egress.md). |
 | `COMMAND [ARG...]` | Run inside the normal Pi container instead of `pi`; for example, `run.sh bash`. |
-| `check [O/R]` | Print the config summary (and, when Pi cannot push, `O/R`'s mirror or the command to make it), then check the egress profile, keys, the proxy, GitHub (with a usable token, `gh auth status`; without one, that `pi-proxy` opens the tunnel; offline, that it is refused and the token absent), the egress lock, and enforcer when the image lists it. |
+| `check [O/R]` | Print the config summary (and, when Pi cannot push, `O/R`'s mirror or the command to make it), then check the egress profile, keys, the proxy, the model server's `context_length` against `PI_MODEL_CONTEXT` (http `model_url`), GitHub (with a usable token, `gh auth status`; without one, that `pi-proxy` opens the tunnel; offline, that it is refused and the token absent), the egress lock, and enforcer when the image lists it. |
 | `config [--json]` | Print the effective image, egress and model_url and their sources. Needs no container. |
 | `images` | List the packs: tag, built or not, capabilities. |
 | `proxy` / `proxy-stop` | Follow / stop the profile's proxy. |
@@ -337,6 +371,7 @@ exit 2 and name `pic migrate`; see
 | --- | --- | --- |
 | `PI_CPUS` | `4` | CPUs for normal and manual containers. |
 | `PI_MEMORY` | `4G` | Memory for normal and manual containers. |
+| `PI_MODEL_CONTEXT` | `65536` | Context window Pi is told for the model behind an http `model_url`. See [Model context](#model-context). |
 | `PI_NVIM_CONFIG` | `$PI_CONFIG_DIR/nvim` | Neovim config path on the Mac. |
 | `PI_NVIM_DATA` | `$PI_CONFIG_DIR/nvim-data` | Neovim data path on the Mac. |
 | `PI_NVIM_STATE` | `$PI_CONFIG_DIR/nvim-state` | Neovim state path on the Mac. |

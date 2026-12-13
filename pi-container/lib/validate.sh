@@ -87,3 +87,10 @@ pi_offline_upstream_valid() { # host
   [ "$a" = 169 ] && [ "$b" = 254 ] && return 0
   return 1
 }
+
+# PI_MODEL_CONTEXT: a whole number of tokens from 32768 (Pi compacts 16384
+# below the window and keeps 20000) to 1048576, without a leading zero.
+pi_model_context_valid() { # tokens
+  case ${1:-} in ''|0*|*[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le 7 ] && [ "$1" -ge 32768 ] && [ "$1" -le 1048576 ]
+}

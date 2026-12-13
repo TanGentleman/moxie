@@ -50,6 +50,20 @@ contains "openrouter is refused offline" "$(pi_config_combo_check offline privat
 contains "not 127.0.0.1" "$(pi_config_combo_check offline private http://127.0.0.1:8090)" "offline loopback reason"
 contains "egress lab needs model_url" "$(pi_config_combo_check lab private openrouter)" "a user profile is named"
 
+eq "" "$(pi_model_context openrouter 131072)" "openrouter has no model context"
+eq 65536 "$(pi_model_context http://gateway:8090 "")" "an http model_url defaults to 65536"
+eq 131072 "$(pi_model_context http://gateway:8090 131072)" "PI_MODEL_CONTEXT wins"
+printf '{"defaultProvider":"openrouter","defaultModel":"a/b"}\n' > "$tmp/settings.json"
+eq "$(printf 'a/b\nc/d\ne/f')" "$(pi_model_ids "$tmp/settings.json" pi --model openrouter/c/d:high --model=e/f -p "--model" --model a/b)" "ids: default, --model, once each"
+eq "x/y:free" "$(pi_model_ids /nonexistent --model x/y:free)" "an OpenRouter variant suffix stays; no settings file is fine"
+printf '{"defaultProvider":"anthropic","defaultModel":"claude"}\n' > "$tmp/settings.json"
+eq "" "$(pi_model_ids "$tmp/settings.json")" "another provider's default model is not an OpenRouter id"
+eq '{"providers":{"openrouter":{"modelOverrides":{"a/b":{"contextWindow":65536,"maxTokens":16384}}}}}' \
+  "$(printf 'a/b\n' | pi_models_json 65536 | jq -c .)" "models.json"
+eq '{"providers":{"openrouter":{"modelOverrides":{}}}}' "$(printf '' | pi_models_json 65536 | jq -c .)" "models.json without ids"
+eq 32768 "$(printf 'a/b\n' | pi_models_json 1048576 | jq '.providers.openrouter.modelOverrides["a/b"].maxTokens')" "a reply stays at most 32768"
+json=$(pi_config_json min env offline flag http://gateway:8090 default pi-min:local /p/offline.json "" private false "" "" 65536)
+eq 65536 "$(jq .model_context <<<"$json")" "json model context"
 json=$(pi_config_json min env offline flag http://gateway:8090 default pi-min:local /p/offline.json "" private false)
 eq '{"file":"/p/offline.json","tunnel":[],"model_url":"private","github_token":false}' "$(jq -c .egress_profile <<<"$json")" "json egress profile"
 json2=$(pi_config_json full default standard default openrouter default pi-full:local /p/standard.json "a.com,b.com" any true)
