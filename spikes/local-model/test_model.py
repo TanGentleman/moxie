@@ -363,13 +363,15 @@ class CLI(unittest.TestCase):
     def test_install_refuses_other_platforms(self):
         self.assertIn("needs Darwin/arm64", self.fails("install"))
 
-    def fake_install_tools(self, hf_fails=False):
-        """uname says Darwin/arm64; uv and the venv's hf record their arguments."""
+    def fake_install_tools(self, hf_fails=False, lock_stale=False):
+        """uname says Darwin/arm64; uv and the venv's hf record their arguments.
+        lock_stale: `uv lock --check` fails, as after a pin changes."""
         bin_dir = os.path.join(self.dir, "install-bin")
         write(os.path.join(bin_dir, "uname"),
               '#!/bin/sh\ncase $1 in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 1 ;; esac\n', 0o755)
         write(os.path.join(bin_dir, "uv"),
-              f'#!/bin/sh\necho "$PWD $*" >> "$LOCAL_MODEL_HOME/uv.calls"\n', 0o755)
+              f'#!/bin/sh\necho "$PWD $*" >> "$LOCAL_MODEL_HOME/uv.calls"\n'
+              + ('if [ "$*" = "lock --check" ]; then exit 1; fi\n' if lock_stale else ''), 0o755)
         write(os.path.join(self.home, "venv", "bin", "hf"), f"""#!{sys.executable}
 import json, os, sys
 a = sys.argv[1:]
@@ -403,12 +405,21 @@ sys.exit({1 if hf_fails else 0})
         with open(os.path.join(d, ".complete")) as f:
             self.assertEqual(f.read().strip(), w["revision"])
         with open(os.path.join(self.home, "uv.calls")) as f:
-            self.assertEqual(f.read().splitlines(), [f"{HERE} sync --frozen"] * 2)
+            self.assertEqual(f.read().splitlines(), [f"{HERE} lock --check", f"{HERE} sync --locked"] * 2)
         os.remove(os.path.join(self.home, "hf.argv"))
         code, out = self.answered("y", "install")
         self.assertEqual(code, 0, out)
         self.assertIn(f"already at {w['revision']}", out)
         self.assertFalse(os.path.exists(os.path.join(self.home, "hf.argv")))
+
+    def test_install_resolves_a_stale_lock_once(self):
+        self.fake_install_tools(lock_stale=True)
+        code, out = self.answered("y", "install")
+        self.assertEqual(code, 0, out)
+        self.assertIn("uv.lock does not match pyproject.toml", out)
+        with open(os.path.join(self.home, "uv.calls")) as f:
+            self.assertEqual(f.read().splitlines(),
+                             [f"{HERE} lock --check", f"{HERE} lock", f"{HERE} sync --locked"])
 
     def test_install_failed_download_is_not_complete(self):
         self.fake_install_tools(hf_fails=True)

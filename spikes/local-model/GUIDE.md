@@ -23,13 +23,99 @@ resolves it. Run everything from the repo root, with `S=spikes/local-model`.
 $S/model install
 ```
 
-Runs `uv sync` (oMLX is built from its git commit, so it needs `git`), then
-shows the `hf download` command and asks before running it. The weights repo is public;
+Runs `uv sync --locked`: oMLX comes from the wheel attached to its GitHub
+release, which carries its precompiled Metal kernels (a build from git source
+has none without Xcode's Metal toolchain). When `pyproject.toml` changed a pin
+since `uv.lock` was written, `install` first runs `uv lock` once; commit the
+new `uv.lock`. Then it shows the `hf download` command and asks before running it. The weights repo is public;
 `HF_TOKEN` or an existing `hf auth login` token only raises rate limits.
 Serving never contacts Hugging Face.
 
 An earlier install of this spike upgrades in place: stop its `serve`, then
 run `install` again. The weights stay; `uv sync` replaces the venv's packages.
+
+## 1b. A new Mac with an oMLX model already downloaded
+
+For a Mac that already holds an MLX model's weights, e.g. a Qwen 4 model
+downloaded with oMLX (its own default folder is `~/.omlx/models/<name>/`), and
+that should serve it instead of Inkling 2 Mini. Run from the repo root:
+
+```sh
+S=spikes/local-model
+H=${LOCAL_MODEL_HOME:-$HOME/.local/share/local-model}
+NAME=qwen4                        # lowercase letters, digits, . _ -; the file and folder name
+SRC=~/.omlx/models/<folder>       # where the weights are now: config.json, *.safetensors, tokenizer files
+```
+
+1. **Setup.** The root README's [Setup](../../README.md#setup): Apple
+   `container` (`container system start`) and uv. Then `pi-container/build.sh min`
+   for the eval image.
+
+2. **Model file** `$S/models/$NAME.json`. `weights` names the Hugging Face repo
+   and commit the folder came from; `install` and `status` compare the commit
+   with the folder's `.complete` (step 4), and nothing downloads while they match.
+   `trust_remote_code: true` lets oMLX run the model's own `tokenization_*.py`
+   or `modeling_*.py`; only set it for a repo you trust.
+
+   ```json
+   {"v": 1, "backend": "omlx", "default": true, "context": 65536, "requests": 1,
+    "weights": {"repo": "ORG/NAME", "revision": "<40-hex commit>"},
+    "model_settings": {"trust_remote_code": true,
+                       "temperature": 0.7, "top_p": 0.8, "top_k": 20, "max_tokens": 32768},
+    "server_args": ["--paged-ssd-cache-max-size", "16GB", "--memory-guard", "aggressive"]}
+   ```
+
+   Take the sampling values from the model's `generation_config.json` (in
+   `$SRC`), and size `context` and `requests` for this Mac
+   ([README: Sizes](README.md#sizes)). The commit: the `snapshots/<commit>`
+   folder name if the weights came through the Hugging Face cache, else the
+   repo's current one, if you downloaded it recently:
+
+   ```sh
+   curl -s https://huggingface.co/api/models/ORG/NAME | jq -r .sha
+   ```
+
+3. **Make it the default.** Exactly one model file may say `"default": true`.
+   On this Mac, set `"default": false` in `$S/models/inkling-2-mini.json` (a
+   local edit; don't commit it). Or leave both files alone and
+   `export LOCAL_MODEL=$NAME` in the shell profile, so every command uses it.
+   `$S/model status` names the model it picked.
+
+4. **Install, then put the weights in place.** `install` makes the venv. The
+   first run on a new `pyproject.toml` pin resolves `uv.lock` (network).
+   When it asks to download the weights, answer `n`:
+
+   ```sh
+   $S/model install                 # answer n to the download
+   mkdir -p "$H/models/$NAME"
+   cp -R "$SRC/." "$H/models/$NAME/"     # or mv, to keep one copy
+   jq -r .weights.revision "$S/models/$NAME.json" > "$H/models/$NAME/.complete"
+   $S/model install                 # says "already at <commit>"
+   ```
+
+   `serve` reads only `$H/models/`; oMLX never sees `~/.omlx`.
+
+5. **Check the Metal kernels** came with the wheel (every line `True`):
+
+   ```sh
+   "$H/venv/bin/python" -c 'from omlx.custom_kernels import native_kernel_status as s; [print(k, v["available"]) for k, v in s().items()]'
+   ```
+
+6. **Serve, check, use** (sections 2 and 3). `serve` refuses a `model_settings`
+   key oMLX does not know, so a typo in `trust_remote_code` stops it at start.
+   On a Mac bigger than the file's sizes, set them in the shell that runs
+   `serve` and tell Pi the same context:
+
+   ```sh
+   $S/model serve --containers      # own tab; "ready after Ns"
+   $S/model check
+   PI_MODEL_CONTEXT=65536 pi-container/run.sh --egress offline --model-url http://gateway:8090 check
+   ```
+
+If `serve` says the backend could not load the model, it prints oMLX's
+warnings; `$H/omlx/logs/server.log` has the rest. A model architecture newer
+than the pinned oMLX release needs a newer release: change the version and
+the index URL in `pyproject.toml` together, then run `install` again.
 
 ## 2. Serve
 

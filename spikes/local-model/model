@@ -50,8 +50,14 @@ cmd_install() {
   printf 'created by tan-toolchains spikes/local-model\n' > "$marker"
   mkdir -p "$home/logs"
 
-  echo "== 1/2 Python env (uv sync --frozen into $venv)"
-  (cd "$spike_dir" && uv sync --frozen)
+  echo "== 1/2 Python env (uv sync --locked into $venv)"
+  # uv.lock pins every package, oMLX's release wheel included, by hash. After
+  # a pin changes in pyproject.toml, it is resolved again once, here.
+  if ! (cd "$spike_dir" && uv lock --check >/dev/null 2>&1); then
+    echo "uv.lock does not match pyproject.toml; resolving it again (uv lock)"
+    (cd "$spike_dir" && uv lock)
+  fi
+  (cd "$spike_dir" && uv sync --locked)
 
   name=$(jq -r .name <<<"$info"); dir=$(jq -r .dir <<<"$info")
   repo=$(jq -r .weights.repo <<<"$info"); rev=$(jq -r .weights.revision <<<"$info")

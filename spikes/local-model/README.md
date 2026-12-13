@@ -19,7 +19,8 @@ and the local model, no OpenRouter key needed), or add `--egress offline` for
 the local model alone.
 Another model is another `models/<name>.json`; run any command with
 `LOCAL_MODEL=<name>` to use it, one model at a time.
-Guide: [GUIDE.md](GUIDE.md).
+Guide: [GUIDE.md](GUIDE.md); for a new Mac whose weights are already
+downloaded, [section 1b](GUIDE.md#1b-a-new-mac-with-an-omlx-model-already-downloaded).
 
 Needs [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
 `jq` ships with macOS 26. uv installs Python 3.12 itself. Everything goes in
@@ -42,7 +43,8 @@ state (`omlx/`: settings, logs, KV cache, and its HOME and TMPDIR), so
 
 | | Choice | Why |
 |---|---|---|
-| Runtime | [oMLX](https://github.com/jundot/omlx) v0.8.6rc1, a git dependency pinned to its commit in `uv.lock` | Loads Inkling 2 and parses its markup into `tool_calls` and `reasoning_content` itself, streaming or not; continuous batching and a paged KV cache on disk. A pre-release, not on PyPI; built without its optional custom kernels, so no Xcode is needed. |
+| Runtime | [oMLX](https://github.com/jundot/omlx) v0.8.6rc1, the wheel from its GitHub release, pinned by hash in `uv.lock` | Loads Inkling 2 and parses its markup into `tool_calls` and `reasoning_content` itself, streaming or not; continuous batching and a paged KV cache on disk. A pre-release, not on PyPI. The release wheel carries oMLX's precompiled Metal kernels, which a git build lacks without Xcode. |
+| Grammar | `xgrammar==0.2.9`, `apache-tvm-ffi==0.1.11` | oMLX's `[grammar]` pair, for structured output and the tokenizers that need it; later tvm-ffi releases crash xgrammar at import on macOS arm64. Pulls in torch. |
 | Weights | [mlx-community/Inkling-2-Mini-4bit](https://huggingface.co/mlx-community/Inkling-2-Mini-4bit), pinned revision | 17.3 GB vs 20.2 GB for the official checkpoint. |
 | `model_settings` | temperature 1.0, top-p 0.95, top-k 20, max 32768 tokens | The model's `generation_config`. `serve` also pins the model, so oMLX loads it at start rather than on the first request. |
 | `context`, `requests` | 65536 tokens, 1 request at a time | Sized for a 32 GB Mac; see [Sizes](#sizes). |

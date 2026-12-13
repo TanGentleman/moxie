@@ -3,9 +3,16 @@ name = "local-model-spike"
 version = "0"
 requires-python = "==3.12.*"
 dependencies = [
-    # oMLX v0.8.6rc1 (a pre-release; not on PyPI). Built from source without its
-    # optional custom kernels, so the build needs no Xcode or Metal toolchain.
-    "omlx @ git+https://github.com/jundot/omlx.git@9f86abb63f5c23066933cc9a96e0f35e4b3c40c7",
+    # oMLX v0.8.6rc1 (a pre-release; not on PyPI), only from the wheel attached
+    # to its GitHub release (the omlx-release index below). Release wheels carry
+    # oMLX's precompiled Metal kernels; a build from git source has none unless
+    # Xcode's Metal toolchain is present, and falls back to slower kernels.
+    "omlx==0.8.6rc1",
+    # Grammar-constrained decoding and the tokenizer support it needs; the
+    # same pair as oMLX's [grammar] extra (xgrammar 0.2.3 crashes at import
+    # with apache-tvm-ffi 0.1.13 on macOS arm64). xgrammar pulls in torch.
+    "xgrammar==0.2.9",
+    "apache-tvm-ffi==0.1.11",
     # `hf download` for model install; oMLX needs it too.
     "huggingface-hub",
 ]
@@ -13,3 +20,17 @@ dependencies = [
 [tool.uv]
 package = false
 environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+# Never build oMLX from an sdist: that build would lack the Metal kernels.
+no-build-package = ["omlx"]
+
+# The release's asset list, read as a flat index: uv picks the cp312 macOS
+# arm64 wheel from it and records its URL and hash in uv.lock. `explicit`:
+# only omlx comes from here, and omlx comes from nowhere else.
+[[tool.uv.index]]
+name = "omlx-release"
+url = "https://github.com/jundot/omlx/releases/expanded_assets/v0.8.6rc1"
+format = "flat"
+explicit = true
+
+[tool.uv.sources]
+omlx = { index = "omlx-release" }
