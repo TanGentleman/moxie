@@ -578,7 +578,7 @@ func (n *Node) input(s *session, login, key, text string) (uint64, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel, s.done = cancel, make(chan struct{})
-	t := Turn{Sid: s.st.Sid, Prompt: text, Model: s.st.Model, Repo: s.st.Repo, Branch: s.st.Branch, Base: s.st.Base}
+	t := Turn{Sid: s.st.Sid, Prompt: text, Model: s.st.Model, Repo: s.st.Repo, Branch: s.st.Branch, Base: s.st.Base, Commit: s.st.Commit}
 	if cfg != nil {
 		t.Config = *cfg
 	}

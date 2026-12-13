@@ -238,8 +238,8 @@ has "$osid" '"egress":"offline"' || fail "offline turns do not record egress off
 
 # No GitHub token: a standard session clones the mirror and bundles; when a
 # token comes back the next turn pushes the bundled work and drops the
-# bundle; without one again it starts from the refreshed mirror's
-# fleet/<sid>.
+# bundle; without one again it refuses a mirror older than that push and
+# starts from the refreshed mirror's fleet/<sid>.
 bundle_tip() { git bundle list-heads "$home/.pic/fleet/sessions/$1/state/repo.bundle" | awk '{print $1}'; }
 sed -i.bak '/^GITHUB_TOKEN=/d' "$cfg/env" && rm -f "$cfg/env.bak"
 restart_fleetd
@@ -256,8 +256,14 @@ t2=$(tip "fleet/$tsid")
 [ "$(git -C "$tmp/gh/o/r.git" rev-parse "$t2^")" = "$t1" ] || fail "the turn with a token did not push the bundled work"
 [ ! -e "$home/.pic/fleet/sessions/$tsid/state/repo.bundle" ] || fail "repo.bundle outlived the push"
 sed -i.bak '/^GITHUB_TOKEN=/d' "$cfg/env" && rm -f "$cfg/env.bak"
-git --git-dir="$cfg/mirrors/o/r.git" fetch -q --prune
 restart_fleetd
+# The mirror predates t2: the turn must refuse rather than start before it.
+say "$tsid" stale "write stale"
+[ "$(st "$tsid" commit)" = "$t2" ] && [ ! -e "$home/.pic/fleet/sessions/$tsid/state/repo.bundle" ] ||
+  fail "a turn ran on a mirror older than the session's last push"
+events "$tsid" | grep -q "lacks this session's commit $t2" ||
+  fail "the stale-mirror refusal is not the turn's exit reason"
+git --git-dir="$cfg/mirrors/o/r.git" fetch -q --prune
 say "$tsid" tok3 "write t3"
 t3=$(st "$tsid" commit)
 [ "$(tip "fleet/$tsid")" = "$t2" ] || fail "the tokenless turn pushed"

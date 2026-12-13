@@ -576,8 +576,8 @@ func TestRepoTurnResult(t *testing.T) {
 			t.Errorf("turn 1 env lacks %s:\n%s", want, b)
 		}
 	}
-	if strings.Contains(string(b), "FLEET_BASE=") {
-		t.Error("turn 1 got a base before one was recorded")
+	if strings.Contains(string(b), "FLEET_BASE=") || strings.Contains(string(b), "FLEET_COMMIT=") {
+		t.Error("turn 1 got a base or commit before one was recorded")
 	}
 
 	turn := func(prompt string) core.State {
@@ -608,8 +608,8 @@ func TestRepoTurnResult(t *testing.T) {
 		t.Fatalf("no result file changed the commit: %+v", st)
 	}
 	b, _ = os.ReadFile(filepath.Join(out, "env-"+sid))
-	if !strings.Contains(string(b), "FLEET_BASE="+sha1) {
-		t.Errorf("later turns lack the recorded base:\n%s", b)
+	if !strings.Contains(string(b), "FLEET_BASE="+sha1) || !strings.Contains(string(b), "FLEET_COMMIT="+sha2) {
+		t.Errorf("later turns lack the recorded base and commit:\n%s", b)
 	}
 
 	fid, err := n.Fork("tan", sid, "f1")

@@ -232,7 +232,9 @@ git -C ~/.pic/config/mirrors/O/R.git fetch --prune
 the command to make it. A kept clone volume's `origin` follows the source of
 each run. A fleet session keeps its work when this changes between turns: a
 turn that can push pushes the bundled commits and drops the bundle; one that
-cannot starts from the bundle, else the clone's `fleet/<sid>`. `--manual` and
+cannot starts from the bundle, else the clone's `fleet/<sid>`. After a push,
+refresh the mirror before a turn that cannot push: that turn refuses to start
+from a mirror without the session's last commit. `--manual` and
 `--allow-egress` clone from GitHub, with the token if there is one.
 
 ### Extra tunnel hosts

@@ -156,7 +156,8 @@ git -C ~/code/your-repo fetch /tmp/pi-work.bundle 'refs/heads/*:refs/remotes/pi/
 `pic config` shows `token` and where `--clone` clones from. Fleet turns
 keep their commits in the session's `repo.bundle`; take them out as in 3.
 Adding a token later (on `full` or `zig`) makes the session's next turn
-push them to `fleet/<sid>`.
+push them to `fleet/<sid>`. Removing it again: run `git -C $M fetch --prune`
+first, or the next turn refuses because the mirror lacks the pushed commits.
 
 ## Your own egress profile
 

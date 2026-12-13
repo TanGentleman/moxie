@@ -19,7 +19,9 @@
 # commits in $FLEET_STATE/repo.bundle instead. A session keeps its work when
 # that changes between turns: the bundle is read in both cases, a pushing
 # turn removes it once pushed, and a bundling turn starts from
-# origin/fleet/<sid> when there is no bundle.
+# origin/fleet/<sid> when there is no bundle. A bundling turn refuses to start
+# when its clone lacks $FLEET_COMMIT, the last commit fleetd recorded: the
+# mirror is older than the session's last push.
 #
 # Afterwards only agent.json, repo.bundle and pi/sessions/*.jsonl are kept in
 # $FLEET_STATE, so nothing else the container wrote reaches a checkpoint.
@@ -76,8 +78,8 @@ handoff="$FLEET_STATE/.pi-ctr-result"
 rm -f "$handoff"
 
 read -r -d '' turn <<'EOF' || true
-push=$1 base=$2 branch=$3 cap=$4 handoff=$5
-shift 5
+push=$1 base=$2 branch=$3 cap=$4 handoff=$5 last=$6
+shift 6
 log() { printf 'pi-ctr: %s\n' "$*" >&2; }
 event() { # ok, error-or-commit
   if [ "$1" = true ]; then
@@ -87,6 +89,11 @@ event() { # ok, error-or-commit
   fi
 }
 rm -f "$handoff"
+halt() { # reason: the turn does not start; fleetd shows the reason
+  log "$1"
+  jq -cn --arg e "$1" '{error: $e}' > "$handoff"
+  exit 1
+}
 pid=""
 trap '[ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null; log "aborted; pushing nothing"; exit 143' TERM INT
 if [ -z "$push" ]; then
@@ -102,7 +109,8 @@ offline=0 bundle="$FLEET_STATE/repo.bundle"
 # A bundle from earlier turns holds this session's newest commits, also when
 # this turn can push.
 if [ -f "$bundle" ]; then
-  git fetch -q "$bundle" '+refs/heads/*:refs/bundle/*' >&2 || { log "cannot read $bundle"; exit 1; }
+  git fetch -q "$bundle" '+refs/heads/*:refs/bundle/*' >&2 ||
+    halt "cannot read repo.bundle: the clone lacks commits it builds on. Refresh the mirror of $PI_CLONE (git -C MIRROR fetch --prune; run.sh config names MIRROR)"
 fi
 new_base=""
 if git rev-parse -q --verify "refs/bundle/$push^{commit}" >/dev/null; then
@@ -121,6 +129,12 @@ else
     git checkout -q -B "$push" >&2 || exit 1
   fi
   new_base=$(git rev-parse HEAD)
+fi
+# Without GitHub the clone is the mirror. A mirror older than this session's
+# last pushed commit would start the turn from before it, and the next push
+# would drop that work.
+if [ "$offline" = 1 ] && [ -n "$last" ] && ! git merge-base --is-ancestor "$last" HEAD 2>/dev/null; then
+  halt "the clone lacks this session's commit $last: the mirror of $PI_CLONE is older than the session's last push. Refresh it (git -C MIRROR fetch --prune; run.sh config names MIRROR)"
 fi
 "$@" <&0 & pid=$!
 wait "$pid"
@@ -192,7 +206,7 @@ opts=()
 [ -z "${FLEET_EGRESS:-}" ] || opts+=(--egress "$FLEET_EGRESS")
 [ -z "${FLEET_MODEL_URL:-}" ] || opts+=(--model-url "$FLEET_MODEL_URL")
 HOME=$PI_CTR_HOME "$here/run.sh" --fleet-state "$FLEET_STATE" "${opts[@]}" \
-  bash -c "$turn" turn "${FLEET_PUSH:-}" "${FLEET_BASE:-}" "${FLEET_BRANCH:-}" "$cap" "$handoff" pi "$@"
+  bash -c "$turn" turn "${FLEET_PUSH:-}" "${FLEET_BASE:-}" "${FLEET_BRANCH:-}" "$cap" "$handoff" "${FLEET_COMMIT:-}" pi "$@"
 code=$?
 
 if [ -f "$handoff" ] && [ ! -L "$handoff" ] && [ -n "${FLEET_RESULT:-}" ]; then
