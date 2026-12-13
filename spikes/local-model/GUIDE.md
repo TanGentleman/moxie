@@ -86,7 +86,9 @@ server. Pi's context is `PI_MODEL_CONTEXT`, else `LOCAL_MODEL_CONTEXT`, else
 set.
 
 To skip the flags, put the route in `~/.pic/machine.env`; every `run.sh`
-command and fleet turn on this Mac then uses it, and a flag still wins
+command on this Mac, and `pic serve` when it starts, then uses it, and a flag
+still wins. The file must be yours and not writable by group or others
+(`chmod go-w`)
 ([machine file](../../pi-container/docs/configuration.md#machine-file)):
 
 ```sh
@@ -213,7 +215,9 @@ Each run has its own folder, and `result.json` counts the requests that carry
 its Pi's session id. If Pi exits before it prints a session, the run counts
 the requests in its time window that carry no session id. Both evals use the
 one server: with `requests` 1, the other eval's request waits in oMLX's queue,
-so `seconds` includes that wait and `timeout_s` can run out sooner.
+so `seconds` includes that wait and `timeout_s` can run out sooner. Each
+instance keeps its own agent volume until
+`pi-container/clear.sh nuke agent --instance NAME` removes it.
 
 Task files carry `"v": 1`. Checks: `file_equals` (ignores surrounding
 whitespace), `file_contains`, `file_matches` (regex, multiline),
@@ -247,7 +251,8 @@ settings again at each start, so edit the model file (or
 
 Environment variables (`LOCAL_MODEL`, `LOCAL_MODEL_CONTEXT`,
 `LOCAL_MODEL_REQUESTS` and `LOCAL_MODEL_SERVER_ARGS` can also go in
-`$PIC_HOME/machine.env`, default `~/.pic/machine.env`; the shell wins):
+`$PIC_HOME/machine.env`, default `~/.pic/machine.env`; the shell wins; the
+file must be yours and not writable by group or others, `chmod go-w`):
 
 | Variable | Default | Meaning |
 |---|---|---|

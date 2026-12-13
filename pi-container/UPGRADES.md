@@ -39,6 +39,15 @@ binaries run on macOS and do not use its network.
   and 128GB Macs and adjust the defaults and README sizes.
 - The local model's `serve` does not restart a backend that dies; an
   unattended run then fails every turn until someone restarts it.
+- `model install` and `uninstall` find this home's serve through
+  `run/serve.pids`; a `model serve` started before that file existed is not
+  detected.
+- `model status`, `model check` and `eval.sh` cannot tell whether the server
+  on the port belongs to this `LOCAL_MODEL_HOME`.
+- `refuse_owned` (`spikes/local-model/config.py`) checks `--` flags and their
+  prefixes; a single-dash short flag for an owned option passes.
+- Each `eval.sh --instance NAME` leaves its own agent volume until
+  `clear.sh nuke agent --instance NAME` removes it.
 - `model install` re-downloads weights already on disk. An
   `install --from DIR` that checks the files against the pinned revision
   would let a fresh Mac use a copy it already has.

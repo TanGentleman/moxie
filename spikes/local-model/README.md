@@ -66,7 +66,8 @@ On a 32 GB Mac, the `aggressive` guard leaves about 4.4 GB beside the weights.
 That is enough for one request at 65536 tokens; two would reach the limit, so
 the second waits in the queue. A bigger Mac sets its own sizes in
 `~/.pic/machine.env` (`$PIC_HOME`), which `pi-container/run.sh` reads too, so
-Pi is told the same context
+Pi is told the same context. It must be yours and not writable by group or
+others (`chmod go-w`)
 ([machine file](../../pi-container/docs/configuration.md#machine-file)):
 
 ```sh

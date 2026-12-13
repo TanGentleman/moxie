@@ -281,6 +281,10 @@ class CLI(unittest.TestCase):
         self.assertIn("HF_TOKEN looks like a secret; secrets go in the env file", self.fails("status"))
         write(os.path.join(pic, "machine.env"), "# pic machine v1\nLOCAL_MODEL_CONTEXT=64k\n")
         self.assertIn("LOCAL_MODEL_CONTEXT must be a whole number", self.fails("serve"))
+        # Whoever can write it decides where Pi sends prompts: others must not.
+        write(os.path.join(pic, "machine.env"), "# pic machine v1\nLOCAL_MODEL_CONTEXT=131072\n", 0o664)
+        self.assertIn("is mode 664, so group or others can change where Pi sends prompts; run: chmod go-w",
+                      self.fails("status"))
 
     def test_extra_server_args(self):
         """LOCAL_MODEL_SERVER_ARGS goes after the file's server_args, so its value
