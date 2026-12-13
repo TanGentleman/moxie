@@ -217,7 +217,7 @@ pi_machine_load() { # file
   local f=$1 lines n k v mode uid me
   pi_machine_error="" pi_machine_names=" "
   [ -e "$f" ] || [ -L "$f" ] || return 0
-  if [ ! -f "$f" ] || [ ! -r "$f" ]; then pi_machine_error=$(printf '%s must be a readable file' "$f"); return 1; fi
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then pi_machine_error=$(printf '%s must be a readable file' "$(pi_show "$f")"); return 1; fi
   mode=$(pi_file_mode "$f" 2>/dev/null) uid=$(pi_file_uid "$f" 2>/dev/null) me=$(id -u)
   case $mode in ''|*[!0-7]*) mode="" ;; esac
   case $uid in ''|*[!0-9]*) uid="" ;; esac

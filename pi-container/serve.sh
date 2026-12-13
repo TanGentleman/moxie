@@ -127,9 +127,10 @@ fi
 
 # The env file holds only secrets; without one, turns get no key and no token.
 key=$(pi_model_key_name "$model_url")
+local_hint="or PI_MODEL_URL=http://gateway:8090 in $machine_show (line 1: # pic machine v1) for a model server on this Mac"
 env_ok=1
 if [ ! -e "$env_file" ] && [ ! -L "$env_file" ]; then
-  if [ -n "$key" ]; then no "set $key in $env_show (mode 600), or PI_MODEL_URL=http://gateway:8090 in $machine_show for a model server on this Mac"
+  if [ -n "$key" ]; then no "set $key in $env_show (mode 600), $local_hint"
   else ok "no env file at $env_show: model_url $model_url needs no cloud key"; fi
 elif [ ! -r "$env_file" ]; then
   no "cannot read $env_show"; env_ok=0
@@ -141,7 +142,7 @@ else
   if [ -z "$key" ]; then ok "model_url $model_url needs no cloud key"
   elif grep -q "^$key=." "$env_file" && ! grep -q "^$key=$placeholder[[:space:]]*\$" "$env_file"; then
     ok "$key is in $env_show, for the proxy"
-  else no "set $key in $env_show, or PI_MODEL_URL=http://gateway:8090 in $machine_show for a model server on this Mac"; fi
+  else no "set $key in $env_show, $local_hint"; fi
 fi
 if [ "$env_ok" = 1 ]; then
   gh_token=$(pi_env_value "$env_file" GITHUB_TOKEN)

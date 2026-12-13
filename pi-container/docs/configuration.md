@@ -76,9 +76,11 @@ LOCAL_MODEL_REQUESTS=2
   `*_PASSWORD`): secrets stay in the [env file](#host-env-file).
 - Values are checked as the shell's are; a refusal names the file.
 - `LOCAL_MODEL_SERVER_ARGS` adds flags for `spikes/local-model`'s server,
-  after the model file's `server_args`. It is split at whitespace, so no
-  argument can hold a space; flags the `model` command sets itself are
-  refused.
+  after the model file's `server_args`, so the last value of a flag wins
+  (`--memory-guard balanced` replaces the file's `aggressive`). It is split
+  on whitespace and takes no quotes (`"` or `'` is refused), so no argument
+  can hold a space. A flag the `model` command sets itself, or a prefix of
+  one, is refused.
 - `PI_MODEL_URL` sends every prompt, and the code Pi reads, to the host it
   names, so whoever can write this file decides where your work goes. Every
   command refuses it unless you own it and group and others cannot write it
@@ -132,6 +134,7 @@ needed.
 | Egress lock | On in normal mode, `check`, and `--fleet-state` | `pi-locked` alone reaches the Mac and Tailscale's resolver. See the [network boundary](../../README.md#network-boundary). |
 | `nuke all` image scope | The effective image only | Other pack tags are not deleted implicitly. |
 | Build context | Repo root | Every pack but `min` compiles `../enforcer`; the Zig packs also `../zigpeek`. |
+| `machine.env` trust | Yours, not writable by group or others; others may read | It decides where prompts go. A symlink's target is checked. Not checked: whether others can write its parent directory, macOS ACLs, or a change between the check and the read. |
 
 ## Host env file
 
@@ -460,6 +463,7 @@ exit 2 and name `pic migrate`; see
 | `PI_MEMORY` | `4G` | Memory for normal and manual containers. |
 | `PI_MODEL_CONTEXT` | `LOCAL_MODEL_CONTEXT`, else `65536` | Context window Pi is told for the model behind an http `model_url`. See [Model context](#model-context). |
 | `LOCAL_MODEL_CONTEXT` | unset | The local model server's context (`spikes/local-model`); Pi's too, when `PI_MODEL_CONTEXT` is unset. |
+| `LOCAL_MODEL_SERVER_ARGS` | unset | This Mac's flags for the local model server (`spikes/local-model`), after the model file's `server_args`. See the [machine file](#machine-file); `run.sh` ignores it. |
 | `PI_NVIM_CONFIG` | `$PI_CONFIG_DIR/nvim` | Neovim config path on the Mac. |
 | `PI_NVIM_DATA` | `$PI_CONFIG_DIR/nvim-data` | Neovim data path on the Mac. |
 | `PI_NVIM_STATE` | `$PI_CONFIG_DIR/nvim-state` | Neovim state path on the Mac. |

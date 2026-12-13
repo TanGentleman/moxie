@@ -118,7 +118,7 @@ contains "model_url http://gateway:8090 needs no cloud key" "$(out)" "local mode
 contains "GITHUB_TOKEN is in \$HOME/.pic/config/env" "$(out)" "local model_url keeps the GitHub token"
 contains "repo sessions clone from GitHub and push to fleet/<sid>" "$(out)" "with a token, repo sessions push"
 reset; printf 'GITHUB_TOKEN=github_pat_test\n' > "$cfg/env"; serve --check
-refuses "no key for openrouter" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env, or PI_MODEL_URL=http://gateway:8090 in \$HOME/.pic/machine.env for a model server on this Mac"
+refuses "no key for openrouter" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env, or PI_MODEL_URL=http://gateway:8090 in \$HOME/.pic/machine.env (line 1: # pic machine v1) for a model server on this Mac"
 reset; printf 'OPENROUTER_API_KEY=sk-or-v1-placeholder\nGITHUB_TOKEN=x\n' > "$cfg/env"; serve --check
 refuses "placeholder key" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env"
 reset; printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' > "$cfg/env"; serve --check
@@ -142,7 +142,7 @@ refuses "env file mode 644" "\$HOME/.pic/config/env must be mode 600"
 reset; chmod 400 "$cfg/env"; serve --check
 eq 0 "$(st)" "env file mode 400 passes: $(out)"
 reset; rm "$cfg/env"; serve --check
-refuses "no env file with openrouter" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env (mode 600), or PI_MODEL_URL=http://gateway:8090 in \$HOME/.pic/machine.env for a model server on this Mac"
+refuses "no env file with openrouter" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env (mode 600), or PI_MODEL_URL=http://gateway:8090 in \$HOME/.pic/machine.env (line 1: # pic machine v1) for a model server on this Mac"
 reset; rm "$cfg/env"; extra="PI_MODEL_URL=http://gateway:8090"; serve --check; extra=""
 eq 0 "$(st)" "no env file with a local model_url passes: $(out)"
 contains "ok    no env file at \$HOME/.pic/config/env: model_url http://gateway:8090 needs no cloud key" "$(out)" "a missing env file is named"

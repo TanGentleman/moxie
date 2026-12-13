@@ -21,6 +21,9 @@ binaries run on macOS and do not use its network.
   still rewrites OpenRouter. Scope the key per run if the mode becomes routine.
 - The agent image and builder cache are machine-wide, so `nuke all` in one
   profile deletes the active image for every profile.
+- The `machine.env` check reads the file's owner and mode only. It does not
+  check whether others can write its parent directory, macOS ACLs, or a change
+  between the check and the read.
 
 ## Model routes
 

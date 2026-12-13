@@ -66,6 +66,12 @@ the remaining checks by hand; the script lists them at the end.
       `./run.sh --image min config --json | jq -c .source`
       prints `{"image":"flag","egress":"default","model_url":"default"}`.
 - [ ] `PI_IMAGE=agent ./run.sh config` exits 2 naming `PI_IMAGE`.
+- [ ] `machine.env` owner and mode (BSD `stat -Lf %u`): without
+      `~/.pic/machine.env`, create it with
+      `printf '# pic machine v1\n' > ~/.pic/machine.env` and remove it after.
+      `chmod g+w ~/.pic/machine.env; ./run.sh config` exits 2 naming
+      `chmod go-w`; after `chmod go-w ~/.pic/machine.env`, `./run.sh config`
+      succeeds.
 - [ ] `./run.sh --manual --image editor sh -c 'nvim --version | head -n 1; zls --version; command -v enforcer; ! command -v pi; ! command -v gh'`
       reports the editor tools and confirms Pi/gh are absent.
 - [ ] `$PI_ENV_FILE` is mode 600/400; `private/proxy.env` and `pi.env` are
