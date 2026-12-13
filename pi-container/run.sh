@@ -89,7 +89,8 @@ set that alone for it.
 
 Image, egress and model_url: a flag, then PI_IMAGE, PI_EGRESS, PI_MODEL_URL
 in the shell, then $PIC_HOME/machine.env (default ~/.pic), then full,
-standard, openrouter. machine.env, for this Mac (docs/configuration.md):
+standard, openrouter. machine.env, for this Mac, must be yours and not
+writable by group or others (docs/configuration.md):
   # pic machine v1
   PI_IMAGE=min
   PI_EGRESS=offline

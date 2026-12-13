@@ -17,6 +17,15 @@ pi_file_mode() { # path
   fi
 }
 
+# Owner uid of the symlink target, as pi_file_mode.
+pi_file_uid() { # path
+  if stat -Lc %u "$1" >/dev/null 2>&1; then
+    stat -Lc %u "$1"
+  else
+    stat -Lf %u "$1"
+  fi
+}
+
 pi_physical_dir() { # path
   (CDPATH= cd -- "$1" 2>/dev/null && pwd -P)
 }

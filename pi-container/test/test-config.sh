@@ -104,7 +104,7 @@ contains "only PI_BACKUP_DIR PI_ENV_FILE may be set here" "$(load '# pic overrid
 # machine.env: the same reader, its own names, no secrets.
 m="$tmp/machine.env"
 mload() { # content -> "status|PI_IMAGE|PI_MODEL_URL|LOCAL_MODEL_CONTEXT|names|error"
-  printf '%b' "$1" > "$m"
+  printf '%b' "$1" > "$m"; chmod 644 "$m"
   (unset PI_IMAGE PI_MODEL_URL LOCAL_MODEL_CONTEXT; ${2:+export PI_IMAGE=$2}
    pi_machine_load "$m"; printf '%s|%s|%s|%s|%s|%s' "$?" "${PI_IMAGE:-}" "${PI_MODEL_URL:-}" "${LOCAL_MODEL_CONTEXT:-}" "$pi_machine_names" "$pi_machine_error")
 }
@@ -132,8 +132,34 @@ mkdir "$tmp/machdir"
 pi_machine_load "$tmp/machdir" && fail "a directory was read as machine.env" || contains "must be a readable file" "$pi_machine_error" "a directory is refused"
 eq "0|--a 1 --b" "$(mload '# pic machine v1\nLOCAL_MODEL_SERVER_ARGS=--a 1 --b\n' >/dev/null; unset LOCAL_MODEL_SERVER_ARGS
   pi_machine_load "$m"; printf '%s|%s' "$?" "${LOCAL_MODEL_SERVER_ARGS:-}")" "machine.env takes LOCAL_MODEL_SERVER_ARGS as one value"
-printf '# pic machine v1\nPI_IMAGE=min\n' > "$m"; ln -s "$m" "$tmp/machine-link.env"
-eq "0|min" "$(unset PI_IMAGE; pi_machine_load "$tmp/machine-link.env"; printf '%s|%s' "$?" "${PI_IMAGE:-}")" "a symlinked machine.env is read (it holds no secrets)"
+# Who can write machine.env decides where Pi sends prompts (PI_MODEL_URL): it
+# must be yours and not writable by group or others; readable is fine.
+mmode() { # mode -> status|error
+  printf '# pic machine v1\nPI_IMAGE=min\n' > "$m"; chmod "$1" "$m"
+  (unset PI_IMAGE; pi_machine_load "$m"; printf '%s|%s|%s' "$?" "${PI_IMAGE:-}" "$pi_machine_error")
+}
+eq "0|min|" "$(mmode 644)" "a mode-644 machine.env is read (it holds no secrets)"
+eq "0|min|" "$(mmode 600)" "a mode-600 machine.env is read"
+eq "0|min|" "$(mmode 444)" "a read-only machine.env is read"
+eq "1||$m is mode 664, so group or others can change where Pi sends prompts; run: chmod go-w $m" "$(mmode 664)" "a group-writable machine.env is refused"
+contains "is mode 646, so group or others can change" "$(mmode 646)" "a world-writable machine.env is refused"
+contains "is mode 620, so group or others can change" "$(mmode 620)" "group-writable without world access is refused"
+contains "run: chmod go-w \$HOME/" "$(HOME=$tmp; mmode 666)" "the fix shows the path as \$HOME/..."
+eq "1||$m belongs to uid 4242, not you (uid $(id -u)), and it sets where Pi sends prompts; use a file of your own" \
+  "$(pi_file_uid() { printf '4242\n'; }; mmode 644)" "a machine.env owned by another uid is refused"
+contains "cannot read the owner and mode of $m" "$(pi_file_uid() { return 1; }; mmode 644)" "an unreadable owner is refused"
+contains "cannot read the owner and mode of $m" "$(pi_file_mode() { printf 'rw-r--r--\n'; }; mmode 644)" "an unparsable mode is refused"
+contains "cannot read the owner and mode of $m" "$(unset -f pi_file_mode; mmode 644)" "without lib/paths.sh the check fails closed"
+# A symlink is judged by its target: the target is what decides the values.
+printf '# pic machine v1\nPI_IMAGE=min\n' > "$m"; chmod 644 "$m"; ln -s "$m" "$tmp/machine-link.env"
+eq "0|min" "$(unset PI_IMAGE; pi_machine_load "$tmp/machine-link.env"; printf '%s|%s' "$?" "${PI_IMAGE:-}")" "a symlink to a private machine.env is read"
+chmod 664 "$m"
+contains "machine-link.env is mode 664" "$(pi_machine_load "$tmp/machine-link.env"; printf '%s' "$pi_machine_error")" "a symlink to a group-writable file is refused"
+chmod 644 "$m"
+ln -s "$tmp/gone.env" "$tmp/dangling.env"
+contains "dangling.env must be a readable file" "$(pi_machine_load "$tmp/dangling.env"; printf '%s|%s' "$?" "$pi_machine_error")" "a dangling symlink is refused"
+eq "$(id -u)" "$(pi_file_uid "$m")" "pi_file_uid reads the owner"
+eq "$(id -u)" "$(pi_file_uid "$tmp/machine-link.env")" "pi_file_uid follows a symlink"
 eq machine "$(pi_machine_names=" PI_IMAGE "; pi_machine_source PI_IMAGE)" "source machine"
 eq env "$(pi_machine_names=" PI_IMAGE "; pi_machine_source PI_EGRESS)" "source env"
 finish

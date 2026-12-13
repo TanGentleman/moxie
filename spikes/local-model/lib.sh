@@ -4,6 +4,7 @@ spike_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # This Mac's sizes and model can live in $PIC_HOME/machine.env (default
 # ~/.pic), next to pi-container's run settings, so one LOCAL_MODEL_CONTEXT
 # sizes the server and Pi. The shell wins; the reader is pi-container's.
+. "$spike_dir/../../pi-container/lib/paths.sh"
 . "$spike_dir/../../pi-container/lib/config.sh"
 machine_env=${PIC_HOME:-${HOME%/}/.pic}
 machine_env=${machine_env%/}/machine.env

@@ -203,16 +203,33 @@ pi_overrides_load() { # file
 # tool does. Each name the shell leaves empty takes the file's value, so the
 # order is a flag, the shell, machine.env, the default. run.sh checks the PI_*
 # values as it checks the shell's; spikes/local-model's model reads LOCAL_*.
-# Needs nothing else sourced. Sets pi_machine_error and returns 1 on a bad file.
+# PI_MODEL_URL sends every prompt, and the code Pi reads, to the host it names,
+# so whoever can write the file decides where the work goes: the file (a
+# symlink's target) must be yours and not writable by group or others, and an
+# owner or mode that cannot be read is refused too. Others may read it; it holds
+# no secrets. Needs lib/paths.sh. Sets pi_machine_error and returns 1 on a bad
+# file.
 pi_machine_keys="PI_IMAGE PI_EGRESS PI_MODEL_URL PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS LOCAL_MODEL_SERVER_ARGS"
 pi_machine_error=""
 pi_machine_names=" "   # the names machine.env set
 
 pi_machine_load() { # file
-  local f=$1 lines n k v
+  local f=$1 lines n k v mode uid me
   pi_machine_error="" pi_machine_names=" "
   [ -e "$f" ] || [ -L "$f" ] || return 0
   if [ ! -f "$f" ] || [ ! -r "$f" ]; then pi_machine_error=$(printf '%s must be a readable file' "$f"); return 1; fi
+  mode=$(pi_file_mode "$f" 2>/dev/null) uid=$(pi_file_uid "$f" 2>/dev/null) me=$(id -u)
+  case $mode in ''|*[!0-7]*) mode="" ;; esac
+  case $uid in ''|*[!0-9]*) uid="" ;; esac
+  if [ -z "$mode" ] || [ -z "$uid" ]; then
+    pi_machine_error=$(printf 'cannot read the owner and mode of %s, so cannot tell who may change where Pi sends prompts' "$(pi_show "$f")"); return 1
+  fi
+  if [ "$uid" != "$me" ]; then
+    pi_machine_error=$(printf '%s belongs to uid %s, not you (uid %s), and it sets where Pi sends prompts; use a file of your own' "$(pi_show "$f")" "$uid" "$me"); return 1
+  fi
+  if [ $((8#$mode & 022)) -ne 0 ]; then
+    pi_machine_error=$(printf '%s is mode %s, so group or others can change where Pi sends prompts; run: chmod go-w %s' "$(pi_show "$f")" "$mode" "$(pi_show "$f")"); return 1
+  fi
   lines=$(pi_kv_read "$f" machine "$pi_machine_keys") || { pi_machine_error=$lines; return 1; }
   while IFS=$'\t' read -r n k v; do
     [ -n "$k" ] && [ -n "$v" ] && [ -z "${!k:-}" ] || continue

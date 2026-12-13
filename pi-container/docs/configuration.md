@@ -75,7 +75,12 @@ LOCAL_MODEL_REQUESTS=2
   after the model file's `server_args`. It is split at whitespace, so no
   argument can hold a space; flags the `model` command sets itself are
   refused.
-- It holds no secrets, so any readable file works, a symlink included.
+- `PI_MODEL_URL` sends every prompt, and the code Pi reads, to the host it
+  names, so whoever can write this file decides where your work goes. Every
+  command refuses it unless you own it and group and others cannot write it
+  (fix: `chmod go-w ~/.pic/machine.env`). For a symlink, the target is
+  checked; a dangling link, or an owner or mode that cannot be read, is
+  refused. It holds no secrets, so others may read it.
 
 ### Model context
 

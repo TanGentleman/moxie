@@ -1061,6 +1061,8 @@ case_option_guards() {
   contains '--image PACK' "$(o)" "help documents the image flag"
   contains 'PI_IMAGE, PI_EGRESS, PI_MODEL_URL' "$(o)" "help documents the config env vars"
   contains 'zigpeek), or that records no source hash, is refused' "$(o)" "help names both stale-image refusals"
+  contains 'machine.env, for this Mac, must be yours and not
+writable by group or others' "$(o)" "help documents who may write machine.env"
   log_lacks "network create" "help has no side effects"
 }
 
@@ -1832,8 +1834,9 @@ case_stale_image() {
 case_machine_env() {
   offline_world machine
   local f
+  put_machine() { printf "$1" > "$home/.pic/machine.env"; chmod 644 "$home/.pic/machine.env"; }
   image_json "$pi_now" "netlock,pi" > "$world/images/pi-min_local.json"
-  printf '# pic machine v1, test Mac\nPI_IMAGE=min\nPI_EGRESS=offline\nPI_MODEL_URL=http://gateway:8090\nLOCAL_MODEL_CONTEXT=262144\n' > "$home/.pic/machine.env"
+  put_machine '# pic machine v1, test Mac\nPI_IMAGE=min\nPI_EGRESS=offline\nPI_MODEL_URL=http://gateway:8090\nLOCAL_MODEL_CONTEXT=262144\n'
   case_env=""
   (cd "$t/project" && pi "$run_sh" config)
   contains 'image      min (pi-min:local)         machine' "$(o)" "config names machine.env for the image"
@@ -1861,25 +1864,35 @@ case_machine_env() {
   contains 'context  98304 tokens, Pi compacts below it (LOCAL_MODEL_CONTEXT, env)' "$(o)" "a shell LOCAL_MODEL_CONTEXT beats the file's"
   case_env=""
   # Bad values name the file; a bad file stops every command.
-  printf '# pic machine v1\nPI_IMAGE=agent\n' > "$home/.pic/machine.env"
+  put_machine '# pic machine v1\nPI_IMAGE=agent\n'
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 2 "a bad PI_IMAGE in machine.env is refused"
   contains 'PI_IMAGE (in $HOME/.pic/machine.env) must be min, full or zig' "$(e)" "the refusal names machine.env"
-  printf '# pic machine v1\nLOCAL_MODEL_CONTEXT=64k\n' > "$home/.pic/machine.env"
+  put_machine '# pic machine v1\nLOCAL_MODEL_CONTEXT=64k\n'
   (cd "$t/project" && pi "$run_sh" config)
   expect_status 2 "a bad LOCAL_MODEL_CONTEXT is refused"
   contains 'LOCAL_MODEL_CONTEXT (in $HOME/.pic/machine.env) must be a whole number of tokens' "$(e)" "the context refusal names machine.env"
-  printf '# pic machine v1\nOPENROUTER_API_KEY=sk-or-v1-real\n' > "$home/.pic/machine.env"
+  put_machine '# pic machine v1\nOPENROUTER_API_KEY=sk-or-v1-real\n'
   (cd "$t/project" && pi "$run_sh" config)
   expect_status 2 "a key in machine.env is refused"
   contains 'OPENROUTER_API_KEY looks like a secret; secrets go in the env file' "$(e)" "the secret refusal"
   log_lacks "CALL run" "a bad machine.env starts nothing"
+  # Whoever can write machine.env picks where Pi sends prompts: only its owner may.
+  put_machine '# pic machine v1\nPI_MODEL_URL=http://gateway:8090\n'
+  chmod g+w "$home/.pic/machine.env"
+  (cd "$t/project" && pi "$run_sh" config)
+  expect_status 2 "a group-writable machine.env is refused"
+  contains 'run.sh: $HOME/.pic/machine.env is mode 664, so group or others can change where Pi sends prompts; run: chmod go-w $HOME/.pic/machine.env' "$(e)" "the refusal gives the fix"
+  run_it env HOME="$home" CONTAINER_CLI="$fake" bash "$clear_sh" help
+  expect_status 2 "clear.sh refuses a group-writable machine.env"
+  contains 'chmod go-w $HOME/.pic/machine.env' "$(e)" "clear.sh gives the fix"
+  log_lacks "CALL run" "a writable machine.env starts nothing"
   # clear.sh picks the agent image as run.sh does.
-  printf '# pic machine v1\nPI_IMAGE=min\n' > "$home/.pic/machine.env"
+  put_machine '# pic machine v1\nPI_IMAGE=min\n'
   run_it env HOME="$home" CONTAINER_CLI="$fake" bash "$clear_sh" help
   contains 'the agent image (pi-min:local:' "$(o)$(e)" "clear.sh reads PI_IMAGE from machine.env"
-  printf '# pic machine v1\nPI_IMAGE=agent\n' > "$home/.pic/machine.env"
+  put_machine '# pic machine v1\nPI_IMAGE=agent\n'
   run_it env HOME="$home" CONTAINER_CLI="$fake" bash "$clear_sh" help
   expect_status 1 "clear.sh refuses a bad PI_IMAGE in machine.env"
   contains 'PI_IMAGE (in $HOME/.pic/machine.env) must be min, full or zig' "$(e)" "clear.sh names machine.env"
