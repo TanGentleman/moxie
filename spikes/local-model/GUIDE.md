@@ -114,8 +114,9 @@ SRC=~/.omlx/models/<folder>       # where the weights are now: config.json, *.sa
 
 If `serve` says the backend could not load the model, it prints oMLX's
 warnings; `$H/omlx/logs/server.log` has the rest. A model architecture newer
-than the pinned oMLX release needs a newer release: change the version and
-the index URL in `pyproject.toml` together, then run `install` again.
+than the pinned oMLX release needs a newer release. In `pyproject.toml`,
+change the version, the wheel URL, and the four git dependencies (from the
+new wheel's `Requires-Dist`) together, then run `install` again.
 
 ## 2. Serve
 

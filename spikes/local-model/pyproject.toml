@@ -3,16 +3,21 @@ name = "local-model-spike"
 version = "0"
 requires-python = "==3.12.*"
 dependencies = [
-    # oMLX v0.8.6rc1 (a pre-release; not on PyPI), only from the wheel attached
-    # to its GitHub release (the omlx-release index below). Release wheels carry
+    # oMLX v0.8.6rc1 (a pre-release; not on PyPI), only from the cp312 wheel
+    # attached to its GitHub release ([tool.uv.sources]); uv.lock holds its hash. Release wheels carry
     # oMLX's precompiled Metal kernels; a build from git source has none unless
     # Xcode's Metal toolchain is present, and falls back to slower kernels.
-    "omlx==0.8.6rc1",
-    # Grammar-constrained decoding and the tokenizer support it needs; the
-    # same pair as oMLX's [grammar] extra (xgrammar 0.2.3 crashes at import
-    # with apache-tvm-ffi 0.1.13 on macOS arm64). xgrammar pulls in torch.
-    "xgrammar==0.2.9",
-    "apache-tvm-ffi==0.1.11",
+    # [grammar]: xgrammar 0.2.9 and apache-tvm-ffi 0.1.11, pinned by the wheel
+    # (later tvm-ffi releases crash xgrammar at import on macOS arm64). It
+    # pulls in torch.
+    "omlx[grammar]==0.8.6rc1",
+    # The wheel's git dependencies, at its own commits. uv takes a git
+    # dependency only from the project, so they are repeated here; take them
+    # from the wheel's METADATA (Requires-Dist) when the oMLX pin moves.
+    "mlx-lm @ git+https://github.com/ml-explore/mlx-lm@0d4d3d04f8ab7ce4a51e7209e8615755a48ba94d",
+    "mlx-embeddings @ git+https://github.com/Blaizzy/mlx-embeddings@32981fa4e8064ed664b52071789dd18271fe4206",
+    "mlx-vlm @ git+https://github.com/Neywa-Labs/mlx-vlm@36494b42c7676081aa3c14878b3175b90c2fedf4",
+    "mlx-audio @ git+https://github.com/Neywa-Labs/mlx-audio@1157775c1999654b1ebde41ed03d88108e23f88b",
     # `hf download` for model install; oMLX needs it too.
     "huggingface-hub",
 ]
@@ -20,17 +25,6 @@ dependencies = [
 [tool.uv]
 package = false
 environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
-# Never build oMLX from an sdist: that build would lack the Metal kernels.
-no-build-package = ["omlx"]
-
-# The release's asset list, read as a flat index: uv picks the cp312 macOS
-# arm64 wheel from it and records its URL and hash in uv.lock. `explicit`:
-# only omlx comes from here, and omlx comes from nowhere else.
-[[tool.uv.index]]
-name = "omlx-release"
-url = "https://github.com/jundot/omlx/releases/expanded_assets/v0.8.6rc1"
-format = "flat"
-explicit = true
 
 [tool.uv.sources]
-omlx = { index = "omlx-release" }
+omlx = { url = "https://github.com/jundot/omlx/releases/download/v0.8.6rc1/omlx-0.8.6rc1-cp312-cp312-macosx_15_0_universal2.whl" }
