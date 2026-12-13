@@ -1774,9 +1774,11 @@ case_stale_image() {
   offline_world stale
   case_env=""
   printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' >> "$cfg/env"
-  local cmd
-  for cmd in "pi" "check" "--manual true" "--fleet-state $home/.pic/fleet/sessions/s1/state pi"; do
-    mkdir -p "$home/.pic/fleet/sessions/s1/state"
+  local cmd st
+  # run.sh wants the real path: on macOS $TMPDIR is below the /var symlink.
+  mkdir -p "$home/.pic/fleet/sessions/s1/state"
+  st=$(cd "$home/.pic/fleet/sessions/s1/state" && pwd -P)
+  for cmd in "pi" "check" "--manual true" "--fleet-state $st pi"; do
     image_json "$pi_now" "enforcer,netlock,pi,gh" 0000 > "$world/images/pi-full_local.json"
     : > "$logfile"
     # shellcheck disable=SC2086
