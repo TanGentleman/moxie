@@ -1561,6 +1561,16 @@ case_tokenless_clone() {
   (cd "$t/project" && pi "$run_sh" --image min config)
   contains 'nothing is pushed: the min pack has no gh, so Pi gets no GitHub token' "$(o)" "config says min cannot push"
   contains 'token    none: the min pack has no gh' "$(o)" "config says min gets no token"
+  printf 200 > "$t/vmbin/connect"
+  : > "$logfile"
+  (
+    cd "$t/project" || exit 1
+    export FAKE_CONTAINER_EXEC="$t/disk" FAKE_CONTAINER_PATH="$t/vmbin"
+    pi "$run_sh" --image min check
+  )
+  contains 'no GitHub token in the VM' "$(o)" "min check asserts the VM has no token"
+  contains 'no GitHub token: pi-proxy tunnels GitHub' "$(o)" "min check with a token proves the tunnel"
+  not_contains 'FAIL: GITHUB_TOKEN' "$(o)" "min check finds no token"
   # A usable token: GitHub and push, even when a mirror exists; a kept volume follows.
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --clone owner/repo pi)

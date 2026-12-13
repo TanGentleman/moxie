@@ -129,12 +129,14 @@ else
     ok "$key is in $env_show, for the proxy"
   else no "set $key in $env_show, or export PI_MODEL_URL=http://gateway:8090 for a model server on this Mac"; fi
   gh_token=$(pi_env_value "$env_file" GITHUB_TOKEN)
+  pack_caps=$(pi_pack_caps "$pack_name" || true)
   if [ "$token" = false ]; then ok "egress $egress: turns get no GitHub token"
+  elif [ -n "$gh_token" ] && [ -n "$image" ] && ! pi_egress_tunnels "$pack_caps" gh; then
+    ok "GITHUB_TOKEN is in $env_show; turns get none: the $pack_name pack has no gh"
   elif [ -n "$gh_token" ]; then ok "GITHUB_TOKEN is in $env_show"
   else ok "no GITHUB_TOKEN in $env_show: turns get none"; fi
   # Where repo sessions clone from (run.sh pi_clone_mode); needs the config.
   if [ -n "$image" ]; then
-    pack_caps=$(pi_pack_caps "$pack_name" || true)
     mirrors=$(pi_show "$cfg/mirrors")
     case $(pi_clone_mode "$tunnel" "$token" "$gh_token" "$pack_caps") in
       push) ok "repo sessions clone from GitHub and push to fleet/<sid>" ;;

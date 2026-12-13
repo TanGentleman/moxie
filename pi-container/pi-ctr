@@ -110,7 +110,11 @@ offline=0 bundle="$FLEET_STATE/repo.bundle"
 # this turn can push.
 if [ -f "$bundle" ]; then
   git fetch -q "$bundle" '+refs/heads/*:refs/bundle/*' >&2 ||
-    halt "cannot read repo.bundle: the clone lacks commits it builds on. Refresh the mirror of $PI_CLONE (git -C MIRROR fetch --prune; run.sh config names MIRROR)"
+    if [ "$offline" = 1 ]; then
+      halt "cannot read repo.bundle: the clone lacks commits it builds on. Refresh the mirror of $PI_CLONE (git -C MIRROR fetch --prune; run.sh config names MIRROR)"
+    else
+      halt "cannot read repo.bundle: github.com/$PI_CLONE lacks commits it builds on (a force-push or deleted branch). Restore them, or delete repo.bundle to drop the session's unpushed work"
+    fi
 fi
 new_base=""
 if git rev-parse -q --verify "refs/bundle/$push^{commit}" >/dev/null; then
@@ -120,7 +124,10 @@ elif [ "$offline" = 1 ] && git rev-parse -q --verify "refs/remotes/origin/$push^
 elif [ "$offline" = 0 ] && git ls-remote --exit-code --heads origin "refs/heads/$push" >/dev/null 2>&1; then
   git fetch -q origin "refs/heads/$push" >&2 && git checkout -q -B "$push" FETCH_HEAD >&2 || { log "cannot check out $push"; exit 1; }
 elif [ -n "$base" ]; then
-  git cat-file -e "$base^{commit}" 2>/dev/null || git fetch -q origin "$base" >&2 || { log "cannot fetch base $base"; exit 1; }
+  if ! git cat-file -e "$base^{commit}" 2>/dev/null && ! git fetch -q origin "$base" >&2; then
+    if [ "$offline" = 1 ]; then halt "cannot fetch base $base: refresh the mirror of $PI_CLONE (git -C MIRROR fetch --prune; run.sh config names MIRROR)"
+    else halt "cannot fetch base $base from github.com/$PI_CLONE"; fi
+  fi
   git checkout -q -B "$push" "$base" >&2 || exit 1
 else
   if [ -n "$branch" ]; then

@@ -1114,7 +1114,7 @@ if [ "$1" = check ]; then
   fi
   read -r -d '' script <<'EOF' || true
 s=0
-mode=${2:-standard} token=${3:-true} tunnel=${4:-} rule=${5:-any} url=${6:-openrouter}
+mode=${2:-standard} token=${3:-true} tunnel=${4:-} rule=${5:-any} url=${6:-openrouter} gets=${7:-1}
 echo "== egress"
 echo "profile $mode: tunnel ${tunnel:-none}, model_url $rule, token $token"
 # Ask pi-proxy itself, so check reports the profile it enforces.
@@ -1149,8 +1149,8 @@ else
   s=1
 fi
 echo "== GitHub"
-if [ "$token" != true ]; then
-  if [ -n "${GITHUB_TOKEN:-}" ]; then echo "FAIL: GITHUB_TOKEN is in the VM, but egress $mode gives none"; s=1
+if [ "$gets" != 1 ]; then
+  if [ -n "${GITHUB_TOKEN:-}" ]; then echo "FAIL: GITHUB_TOKEN is in the VM, but egress $mode or this pack gives none"; s=1
   else echo "no GitHub token in the VM"; fi
 fi
 case ",$tunnel," in
@@ -1221,7 +1221,7 @@ EOF
   script="$script"$'\n'"$(enforcer_check_script)"
   # The lock's own checks (capabilities, DNS) end the script with exit $s.
   script="$script"$'\n'"$(pi_lock_check_script)"
-  set -- bash -c "$script" check "$check_repo" "$egress_mode" "$egress_token" "$egress_tunnel" "$egress_model_rule" "$model_url"
+  set -- bash -c "$script" check "$check_repo" "$egress_mode" "$egress_token" "$egress_tunnel" "$egress_model_rule" "$model_url" "$pi_gets_token"
   args+=(-w /tmp)
 elif [ -n "$fleet_state" ]; then
   args+=(-v "$fleet_state:$fleet_state" -e "FLEET_STATE=$fleet_state" -w /work)
