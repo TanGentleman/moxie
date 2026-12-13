@@ -65,11 +65,16 @@ LOCAL_MODEL_REQUESTS=2
   lines, `#` comments and `NAME=value` lines. A value is the rest of the line:
   no quotes, no `export`, no expansion. An empty value sets nothing.
 - Names: `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL`, `PI_MODEL_CONTEXT`,
-  `LOCAL_MODEL`, `LOCAL_MODEL_CONTEXT`, `LOCAL_MODEL_REQUESTS`, each once.
+  `LOCAL_MODEL`, `LOCAL_MODEL_CONTEXT`, `LOCAL_MODEL_REQUESTS`,
+  `LOCAL_MODEL_SERVER_ARGS`, each once.
   Every command refuses another name, a second line for a name, another
   version, and names that look like secrets (`*_KEY`, `*_TOKEN`, `*_SECRET`,
   `*_PASSWORD`): secrets stay in the [env file](#host-env-file).
 - Values are checked as the shell's are; a refusal names the file.
+- `LOCAL_MODEL_SERVER_ARGS` adds flags for `spikes/local-model`'s server,
+  after the model file's `server_args`. It is split at whitespace, so no
+  argument can hold a space; flags the `model` command sets itself are
+  refused.
 - It holds no secrets, so any readable file works, a symlink included.
 
 ### Model context

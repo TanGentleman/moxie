@@ -204,7 +204,7 @@ pi_overrides_load() { # file
 # order is a flag, the shell, machine.env, the default. run.sh checks the PI_*
 # values as it checks the shell's; spikes/local-model's model reads LOCAL_*.
 # Needs nothing else sourced. Sets pi_machine_error and returns 1 on a bad file.
-pi_machine_keys="PI_IMAGE PI_EGRESS PI_MODEL_URL PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS"
+pi_machine_keys="PI_IMAGE PI_EGRESS PI_MODEL_URL PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS LOCAL_MODEL_SERVER_ARGS"
 pi_machine_error=""
 pi_machine_names=" "   # the names machine.env set
 

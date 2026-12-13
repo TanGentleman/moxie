@@ -122,7 +122,7 @@ mbad '' 'is empty; line 1 must start "# pic machine v1"'
 mbad 'PI_IMAGE=min\n' 'line 1 must start "# pic machine v1"'
 mbad '# pic machine v2\n' 'this pic reads only v1'
 mbad '# pic overrides v1\n' 'line 1 must start "# pic machine v1"'
-mbad '# pic machine v1\nPI_BACKUP_DIR=/b\n' 'machine.env:2: only PI_IMAGE PI_EGRESS PI_MODEL_URL PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS may be set here'
+mbad '# pic machine v1\nPI_BACKUP_DIR=/b\n' 'machine.env:2: only PI_IMAGE PI_EGRESS PI_MODEL_URL PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS LOCAL_MODEL_SERVER_ARGS may be set here'
 mbad '# pic machine v1\nOPENROUTER_API_KEY=sk\n' 'machine.env:2: OPENROUTER_API_KEY looks like a secret; secrets go in the env file'
 mbad '# pic machine v1\nGITHUB_TOKEN=x\n' 'GITHUB_TOKEN looks like a secret'
 mbad '# pic machine v1\nPI_IMAGE\n' 'machine.env:2: only'
@@ -130,6 +130,8 @@ mbad '# pic machine v1\nexport PI_IMAGE=min\n' 'machine.env:2: only'
 mbad '# pic machine v1\nPI_IMAGE=min\nPI_IMAGE=full\n' 'machine.env:3: PI_IMAGE is set twice'
 mkdir "$tmp/machdir"
 pi_machine_load "$tmp/machdir" && fail "a directory was read as machine.env" || contains "must be a readable file" "$pi_machine_error" "a directory is refused"
+eq "0|--a 1 --b" "$(mload '# pic machine v1\nLOCAL_MODEL_SERVER_ARGS=--a 1 --b\n' >/dev/null; unset LOCAL_MODEL_SERVER_ARGS
+  pi_machine_load "$m"; printf '%s|%s' "$?" "${LOCAL_MODEL_SERVER_ARGS:-}")" "machine.env takes LOCAL_MODEL_SERVER_ARGS as one value"
 printf '# pic machine v1\nPI_IMAGE=min\n' > "$m"; ln -s "$m" "$tmp/machine-link.env"
 eq "0|min" "$(unset PI_IMAGE; pi_machine_load "$tmp/machine-link.env"; printf '%s|%s' "$?" "${PI_IMAGE:-}")" "a symlinked machine.env is read (it holds no secrets)"
 eq machine "$(pi_machine_names=" PI_IMAGE "; pi_machine_source PI_IMAGE)" "source machine"

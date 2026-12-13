@@ -6,9 +6,9 @@
 here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(CDPATH= cd -- "$here/.." && pwd -P)
 fixtures="$here/fixtures/container"
-# A developer's PIC_HOME and local model sizes must not leak into a hermetic
+# A developer's PIC_HOME and local model settings must not leak into a hermetic
 # test.
-unset PIC_HOME LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS
+unset PIC_HOME LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS LOCAL_MODEL_SERVER_ARGS
 
 # What a fake image must record for run.sh to take it as current: the Pi
 # version the Dockerfile pins and its pack's source hash (images.sh). Read
