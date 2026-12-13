@@ -11,6 +11,8 @@
 //   - A turn is one input, its output lines and one exit. Only one turn runs
 //     at a time; an input while a turn runs is refused, never queued.
 //   - Nothing is ever merged or moved; a fork is a new session.
+//   - An input's config, when it has one, gives model_context only with a
+//     model_url other than openrouter, and never a negative one.
 //   - Repo, branch and sandbox are fixed at creation. Base is fixed once
 //     set, at creation or by the first exit that reports it. Commits are
 //     full lowercase hex ids (SHA-1 or SHA-256).
@@ -75,6 +77,10 @@ type TurnConfig struct {
 	Image    string `json:"image"`     // image pack, e.g. min, full, zig
 	Egress   string `json:"egress"`    // egress profile, e.g. standard, offline
 	ModelURL string `json:"model_url"` // openrouter or http://HOST:PORT
+	// ModelContext is the context window Pi is told for an http model_url,
+	// in tokens. 0 (absent) for openrouter, and in inputs recorded before
+	// fleet recorded it.
+	ModelContext int `json:"model_context,omitempty"`
 }
 
 type ExitedData struct {
@@ -149,6 +155,15 @@ func Apply(s *State, e Event) error {
 	case Input:
 		if s.Running || e.Run != s.Run+1 {
 			return fmt.Errorf("%w: input %d while turn %d running=%v", ErrBadEvent, e.Run, s.Run, s.Running)
+		}
+		var d InputData
+		if len(e.Data) > 0 {
+			if err := json.Unmarshal(e.Data, &d); err != nil {
+				return err
+			}
+		}
+		if c := d.Config; c != nil && (c.ModelContext < 0 || c.ModelContext != 0 && c.ModelURL == "openrouter") {
+			return fmt.Errorf("%w: model_context %d with model_url %q", ErrBadEvent, c.ModelContext, c.ModelURL)
 		}
 		s.Running, s.Run = true, e.Run
 	case Out, OutB64:

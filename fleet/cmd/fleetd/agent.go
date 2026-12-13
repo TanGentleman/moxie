@@ -108,8 +108,9 @@ func ctrEnviron() ([]string, error) {
 	return env, nil
 }
 
-// piConfig reads the node config, what every turn runs with, with `pi-ctr --config`, which prints
-// `run.sh config --json`.
+// piConfig reads the node config, what every turn runs with, with `pi-ctr
+// --config`, which prints `run.sh config --json`. model_context is null for
+// openrouter and a token count for an http model_url.
 func piConfig() (core.TurnConfig, error) {
 	env, err := ctrEnviron()
 	if err != nil {
@@ -127,10 +128,25 @@ func piConfig() (core.TurnConfig, error) {
 		V int `json:"v"`
 		core.TurnConfig
 	}
-	if err := json.Unmarshal(out, &c); err != nil || c.V != 1 || c.Image == "" || c.Egress == "" || c.ModelURL == "" {
-		return core.TurnConfig{}, fmt.Errorf("%s --config: want {\"v\":1,\"image\",\"egress\",\"model_url\"}, got %q", bin, bytes.TrimSpace(out))
+	if err := json.Unmarshal(out, &c); err != nil || c.V != 1 || c.Image == "" || c.Egress == "" || c.ModelURL == "" ||
+		(c.ModelURL == "openrouter") != (c.ModelContext == 0) || c.ModelContext < 0 {
+		return core.TurnConfig{}, fmt.Errorf("%s --config: want {\"v\":1,\"image\",\"egress\",\"model_url\",\"model_context\"}, with model_context for an http model_url only, got %q", bin, bytes.TrimSpace(out))
 	}
 	return c.TurnConfig, nil
+}
+
+// pinConfig reads the node config once, when fleetd starts, and gives that
+// to GET /v1/node and every turn until fleetd restarts. A turn's run.sh
+// rereads machine.env, but pi-ctr overrides it with the pinned values, so
+// an edit while fleetd serves changes nothing: in particular not the context
+// Pi is told, which must match the model server's, sized when it started.
+// A config that cannot be read stays an error until fleetd restarts.
+func pinConfig(read func() (core.TurnConfig, error)) func() (core.TurnConfig, error) {
+	c, err := read()
+	if err != nil {
+		err = fmt.Errorf("%w (read when fleetd started; fix it, then restart pic serve)", err)
+	}
+	return func() (core.TurnConfig, error) { return c, err }
 }
 
 // ctrEnv is what pi-ctr needs from fleetd's environment besides the
@@ -138,6 +154,6 @@ func piConfig() (core.TurnConfig, error) {
 // container CLI.
 var ctrEnv = []string{
 	"FLEET_SID", "FLEET_STATE", "FLEET_REPO", "FLEET_BRANCH", "FLEET_BASE", "FLEET_COMMIT", "FLEET_PUSH", "FLEET_RESULT",
-	"FLEET_IMAGE", "FLEET_EGRESS", "FLEET_MODEL_URL",
+	"FLEET_IMAGE", "FLEET_EGRESS", "FLEET_MODEL_URL", "FLEET_MODEL_CONTEXT",
 	"PIC_HOME", "PI_CONFIG_DIR", "PI_ENV_FILE", "PI_IMAGE", "PI_EGRESS", "PI_MODEL_URL", "PI_MODEL_CONTEXT", "LOCAL_MODEL_CONTEXT", "PI_EXTRA_TUNNEL", "PI_CPUS", "PI_MEMORY", "PI_CTR_MAX_FILE_BYTES", "CONTAINER_CLI",
 }

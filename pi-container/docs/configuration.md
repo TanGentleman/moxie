@@ -38,11 +38,11 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
   (`model_context` is null with `openrouter`; `source.model_context` names
   the variable and where it came from, e.g. `LOCAL_MODEL_CONTEXT, machine`).
   `run.sh check` starts with the same summary.
-- A fleet node is `machine.env` plus the env `pic serve` was started with:
-  fleetd passes these vars, `PI_MODEL_CONTEXT` and `LOCAL_MODEL_CONTEXT` to
-  every `pi-ctr` turn, whose `run.sh` reads the same `machine.env`.
-  `GET /v1/node` reports the result, and each turn records what it ran with.
-  Restart `pic serve` after a change.
+- A fleet node is `machine.env` plus the env `pic serve` was started with.
+  fleetd reads `run.sh config --json` once at start, reports it in
+  `GET /v1/node`, records it in each turn's input event, and passes the
+  image, egress, model_url and model context to every `pi-ctr` turn, which
+  runs with exactly those. Restart `pic serve` after a change.
 
 ### Machine file
 

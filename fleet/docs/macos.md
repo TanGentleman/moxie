@@ -27,7 +27,7 @@ without it, zsh passes a trailing `# comment` to the command.
 | Repo | `$T`, your checkout; set `T` in each new terminal |
 | `fleetd` | `$T/fleet/bin/fleetd`, built by `build.sh fleet` |
 | Agent image | `pi-full:local`, built by `build.sh full`; `PI_IMAGE=min` or `zig` picks another |
-| Node config | `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL` (and, with a local model, `PI_MODEL_CONTEXT` or `LOCAL_MODEL_CONTEXT`) in `~/.pic/machine.env` or the shell that runs `pic serve`; `pic config` prints it and where each came from, `GET /v1/node` serves the first three |
+| Node config | `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL` (and, with a local model, `PI_MODEL_CONTEXT` or `LOCAL_MODEL_CONTEXT`) in `~/.pic/machine.env` or the shell that runs `pic serve`; `pic config` prints it and where each came from; `fleetd` reads it once at start, and `GET /v1/node` serves it |
 | OpenRouter key, GitHub token | `~/.pic/config/env`, mode 600; only the proxy and the VM read them |
 | Sessions | `~/.pic/fleet` (fixed); each turn's errors in `~/.pic/fleet/sessions/<sid>/stderr-N.log` |
 | Code | branch `fleet/<sid>` in the repo you picked; without a GitHub token, or on `min`, `~/.pic/fleet/sessions/<sid>/state/repo.bundle` |
@@ -143,9 +143,12 @@ curl -sS --fail-with-body "$URL/v1/node" | jq .harnesses   # ["pi-ctr"]
 curl -sS --fail-with-body "$URL/v1/node" | jq .config      # {"image":"full","egress":"standard","model_url":"openrouter"}
 ```
 
-Every turn uses the `PI_IMAGE`, `PI_EGRESS` and `PI_MODEL_URL` that `pic
-serve` was started with, or the defaults above; `pic config` prints them with
-their source, and each turn records them. Restart `pic serve` to change them.
+Every turn uses the node config as `pic serve` read it at start: `PI_IMAGE`,
+`PI_EGRESS` and `PI_MODEL_URL` (and, with a local model, the context Pi is
+told) from its shell, else `~/.pic/machine.env`, else the defaults above.
+`pic config` prints them with their source, and each turn records them.
+Restart `pic serve` to change them; an edit to `machine.env` alone changes
+nothing.
 
 The first request to a new Tailscale name can fail TLS for a few seconds
 while the certificate is issued; repeat it.
@@ -237,7 +240,8 @@ pic serve --check                # ok config: image min, egress offline ...; no 
 ```
 
 - [ ] Start `pic serve`. `curl -sS "$URL/v1/node" | jq .config` prints
-      `{"image":"min","egress":"offline","model_url":"http://gateway:8090"}`.
+      `{"image":"min","egress":"offline","model_url":"http://gateway:8090","model_context":65536}`
+      (the context `pic config` shows).
 - [ ] Spawn a scratch session (repo empty) with `Say hi`. It answers from
       the local model; `~/.pic/fleet/sessions/$sid/stderr-1.log` shows
       `image=pi-min:local pack=min` and `egress=offline`.
@@ -298,6 +302,7 @@ body say what's wrong.
 | `push refused: ...` | The session's last event says why. |
 | `cannot check out fleet/<sid>` or `cannot fetch base` | The token can't read the repo, or the base commit was force-pushed away. Without a token, the mirror is older than the session: `git -C MIRROR fetch --prune` (`pic config` names it). |
 | `the clone lacks this session's commit` or `cannot read repo.bundle` | Without a token, the mirror is older than the session's last push: refresh it as above. With a token, a commit the bundle builds on was force-pushed away on GitHub. |
+| An edit to `~/.pic/machine.env` has no effect | `fleetd` reads the node config once at start; restart `pic serve`. |
 | Turn fails before Pi starts | `~/.pic/fleet/sessions/<sid>/stderr-N.log` has `run.sh`'s message. |
 | Turn exits 3 | Pi's saved session is gone or changed; fork from an earlier turn. |
 | A session shows `Unreadable` | Another `fleetd` version wrote its log. It's skipped and left as is; move `~/.pic/fleet/sessions/<sid>` out to clear it. |

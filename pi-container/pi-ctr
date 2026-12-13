@@ -32,12 +32,16 @@
 # can confirm the container is gone: with the container system not answering,
 # it fails rather than guess.
 #
-# The image, egress and model_url come from PI_IMAGE, PI_EGRESS and
-# PI_MODEL_URL in fleetd's environment, else $PIC_HOME/machine.env (the node
-# config), as for run.sh. `pi-ctr --config` prints them: it runs
-# `run.sh config --json`, which fleetd serves in GET /v1/node and records in
-# each turn's input event, then passes back as $FLEET_IMAGE, $FLEET_EGRESS
-# and $FLEET_MODEL_URL (run.sh's --image, --egress and --model-url).
+# The image, egress, model_url and model context (the node config) come
+# from PI_IMAGE, PI_EGRESS, PI_MODEL_URL and PI_MODEL_CONTEXT (else
+# LOCAL_MODEL_CONTEXT) in fleetd's environment, else $PIC_HOME/machine.env,
+# as for run.sh. `pi-ctr --config` prints them: it runs `run.sh config
+# --json`. fleetd runs it once at start, serves the result in GET /v1/node,
+# records it in each turn's input event, and passes it back as $FLEET_IMAGE,
+# $FLEET_EGRESS, $FLEET_MODEL_URL (run.sh's --image, --egress and
+# --model-url) and $FLEET_MODEL_CONTEXT (exported as PI_MODEL_CONTEXT, which
+# wins over machine.env). So a turn runs with what fleetd started with, even
+# after machine.env changes, and Pi's context stays the model server's.
 set -uo pipefail
 
 here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -213,6 +217,7 @@ opts=()
 [ -z "${FLEET_IMAGE:-}" ] || opts+=(--image "$FLEET_IMAGE")
 [ -z "${FLEET_EGRESS:-}" ] || opts+=(--egress "$FLEET_EGRESS")
 [ -z "${FLEET_MODEL_URL:-}" ] || opts+=(--model-url "$FLEET_MODEL_URL")
+[ -z "${FLEET_MODEL_CONTEXT:-}" ] || export PI_MODEL_CONTEXT=$FLEET_MODEL_CONTEXT
 HOME=$PI_CTR_HOME "$here/run.sh" --fleet-state "$FLEET_STATE" "${opts[@]}" \
   bash -c "$turn" turn "${FLEET_PUSH:-}" "${FLEET_BASE:-}" "${FLEET_BRANCH:-}" "$cap" "$handoff" "${FLEET_COMMIT:-}" pi "$@"
 code=$?

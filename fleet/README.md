@@ -97,7 +97,7 @@ Every route needs an owner's `Tailscale-User-Login`. Bodies are JSON.
 
 | Route | Does |
 | ----- | ---- |
-| `GET /v1/node` | name, URL, caller, harnesses, and `config`: the `{image, egress, model_url}` every turn uses, from `run.sh config --json` (`config_error` if they are bad) |
+| `GET /v1/node` | name, URL, caller, harnesses, and `config`: the `{image, egress, model_url, model_context}` every turn uses, read from `run.sh config --json` once when `fleetd` starts (`model_context` only with an http `model_url`; `config_error` if they are bad) |
 | `GET /v1/sessions` | every session, newest first, with token `usage` |
 | `POST /v1/sessions` | `{key,prompt,repo,branch,model,title}` spawn; a repeated `key` returns the same session |
 | `GET /v1/sessions/{sid}` | folded state: `running`, `run`, `repo`, `branch`, `base`, `commit`, ... |
@@ -130,7 +130,11 @@ state); each rule has a test:
 - **Retries are free.** Spawn, input and fork carry a caller key; a repeated
   key returns the original result.
 - **What a turn ran with.** The `input` event records the node `config`
-  (`image`, `egress`, `model_url`), and the turn gets exactly that.
+  (`image`, `egress`, `model_url`, and with an http `model_url` the
+  `model_context` Pi is told), and the turn gets exactly that. `fleetd`
+  reads it once at start, so turns keep it when `machine.env` changes, and
+  Pi's context stays the model server's; restart `pic serve` to change it.
+  Inputs recorded before `model_context` have none.
 - **One turn at a time.** Another input before `exited` gets 409, never a
   queue.
 - **No silent re-run.** A turn that dies with `fleetd` is recorded as
@@ -158,7 +162,7 @@ bash e2e/pi-ctr.sh      # also needs git, jq and curl
 | `node` | Spawn, retries, owners only, fork, restart, busy input, abort (SIGTERM, then SIGKILL, whole process group, last checkpoint kept), shutdown in parallel, private file modes, the turn's environment, `Host` and `Content-Type` refusals, the result file. |
 | `agent` | Pi's arguments and resume by file; refusing a missing, changed or new session file; failed model calls. **With `pi` installed** (or `FLEET_PI_BIN`), real Pi behind the real `pi-container/proxy.py` and a fake OpenRouter: resume from a copied state folder, no traffic but model calls, the key never in output or state, a wrong key fails the turn. Without `pi`, `python3` or `openssl` these skip. |
 | `fakeor` | The fake OpenRouter itself. |
-| `e2e/pi-ctr.sh` | Real `fleetd`, real `run.sh` and `pi-ctr`, a fake `container` and fake Pi, a local bare repo as GitHub: turns, branch and base, failed and aborted turns, every push guardrail, what the checkpoint keeps, forks, the real key never reaching a turn, owners only, `kill -9` of `fleetd` mid-turn and restart. |
+| `e2e/pi-ctr.sh` | Real `fleetd`, real `run.sh` and `pi-ctr`, a fake `container` and fake Pi, a local bare repo as GitHub: turns, the node config (model context included) kept across a `machine.env` edit, branch and base, failed and aborted turns, every push guardrail, what the checkpoint keeps, forks, the real key never reaching a turn, owners only, `kill -9` of `fleetd` mid-turn and restart. |
 
 CI runs all of the above with Pi installed. Opt-in, never in CI:
 `FLEET_LIVE=1 OPENROUTER_API_KEY=... go test -run TestLive ./agent` runs two

@@ -118,7 +118,7 @@ func randomRun(t *testing.T, seed uint64, steps int) (string, int) {
 		case 0:
 			c = Cmd{Kind: Checkpoint, Data: CheckpointData{Files: []File{{Name: "f", Sha: fmt.Sprint(rng.IntN(3))}}}}
 		case 1:
-			c = Cmd{Kind: Input, Key: fmt.Sprint(rng.IntN(8)), Data: InputData{Text: "x"}}
+			c = Cmd{Kind: Input, Key: fmt.Sprint(rng.IntN(8)), Data: InputData{Text: "x", Config: randomConfig(rng)}}
 		case 2:
 			c = Cmd{Kind: Out, Line: []byte("x")}
 		case 3:
@@ -136,6 +136,81 @@ func randomRun(t *testing.T, seed uint64, steps int) (string, int) {
 		h.Write(l)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), len(r.lines)
+}
+
+// randomConfig is an input's node config: none, openrouter, or an http
+// model_url with a context; one in four breaks the model_context rule.
+func randomConfig(rng *rand.Rand) *TurnConfig {
+	switch rng.IntN(8) {
+	case 0:
+		return nil
+	case 1:
+		return &TurnConfig{Image: "full", Egress: "standard", ModelURL: "openrouter", ModelContext: 65536}
+	case 2:
+		return &TurnConfig{Image: "min", Egress: "offline", ModelURL: "http://gateway:8090", ModelContext: -1}
+	case 3, 4:
+		return &TurnConfig{Image: "full", Egress: "standard", ModelURL: "openrouter"}
+	}
+	return &TurnConfig{Image: "min", Egress: "offline", ModelURL: "http://gateway:8090", ModelContext: 32768 << rng.IntN(5)}
+}
+
+// TestTurnConfigRules: an input records the node config with its model
+// context, which round-trips through the log; an input written before fleet
+// recorded the context loads with none; a context with openrouter or below
+// zero is refused.
+func TestTurnConfigRules(t *testing.T) {
+	r := &replica{st: State{Sid: "s1"}}
+	if _, err := do(t, r, Cmd{Node: "a", By: "tan", Kind: Created, Data: CreatedData{Owner: "tan", Harness: "pi-ctr"}}); err != nil {
+		t.Fatal(err)
+	}
+	local := TurnConfig{Image: "min", Egress: "offline", ModelURL: "http://gateway:8090", ModelContext: 131072}
+	cloud := TurnConfig{Image: "full", Egress: "standard", ModelURL: "openrouter"}
+	for _, c := range []TurnConfig{local, cloud} {
+		if _, err := do(t, r, Cmd{Node: "a", By: "tan", Kind: Input, Data: InputData{Text: "go", Config: &c}}); err != nil {
+			t.Fatalf("input with %+v: %v", c, err)
+		}
+		if _, err := do(t, r, Cmd{Node: "a", Kind: Exited, Data: ExitedData{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []TurnConfig
+	for _, e := range decode(t, r.lines) {
+		if e.Kind == Input {
+			var d InputData
+			if err := json.Unmarshal(e.Data, &d); err != nil || d.Config == nil {
+				t.Fatalf("input %s: %v", e.Data, err)
+			}
+			got = append(got, *d.Config)
+		}
+	}
+	if len(got) != 2 || got[0] != local || got[1] != cloud {
+		t.Fatalf("recorded %+v, want %+v and %+v", got, local, cloud)
+	}
+	if !bytes.Contains(r.lines[1], []byte(`"model_context":131072`)) || bytes.Contains(r.lines[3], []byte(`model_context`)) {
+		t.Fatalf("model_context must be written for an http model_url only:\n%s\n%s", r.lines[1], r.lines[3])
+	}
+
+	// A line from a fleetd that did not record the context.
+	old := Event{Seq: r.st.Head + 1, Sid: "s1", Run: r.st.Run + 1, Kind: Input,
+		Data: json.RawMessage(`{"text":"go","config":{"image":"min","egress":"offline","model_url":"http://gateway:8090"}}`)}
+	probe := r.st
+	if err := Apply(&probe, old); err != nil {
+		t.Fatalf("an input without model_context: %v", err)
+	}
+
+	for _, c := range []TurnConfig{
+		{Image: "full", Egress: "standard", ModelURL: "openrouter", ModelContext: 65536},
+		{Image: "min", Egress: "offline", ModelURL: "http://gateway:8090", ModelContext: -1},
+	} {
+		if _, err := do(t, r, Cmd{Node: "a", By: "tan", Kind: Input, Data: InputData{Text: "go", Config: &c}}); !errors.Is(err, ErrBadEvent) {
+			t.Errorf("input with %+v: %v", c, err)
+		}
+		b, _ := json.Marshal(InputData{Text: "go", Config: &c})
+		probe := r.st
+		if err := Apply(&probe, Event{Seq: r.st.Head + 1, Sid: "s1", Run: r.st.Run + 1, Kind: Input, Data: b}); !errors.Is(err, ErrBadEvent) {
+			t.Errorf("loaded an input with %+v: %v", c, err)
+		}
+	}
 }
 
 func TestRepoRules(t *testing.T) {

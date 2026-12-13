@@ -774,9 +774,13 @@ func TestNodeDefaults(t *testing.T) {
 	}{
 		{nil, `"name":"a"`},
 		{func() (core.TurnConfig, error) {
-			return core.TurnConfig{Image: "min", Egress: "offline", ModelURL: "http://gateway:8090"}, nil
+			return core.TurnConfig{Image: "min", Egress: "offline", ModelURL: "http://gateway:8090", ModelContext: 65536}, nil
 		},
-			`"config":{"image":"min","egress":"offline","model_url":"http://gateway:8090"}`},
+			`"config":{"image":"min","egress":"offline","model_url":"http://gateway:8090","model_context":65536}`},
+		{func() (core.TurnConfig, error) {
+			return core.TurnConfig{Image: "full", Egress: "standard", ModelURL: "openrouter"}, nil
+		},
+			`"config":{"image":"full","egress":"standard","model_url":"openrouter"}`},
 		{func() (core.TurnConfig, error) { return core.TurnConfig{}, errors.New("bad PI_IMAGE") }, `"config_error":"bad PI_IMAGE"`},
 	} {
 		var h http.Handler = http.NotFoundHandler()
@@ -859,6 +863,41 @@ func TestTurnConfigRecorded(t *testing.T) {
 	}
 	if st, _ := n.State(sid); st.Head != head {
 		t.Fatalf("a refused input changed the log: head %d, want %d", st.Head, head)
+	}
+}
+
+// TestExecConfigEnv: Exec passes the turn's config as $FLEET_IMAGE,
+// $FLEET_EGRESS, $FLEET_MODEL_URL and, with a model context,
+// $FLEET_MODEL_CONTEXT; a config without a context passes none.
+func TestExecConfigEnv(t *testing.T) {
+	cfg := core.TurnConfig{Image: "min", Egress: "offline", ModelURL: "http://gateway:8090", ModelContext: 131072}
+	data, out := t.TempDir(), t.TempDir()
+	n, err := New(Config{Name: "a", Data: data, Owners: []string{"tan"},
+		Defaults:  func() (core.TurnConfig, error) { return cfg, nil },
+		Harnesses: map[string]Harness{"sh": Exec{Argv: []string{"sh", "-c", `p=$(cat); env | grep '^FLEET_' > "$OUT/env-$FLEET_SID-$p"`}, Env: []string{"OUT=" + out}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	sid, err := n.Spawn("tan", "k1", "1", core.CreatedData{Harness: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, n, sid)
+	cfg = core.TurnConfig{Image: "full", Egress: "standard", ModelURL: "openrouter"}
+	if _, err := n.Input("tan", sid, "i2", "2"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, n, sid)
+	one, _ := os.ReadFile(filepath.Join(out, "env-"+sid+"-1"))
+	for _, want := range []string{"FLEET_IMAGE=min\n", "FLEET_EGRESS=offline\n", "FLEET_MODEL_URL=http://gateway:8090\n", "FLEET_MODEL_CONTEXT=131072\n"} {
+		if !strings.Contains(string(one), want) {
+			t.Errorf("turn 1 env lacks %q:\n%s", want, one)
+		}
+	}
+	two, _ := os.ReadFile(filepath.Join(out, "env-"+sid+"-2"))
+	if !strings.Contains(string(two), "FLEET_MODEL_URL=openrouter\n") || strings.Contains(string(two), "FLEET_MODEL_CONTEXT") {
+		t.Errorf("turn 2 (openrouter) env:\n%s", two)
 	}
 }
 

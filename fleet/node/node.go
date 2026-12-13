@@ -35,9 +35,10 @@ type Config struct {
 	Owners    []string // tailnet logins allowed to use this node; nobody else gets in
 	Harnesses map[string]Harness
 	Now       func() time.Time
-	// Defaults reads the node config (pi-container's image, egress and
-	// model_url). GET /v1/node serves it, and each turn records it in its
-	// input event and runs with exactly that. nil: no config.
+	// Defaults gives the node config (pi-container's image, egress,
+	// model_url and model context; fleetd reads them once at start). GET
+	// /v1/node serves it, and each turn records it in its input event and
+	// runs with exactly that. nil: no config.
 	Defaults func() (core.TurnConfig, error)
 	// MaxTurns caps turns running at once on this node; 0 means 2.
 	MaxTurns int

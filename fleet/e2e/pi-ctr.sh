@@ -96,6 +96,28 @@ node=$(api GET /v1/node)
 [ "$(jq -r '.config | "\(.image) \(.model_url)"' <<<"$node")" = "min http://gateway:8090" ] || fail "GET /v1/node with PI_IMAGE: $node"
 restart_fleetd PI_IMAGE=agent
 api GET /v1/node | jq -e '.config_error | contains("PI_IMAGE must be")' >/dev/null || fail "GET /v1/node hides a bad PI_IMAGE"
+
+# fleetd reads the node config, model context included, once at start from
+# machine.env: an edit while it serves changes neither GET /v1/node nor the
+# next turn, whose input event records the context and whose Pi is told it.
+ctx_of() { # turn N of the container log: Pi's contextWindow
+  f=$(grep -o -- "-v [^ ]*:/root/.pi/agent/models.json:ro" "$tmp/container.log" | sed -n "$1p" | sed 's/^-v //; s/:.*//')
+  [ -n "$f" ] && jq -r '[.providers.openrouter.modelOverrides[].contextWindow] | unique | join(",")' "$f"
+}
+printf '# pic machine v1\nPI_MODEL_URL=http://10.0.0.5:8090\nLOCAL_MODEL_CONTEXT=65536\n' > "$home/.pic/machine.env"
+: > "$tmp/container.log"
+restart_fleetd
+csid=$(api POST /v1/sessions '{"harness":"pi-ctr","key":"k-ctx","prompt":"say a"}' | jq -r .sid)
+idle "$csid"
+printf '# pic machine v1\nPI_MODEL_URL=http://10.0.0.6:8090\nLOCAL_MODEL_CONTEXT=131072\n' > "$home/.pic/machine.env"
+api GET /v1/node | jq -e '.config == {"image":"full","egress":"standard","model_url":"http://10.0.0.5:8090","model_context":65536}' >/dev/null ||
+  fail "GET /v1/node does not serve the config fleetd started with: $(api GET /v1/node | jq -c .config)"
+say "$csid" c2 "say b"
+configs=$(events "$csid" | jq -sc '[.[] | select(.kind == "input") | .data.config | "\(.model_url) \(.model_context)"]')
+[ "$configs" = '["http://10.0.0.5:8090 65536","http://10.0.0.5:8090 65536"]' ] || fail "input events record $configs after a machine.env edit"
+[ "$(ctx_of 1) $(ctx_of 2)" = "65536 65536" ] || fail "Pi was told contexts $(ctx_of 1) and $(ctx_of 2) after a machine.env edit"
+grep -q '^FLEET_MODEL_CONTEXT=65536$' "$tmp/pi-ctr.env" || fail "pi-ctr did not get the model context fleetd recorded"
+rm -f "$home/.pic/machine.env"
 restart_fleetd
 
 # Turn 1: clone o/r, start from dev, push to fleet/<sid>, report dev as base.
