@@ -10,6 +10,7 @@
     "temperature": 1.0, "top_p": 0.95, "top_k": 20, "max_tokens": 32768
   },
   "server_args": [
-    "--max-concurrent-requests", "2", "--paged-ssd-cache-max-size", "16GB"
+    "--max-concurrent-requests", "2", "--paged-ssd-cache-max-size", "16GB",
+    "--memory-guard", "aggressive"
   ]
 }
