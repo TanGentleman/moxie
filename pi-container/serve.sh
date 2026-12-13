@@ -6,12 +6,11 @@
 # Checks Tailscale (logged in as a user, not a tagged device, HTTPS
 # certificates on), the node's config (run.sh config: PI_IMAGE, PI_EGRESS and
 # PI_MODEL_URL from this shell, else $PIC_HOME/machine.env, else the defaults;
-# every turn uses it), the
-# container system, that image (with Pi and the egress lock, as run.sh
-# requires for a turn), the env file (mode 600 or 400 when it exists; needed,
-# with a real OpenRouter key, only when model_url is openrouter), that this
-# shell does not hold the real key,
-# the fleetd binary and the port.
+# fleetd reads it once at start and every turn uses it), the container
+# system, that image (with Pi and the egress lock, as run.sh requires for a
+# turn), the env file (mode 600 or 400 when it exists; needed, with a real
+# OpenRouter key, only when model_url is openrouter), that this shell does not
+# hold the real key, the fleetd binary and the port.
 # If any check fails it prints all of them and refuses to start.
 # A missing GITHUB_TOKEN is not an error either: repo sessions then clone
 # local mirrors and keep their commits in repo.bundle.

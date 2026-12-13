@@ -132,8 +132,10 @@ state); each rule has a test:
 - **What a turn ran with.** The `input` event records the node `config`
   (`image`, `egress`, `model_url`, and with an http `model_url` the
   `model_context` Pi is told), and the turn gets exactly that. `fleetd`
-  reads it once at start, so turns keep it when `machine.env` changes, and
-  Pi's context stays the model server's; restart `pic serve` to change it.
+  reads it once at start, so a valid `machine.env` edit has no effect, and
+  Pi's context stays the model server's, until `pic serve` restarts. Each
+  turn's `run.sh` still checks the file, so an edit that makes it invalid or
+  writable by others fails every turn (`stderr-N.log` says why).
   Inputs recorded before `model_context` have none.
 - **One turn at a time.** Another input before `exited` gets 409, never a
   queue.

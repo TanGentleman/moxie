@@ -105,6 +105,8 @@ ctx_of() { # turn N of the container log: Pi's contextWindow
   [ -n "$f" ] && jq -r '[.providers.openrouter.modelOverrides[].contextWindow] | unique | join(",")' "$f"
 }
 printf '# pic machine v1\nPI_MODEL_URL=http://10.0.0.5:8090\nLOCAL_MODEL_CONTEXT=65536\n' > "$home/.pic/machine.env"
+# run.sh refuses a machine.env that others can write; umask 002 would make it 664.
+chmod 644 "$home/.pic/machine.env"
 : > "$tmp/container.log"
 restart_fleetd
 csid=$(api POST /v1/sessions '{"harness":"pi-ctr","key":"k-ctx","prompt":"say a"}' | jq -r .sid)
@@ -117,6 +119,15 @@ configs=$(events "$csid" | jq -sc '[.[] | select(.kind == "input") | .data.confi
 [ "$configs" = '["http://10.0.0.5:8090 65536","http://10.0.0.5:8090 65536"]' ] || fail "input events record $configs after a machine.env edit"
 [ "$(ctx_of 1) $(ctx_of 2)" = "65536 65536" ] || fail "Pi was told contexts $(ctx_of 1) and $(ctx_of 2) after a machine.env edit"
 grep -q '^FLEET_MODEL_CONTEXT=65536$' "$tmp/pi-ctr.env" || fail "pi-ctr did not get the model context fleetd recorded"
+# Each turn's run.sh still checks machine.env: once others can write it, the
+# turn fails with run.sh's refusal while GET /v1/node keeps the start config.
+chmod g+w "$home/.pic/machine.env"
+say "$csid" c3 "say c"
+events "$csid" | jq -se '[.[] | select(.kind == "exited")] | last | .data.code != 0' >/dev/null ||
+  fail "a turn ran with a machine.env that others can write"
+cat "$home/.pic/fleet/sessions/$csid"/stderr-*.log | grep -q 'chmod go-w' || fail "the turn's stderr log does not name chmod go-w"
+api GET /v1/node | jq -e '.config == {"image":"full","egress":"standard","model_url":"http://10.0.0.5:8090","model_context":65536}' >/dev/null ||
+  fail "GET /v1/node changed after machine.env became writable by others: $(api GET /v1/node | jq -c .config)"
 rm -f "$home/.pic/machine.env"
 restart_fleetd
 

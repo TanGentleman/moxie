@@ -147,8 +147,9 @@ Every turn uses the node config as `pic serve` read it at start: `PI_IMAGE`,
 `PI_EGRESS` and `PI_MODEL_URL` (and, with a local model, the context Pi is
 told) from its shell, else `~/.pic/machine.env`, else the defaults above.
 `pic config` prints them with their source, and each turn records them.
-Restart `pic serve` to change them; an edit to `machine.env` alone changes
-nothing.
+A valid edit to `machine.env` has no effect until `pic serve` restarts; an
+edit that makes it invalid or writable by others fails every turn, with
+`run.sh`'s message in the turn's `stderr-N.log`.
 
 The first request to a new Tailscale name can fail TLS for a few seconds
 while the certificate is issued; repeat it.
@@ -303,6 +304,7 @@ body say what's wrong.
 | `cannot check out fleet/<sid>` or `cannot fetch base` | The token can't read the repo, or the base commit was force-pushed away. Without a token, the mirror is older than the session: `git -C MIRROR fetch --prune` (`pic config` names it). |
 | `the clone lacks this session's commit` or `cannot read repo.bundle` | Without a token, the mirror is older than the session's last push: refresh it as above. With a token, a commit the bundle builds on was force-pushed away on GitHub. |
 | An edit to `~/.pic/machine.env` has no effect | `fleetd` reads the node config once at start; restart `pic serve`. |
+| Every turn fails after a `machine.env` edit | Each turn's `run.sh` still checks the file; `stderr-N.log` names the problem (often `chmod go-w`). |
 | Turn fails before Pi starts | `~/.pic/fleet/sessions/<sid>/stderr-N.log` has `run.sh`'s message. |
 | Turn exits 3 | Pi's saved session is gone or changed; fork from an earlier turn. |
 | A session shows `Unreadable` | Another `fleetd` version wrote its log. It's skipped and left as is; move `~/.pic/fleet/sessions/<sid>` out to clear it. |

@@ -130,11 +130,12 @@ it runs. On a Mac with more memory, size the server in the same file, and Pi
 follows, e.g. on 128GB:
 
 ```sh
-printf 'LOCAL_MODEL_CONTEXT=262144\nLOCAL_MODEL_REQUESTS=2\n' >> ~/.pic/machine.env   # then restart serve
+printf 'LOCAL_MODEL_CONTEXT=262144\nLOCAL_MODEL_REQUESTS=2\n' >> ~/.pic/machine.env   # then restart model serve
 ```
 
 `pic check` fails when the model server takes fewer tokens than Pi expects.
-Fleet turns read the same file. Adding `OPENROUTER_API_KEY` later lets one run
+On a fleet node, `fleetd` reads the file once at start: restart `pic serve`
+too. Adding `OPENROUTER_API_KEY` later lets one run
 use `pic --model-url openrouter`.
 
 ## 5. No GitHub token

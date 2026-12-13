@@ -42,7 +42,11 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
   fleetd reads `run.sh config --json` once at start, reports it in
   `GET /v1/node`, records it in each turn's input event, and passes the
   image, egress, model_url and model context to every `pi-ctr` turn, which
-  runs with exactly those. Restart `pic serve` after a change.
+  runs with exactly those. A valid edit to `machine.env` has no effect until
+  `pic serve` restarts. Each turn's `run.sh` still checks the file, so an edit
+  that makes it invalid or writable by others fails every turn, with
+  `run.sh`'s message in the session's `stderr-N.log`, while `GET /v1/node`
+  still shows the config from the start.
 
 ### Machine file
 
