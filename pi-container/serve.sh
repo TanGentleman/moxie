@@ -7,8 +7,9 @@
 # certificates on), the node's config (run.sh config: PI_IMAGE, PI_EGRESS and
 # PI_MODEL_URL from this shell, else the defaults; every turn uses it), the
 # container system, that image (with Pi and the egress lock, as run.sh
-# requires for a turn), the env file (mode 600 or 400; a real OpenRouter key
-# when model_url is openrouter), that this shell does not hold the real key,
+# requires for a turn), the env file (mode 600 or 400 when it exists; needed,
+# with a real OpenRouter key, only when model_url is openrouter), that this
+# shell does not hold the real key,
 # the fleetd binary and the port.
 # If any check fails it prints all of them and refuses to start.
 # A missing GITHUB_TOKEN is not an error either: repo sessions then clone
@@ -116,18 +117,25 @@ else
   fi
 fi
 
-if [ ! -r "$env_file" ]; then
-  no "no env file at $env_show; see pi-container/README.md"
+# The env file holds only secrets; without one, turns get no key and no token.
+key=$(pi_model_key_name "$model_url")
+env_ok=1
+if [ ! -e "$env_file" ] && [ ! -L "$env_file" ]; then
+  if [ -n "$key" ]; then no "set $key in $env_show (mode 600), or export PI_MODEL_URL=http://gateway:8090 for a model server on this Mac"
+  else ok "no env file at $env_show: model_url $model_url needs no cloud key"; fi
+elif [ ! -r "$env_file" ]; then
+  no "cannot read $env_show"; env_ok=0
 else
   case $(pi_file_mode "$env_file") in
     600|400) ok "$env_show is mode $(pi_file_mode "$env_file")" ;;
     *) no "$env_show must be mode 600 (chmod 600 $env_show); run.sh refuses it otherwise" ;;
   esac
-  key=$(pi_model_key_name "$model_url")
   if [ -z "$key" ]; then ok "model_url $model_url needs no cloud key"
   elif grep -q "^$key=." "$env_file" && ! grep -q "^$key=$placeholder[[:space:]]*\$" "$env_file"; then
     ok "$key is in $env_show, for the proxy"
   else no "set $key in $env_show, or export PI_MODEL_URL=http://gateway:8090 for a model server on this Mac"; fi
+fi
+if [ "$env_ok" = 1 ]; then
   gh_token=$(pi_env_value "$env_file" GITHUB_TOKEN)
   pack_caps=$(pi_pack_caps "$pack_name" || true)
   if [ "$token" = false ]; then ok "egress $egress: turns get no GitHub token"

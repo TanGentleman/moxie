@@ -88,9 +88,11 @@ than needed.
 ## Host env file
 
 The env file stays on the Mac, mode 600 or 400. The default path is
-`$PI_CONFIG_DIR/env`; set `PI_ENV_FILE` to use another file. Normal Pi mode
-requires it, with the OpenRouter key when model_url is `openrouter`; manual
-mode does not require it.
+`$PI_CONFIG_DIR/env`; set `PI_ENV_FILE` to use another file. It holds only
+secrets, so it is optional: only model_url `openrouter` and `--allow-egress`
+require it, for the OpenRouter key. Without it, Pi gets no GitHub token and
+no commit identity. A file that exists must be mode 600 or 400 in every mode
+that reads it, even when no key is needed.
 
 | Key | Used by | Notes |
 | --- | --- | --- |

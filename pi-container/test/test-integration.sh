@@ -772,7 +772,7 @@ case_mount_guards() {
       bash "$run_sh" pi
   )
   expect_status 1 "valid project stops at the env file"
-  contains 'missing' "$(e)" "env file error proves the guard passed"
+  contains "set OPENROUTER_API_KEY in $t/missing (mode 600)" "$(e)" "env file error proves the guard passed"
 }
 
 # proxy.py publishes proxy.addr once, at start. A running proxy without it
@@ -1751,6 +1751,41 @@ case_local_model_no_key() {
   contains 'Pi has the placeholder' "$(o)" "local check sees the placeholder"
 }
 
+# The env file holds only secrets: a run that needs no key works without one.
+case_no_env_file() {
+  offline_world noenv
+  rm -f "$cfg/env"
+  case_env=""
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 1 "openrouter without an env file is refused"
+  contains "set OPENROUTER_API_KEY in $cfg/env (mode 600), or send model calls to a model server on this Mac with --model-url http://gateway:8090" "$(e)" "no env file names the key and the local route"
+  log_lacks "CALL run" "no env file starts nothing on openrouter"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --allow-egress pi)
+  expect_status 1 "--allow-egress without an env file is refused"
+  contains "set OPENROUTER_API_KEY in $cfg/env (mode 600)" "$(e)" "--allow-egress names the key"
+  not_contains "gateway:8090" "$(e)" "--allow-egress offers no local route"
+  : > "$logfile"
+  printf 'GITHUB_TOKEN=ghp_stale\n' > "$cfg/pi.env"
+  case_env="PI_MODEL_URL=http://gateway:8090"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 0 "a local model_url runs without an env file"
+  [ ! -e "$cfg/env" ] && pass || fail "run.sh created an env file"
+  [ -f "$cfg/private/proxy.env" ] && [ ! -s "$cfg/private/proxy.env" ] && pass || fail "proxy.env is not an empty file"
+  [ ! -e "$cfg/pi.env" ] && pass || fail "a stale pi.env survived a run without an env file"
+  log_has "OPENROUTER_API_KEY=sk-or-v1-placeholder" "Pi gets the placeholder key"
+  log_lacks "--env-file" "no env file is mounted"
+  (cd "$t/project" && pi "$run_sh" config)
+  contains 'token    none: no GITHUB_TOKEN in' "$(o)" "config says Pi gets no token"
+  # A file that exists must still be private, even when no key is needed.
+  printf 'GIT_AUTHOR_NAME=Test\n' > "$cfg/env"; chmod 644 "$cfg/env"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 1 "an open env file is refused on the local route"
+  contains 'must be mode 600' "$(e)" "the mode problem is named"
+  log_lacks "CALL run" "an open env file starts nothing"
+}
+
 # ------------------------------------------------------------------- drivers
 # ---------------------------------------------------------------- ~/.pic
 case_pic_home() {
@@ -1915,7 +1950,7 @@ for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_c
          case_netlock_modes case_netlock_capability case_proxy_running_no_addr case_model_url \
          case_config_command case_images_command \
          case_min case_enforcer_check_script case_offline_run case_offline_refusals case_offline_check \
-         case_local_model_no_key case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
+         case_local_model_no_key case_no_env_file case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
   "$c"
 done
 

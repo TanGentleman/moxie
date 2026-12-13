@@ -140,7 +140,11 @@ refuses "env file mode 644" "\$HOME/.pic/config/env must be mode 600"
 reset; chmod 400 "$cfg/env"; serve --check
 eq 0 "$(st)" "env file mode 400 passes: $(out)"
 reset; rm "$cfg/env"; serve --check
-refuses "no env file" "no env file"
+refuses "no env file with openrouter" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env (mode 600), or export PI_MODEL_URL=http://gateway:8090"
+reset; rm "$cfg/env"; extra="PI_MODEL_URL=http://gateway:8090"; serve --check; extra=""
+eq 0 "$(st)" "no env file with a local model_url passes: $(out)"
+contains "ok    no env file at \$HOME/.pic/config/env: model_url http://gateway:8090 needs no cloud key" "$(out)" "a missing env file is named"
+contains "no GITHUB_TOKEN in \$HOME/.pic/config/env: turns get none" "$(out)" "no env file: turns get no token"
 reset; extra="OPENROUTER_API_KEY=sk-or-v1-real"; serve --check; extra=""
 refuses "real key in the shell" "OPENROUTER_API_KEY is set in this shell"
 reset; extra="FLEETD=$tmp/missing"; serve --check; extra=""

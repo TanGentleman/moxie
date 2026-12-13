@@ -389,8 +389,8 @@ phase_auto() {
   check "a binary built for aarch64-macos in the VM runs on the Mac" is "$code" 0
 
   section "Option guards and errors"
-  step no-env in_dir "$proj" env PI_ENV_FILE="$cfg/none" "$run" true
-  check "a missing env file fails" test "$code" -ne 0
+  step no-env in_dir "$proj" env PI_ENV_FILE="$cfg/none" PI_MODEL_URL=openrouter "$run" true
+  check "a missing env file fails on model_url openrouter" test "$code" -ne 0
   step bad-clone in_dir "$proj" "$run" --clone 'bad name' true
   check "an invalid --clone fails with 2" is "$code" 2
   step bad-pi-clone in_dir "$proj" env PI_CLONE='a/b/c' "$run" true

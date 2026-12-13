@@ -87,7 +87,7 @@ that read `fleet/<sid>` on GitHub then don't apply.
 mkdir -p ~/.pic/config
 printf 'OPENROUTER_API_KEY=\nGITHUB_TOKEN=\nGIT_AUTHOR_NAME=\nGIT_AUTHOR_EMAIL=\n' > ~/.pic/config/env
 chmod 600 ~/.pic/config/env
-open -e ~/.pic/config/env      # fill in the values, save; OPENROUTER_API_KEY may stay empty with a local model_url
+open -e ~/.pic/config/env      # fill in the values, save; with a local model_url and no token, the file is optional
 pic check you/your-repo
 ```
 

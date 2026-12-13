@@ -20,9 +20,10 @@ printf 'OPENROUTER_API_KEY=\n# GITHUB_TOKEN=\n# GIT_AUTHOR_NAME=\n# GIT_AUTHOR_E
 chmod 600 ~/.pic/config/env && open -e ~/.pic/config/env
 ```
 
-Leave `OPENROUTER_API_KEY` empty if every model call goes to a model on this
-Mac; only `model_url` `openrouter` needs it. `GITHUB_TOKEN` is optional too:
-without it nothing in the VM can push ([no GitHub token](#5-no-github-token)).
+Only `model_url` `openrouter` needs `OPENROUTER_API_KEY`. `GITHUB_TOKEN` is
+optional: without it nothing in the VM can push
+([no GitHub token](#5-no-github-token)). With a model on this Mac and no
+token, skip the env file entirely.
 
 Pick the image, egress profile and model route with env vars, best in
 aliases (a flag beats them):
@@ -107,8 +108,9 @@ For fleet, export the three env vars before `pic serve`.
 ## 4. GitHub with a local model, no cloud key
 
 Pi reaches GitHub as in 1, and every model call goes to the model on this
-Mac. The env file needs no OpenRouter key, so `pi-proxy` holds none; with no
-`GITHUB_TOKEN` either, work on repos as in [5](#5-no-github-token).
+Mac. No OpenRouter key is needed, so `pi-proxy` holds none; with no
+`GITHUB_TOKEN` either, there need be no env file, and you work on repos as in
+[5](#5-no-github-token).
 
 ```sh
 echo 'export PI_MODEL_URL=http://gateway:8090' >> ~/.zshrc && source ~/.zshrc

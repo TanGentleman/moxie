@@ -275,7 +275,8 @@ The product path: build in the container, run on the Mac.
       `/scoped-models` `Ctrl+S` change the session but not the host file.
 - [ ] `pi config` and `pi install` changes do not persist; a restart uses the
       host settings again.
-- [ ] Missing `container` CLI, missing env file, invalid repo name (including
+- [ ] Missing `container` CLI, missing env file with model_url `openrouter`
+      (refused; with an http `model_url` it runs), invalid repo name (including
       `PI_CLONE`), and invalid instance names fail clearly.
 - [ ] Proxy already running and network already exists are handled without conflicts.
 - [ ] When moving a pin: `--build-arg PI_VERSION=…`, `ZIG_VERSION=…`,

@@ -22,9 +22,10 @@ container system start
 git clone https://github.com/TanGentleman/tan-toolchains
 cd tan-toolchains/pi-container
 
+# Optional with a local model and no GitHub token: then skip this file.
 mkdir -p ~/.pic/config
 cat > ~/.pic/config/env <<'EOF'
-# Needed only for model_url openrouter (the default); leave empty for a local model.
+# Needed only for model_url openrouter (the default).
 OPENROUTER_API_KEY=
 
 # Optional: GitHub and commit identity. The min image and offline egress do not use the token.

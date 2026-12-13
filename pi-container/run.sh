@@ -513,13 +513,20 @@ require_env_file() {
   esac
 }
 
-# The env file, and the key model_url needs, if any (pi_model_key_name).
+# The key model_url needs, if any (pi_model_key_name), from the env file. The
+# file holds only secrets, so a run that needs no key works without one; a
+# file that exists must still be private.
 require_env() {
-  require_env_file
   local hint=""
-  [ -n "$model_key" ] || return 0
   # --allow-egress has only the openrouter route.
   [ "$egress" = 1 ] || hint=", or send model calls to a model server on this Mac with --model-url http://gateway:8090 (or PI_MODEL_URL)"
+  if [ ! -e "$env_file" ] && [ ! -L "$env_file" ]; then
+    [ -n "$model_key" ] || return 0
+    echo "run.sh: set $model_key in $env_file (mode 600)$hint" >&2
+    exit 1
+  fi
+  require_env_file
+  [ -n "$model_key" ] || return 0
   if ! grep -q "^$model_key=." "$env_file"; then
     echo "run.sh: set $model_key in $env_file$hint" >&2
     exit 1
@@ -639,6 +646,7 @@ write_egress_env() {
 write_pi_env() {
   local old_umask tmp found=0 line value
   mkdir -p "$cfg"
+  if [ ! -e "$env_file" ]; then rm -f "$cfg/pi.env"; return 0; fi
   old_umask=$(umask)
   umask 077
   tmp=$(mktemp "${cfg}/pi.env.XXXXXX")
