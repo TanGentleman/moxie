@@ -122,7 +122,8 @@ class CLI(unittest.TestCase):
         write(os.path.join(fakes, "gateway.py"), FAKE_GATEWAY)
         # The venv's python: the fake gateway for gateway.py, the real python otherwise.
         write(os.path.join(home, "venv", "bin", "python"),
-              f'#!/bin/sh\ncase $1 in */gateway.py) shift; exec "{sys.executable}" "{fakes}/gateway.py" "$@" ;; esac\n'
+              f'#!/bin/sh\ncase $1 in */gateway.py) shift; exec "{sys.executable}" "{fakes}/gateway.py" "$@" ;;\n'
+              f'  */eval.py) shift; printf "%s\\n" "$@" > "$LOCAL_MODEL_HOME/eval.argv"; exit 0 ;; esac\n'
               f'exec "{sys.executable}" "$@"\n', 0o755)
         write(os.path.join(home, "venv", "bin", "omlx"), f"#!{sys.executable}\n{FAKE_BACKEND}", 0o755)
         # --containers reads the container network's host address; use loopback.
@@ -303,6 +304,39 @@ class CLI(unittest.TestCase):
                 self.assertIn(f"LOCAL_MODEL_SERVER_ARGS {why}", self.fails("serve", LOCAL_MODEL_SERVER_ARGS=bad))
         write(os.path.join(self.user, ".pic", "machine.env"), "# pic machine v1\nLOCAL_MODEL_SERVER_ARGS=--host 0.0.0.0\n")
         self.assertIn("LOCAL_MODEL_SERVER_ARGS must not set --host; the CLI sets --model-dir", self.fails("serve"))
+
+    def test_eval_instance(self):
+        """eval.sh hands run.sh --instance eval, or its own --instance, so two
+        evals can run at once; a bad name is refused before anything runs."""
+        evalsh = os.path.join(HERE, "eval.sh")
+        def run(*args):
+            return subprocess.run([evalsh, *args], env=self.env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=90)
+        argv = os.path.join(self.home, "eval.argv")
+        usage, invalid = "eval.sh [--instance NAME] [TASK.json ...]", "eval.sh: invalid instance"
+        for args, why in ((("--instance",), usage), (("--jobs", "2"), usage), (("--instance", "Bad"), invalid),
+                          (("--instance=home",), invalid), (("--instance", "x" * 25), invalid)):
+            with self.subTest(args=args):
+                r = run(*args)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(why, r.stderr)
+                self.assertFalse(os.path.exists(argv))
+        self.env["PATH"] = f"{self.fake_container}:{self.env['PATH']}"
+        self.wait_up(self.serve("--containers"))
+        def pi_args(*args):
+            r = run(*args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(argv) as f:
+                a = f.read().splitlines()
+            os.remove(argv)
+            return a[:a.index("--out")], a[a.index("--") + 1:]
+        tasks, pi = pi_args()
+        self.assertEqual((tasks, pi[pi.index("--instance") + 1]), ([], "eval"))
+        self.assertEqual(pi[pi.index("--instance") + 2:], ["pi", "--mode", "json", "-p", "--no-approve", "--no-skills"])
+        tasks, pi = pi_args("a.json", "--instance", "e2", "b.json")
+        self.assertEqual((tasks, pi[pi.index("--instance") + 1]), (["a.json", "b.json"], "e2"))
+        tasks, pi = pi_args("--instance=e3", "--", "-odd.json")
+        self.assertEqual((tasks, pi[pi.index("--instance") + 1]), (["-odd.json"], "e3"))
 
     def test_serve_keeps_the_mac_awake(self):
         fakes = os.path.join(self.dir, "caffeinate-bin")

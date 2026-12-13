@@ -199,7 +199,15 @@ class Sessions(Base):
     def test_run_records(self):
         recs = [{"ts": 5, "session": "a"}, {"ts": 6}, {"ts": 7, "session": "b"}, {"ts": 1, "session": "a"}]
         self.assertEqual(ev.run_records(recs, 2, 9, "a"), [recs[0]])
-        self.assertEqual(ev.run_records(recs, 2, 6, None), recs[:2])
+        # Without a session of its own, a run takes no record of another session.
+        self.assertEqual(ev.run_records(recs, 2, 6, None), [recs[1]])
+
+    def test_same_second_runs_get_their_own_folders(self):
+        import datetime
+        started = datetime.datetime(2026, 12, 13, tzinfo=datetime.timezone.utc)
+        runs = [ev.new_run_dir(self.dir, started, "t") for _ in range(3)]
+        self.assertEqual([os.path.basename(r) for r in runs],
+                         ["20261213T000000Z-t", "20261213T000000Z-t-2", "20261213T000000Z-t-3"])
 
     def test_pi_session(self):
         run = os.path.join(self.dir, "run")

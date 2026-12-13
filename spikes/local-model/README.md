@@ -10,7 +10,7 @@ spikes/local-model/model serve [--containers]    # in its own tab; Ctrl-C or clo
 spikes/local-model/model status [--json]         # state, model, backend, url, model_url
 spikes/local-model/model check                   # one tool call and one stream through the gateway
 spikes/local-model/model uninstall [--keep-model]
-spikes/local-model/eval.sh [TASK.json ...]       # small tasks for Pi, checked on the host
+spikes/local-model/eval.sh [--instance NAME] [TASK.json ...]   # small tasks for Pi, checked on the host
 ```
 
 `--containers` also listens on the Apple container network's host address,

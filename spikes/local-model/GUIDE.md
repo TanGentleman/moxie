@@ -194,6 +194,20 @@ checks the files that Pi left; it never runs them. Each run folder has
 `pi.jsonl`, `pi.log` and `result.json`. Exit status 0 means that every task
 passed.
 
+To run evals at the same time, give each its own `--instance` (`run.sh`'s
+agent volume; the default is `eval`):
+
+```sh
+$S/eval.sh --instance eval-a $S/evals/fix-add.json
+$S/eval.sh --instance eval-b $S/evals/sort-names.json   # in another tab
+```
+
+Each run has its own folder, and `result.json` counts the requests that carry
+its Pi's session id. If Pi exits before it prints a session, the run counts
+the requests in its time window that carry no session id. Both evals use the
+one server: with `requests` 1, the other eval's request waits in oMLX's queue,
+so `seconds` includes that wait and `timeout_s` can run out sooner.
+
 Task files carry `"v": 1`. Checks: `file_equals` (ignores surrounding
 whitespace), `file_contains`, `file_matches` (regex, multiline),
 `file_unchanged`. `eval.py` refuses unknown keys, absolute paths, `..`, and

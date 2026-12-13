@@ -12,7 +12,8 @@ Checks only read files; nothing Pi writes is run on the host.
 
 Each run writes <out>/<run>/{work/, pi.jsonl, pi.log, result.json}; result.json
 is "v": 1 (see RESULT_KEYS). Its "requests" are the gateway log lines that carry
-the session id from Pi's first pi.jsonl line, else those in its time window.
+the session id from Pi's first pi.jsonl line, else those in its time window
+that carry none, so evals that run at the same time count only their own.
 
   eval.py [TASK.json ...] --out DIR --requests-log FILE [--model REPO@REV] -- PI_COMMAND..."""
 import argparse
@@ -163,10 +164,12 @@ def pi_session(run):
 
 
 def run_records(records, since, until, session):
-    """This run's requests: by session id, else by time window."""
+    """This run's requests: by session id, else by time window. A record with
+    a session id is another Pi's that announced it, such as a concurrent
+    eval's, so the time window takes only records without one."""
     if session:
         return [r for r in records if r.get("session") == session and r.get("ts", 0) >= since]
-    return [r for r in records if since <= r.get("ts", 0) <= until]
+    return [r for r in records if since <= r.get("ts", 0) <= until and "session" not in r]
 
 
 def gateway_requests(records):
@@ -181,6 +184,8 @@ def gateway_requests(records):
 
 
 def new_run_dir(out_dir, started, task_id):
+    """A new folder; makedirs fails on an existing one, so two evals that start
+    the same task in the same second get -2 and so on, never the same folder."""
     base = os.path.join(out_dir, started.strftime("%Y%m%dT%H%M%SZ") + "-" + task_id)
     run, n = base, 1
     while True:
