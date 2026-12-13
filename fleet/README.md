@@ -3,7 +3,9 @@
 Spawn and steer Pi sessions on one Mac from any device on your tailnet,
 such as your phone. Each turn runs Pi inside pi-container's locked VM on a
 fresh clone of a repo you pick, and pushes the result to a `fleet/<session>`
-branch (without a GitHub token, keeps it in the session's `repo.bundle`). `fleetd` records every line Pi prints. Go standard library only.
+branch; without a GitHub token, or on `min`, which has no `gh`, it keeps the
+result in the session's `repo.bundle`. `fleetd` records every line Pi
+prints. Go standard library only.
 
 Setup on a Mac, every step: [docs/macos.md](docs/macos.md).
 

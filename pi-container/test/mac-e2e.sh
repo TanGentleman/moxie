@@ -216,7 +216,7 @@ phase_auto() {
     (umask 077 && printf 'OPENROUTER_API_KEY=%s\n' "$key" >"$cfg/env-keyonly")
     step min-check in_dir "$proj" env PI_ENV_FILE="$cfg/env-keyonly" "$run" --image min check "$repo"
     check "min check with key only exits 0" is "$code" 0
-    check "min check reaches GitHub without a token" has "no GitHub token: api.github.com answers"
+    check "min check reaches GitHub without a token" has "no GitHub token: pi-proxy tunnels GitHub"
     check "min check skips enforcer" has "not in this pack (build.sh full has it)"
     rm -f "$cfg/env-keyonly"
     step min-tools in_dir "$proj" "$run" --image min bash -c 'pi --version && git --version && jq --version && rg --version && fd --version && ! command -v enforcer && ! command -v gh && ! command -v zig'

@@ -68,9 +68,7 @@ binaries run on macOS and do not use its network.
 ## Quality
 
 - Image packs are built manually with `./build.sh PACK`; CI does not build
-  Dockerfile targets. The `min`, `tools` and `editor` packs deliberately omit `gh`, so
-  a `check` with `GITHUB_TOKEN` set fails on those images instead of silently
-  skipping GitHub.
+  Dockerfile targets.
 - Add a shellcheck step once the existing warnings are triaged; it is not
   wired up yet.
 - Add CI checks for the Neovim/ZLS pins and for `ZLS_VERSION == ZIG_VERSION`

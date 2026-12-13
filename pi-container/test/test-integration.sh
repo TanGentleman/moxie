@@ -1557,14 +1557,17 @@ case_tokenless_clone() {
   (cd "$t/project" && pi "$run_sh" --image min --clone owner/repo pi)
   expect_status 0 "min --clone with a token runs"
   log_has "PI_CLONE_SOURCE=$cfg/mirrors/owner/repo.git -e PI_CLONE_PUSH=0" "min clones the mirror and pushes nothing"
+  not_contains GITHUB_TOKEN "$(cat "$cfg/pi.env" 2>/dev/null)" "min gets no GitHub token"
   (cd "$t/project" && pi "$run_sh" --image min config)
-  contains 'nothing is pushed: the min pack has no gh to give git the token' "$(o)" "config says min cannot push"
+  contains 'nothing is pushed: the min pack has no gh, so Pi gets no GitHub token' "$(o)" "config says min cannot push"
+  contains 'token    none: the min pack has no gh' "$(o)" "config says min gets no token"
   # A usable token: GitHub and push, even when a mirror exists; a kept volume follows.
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --clone owner/repo pi)
   expect_status 0 "--clone with a token runs"
   log_lacks "-e PI_CLONE_SOURCE=" "with a token, --clone clones from GitHub"
   log_lacks "PI_CLONE_PUSH" "with a token, the run may push"
+  contains GITHUB_TOKEN=ghp_test "$(cat "$cfg/pi.env")" "full gets the GitHub token"
   (cd "$t/project" && pi "$run_sh" config)
   contains 'clone    --clone O/R from GitHub; Pi can push' "$(o)" "config says --clone uses GitHub"
   # A profile that gives no token uses the mirror even with one in the env file.
@@ -1612,6 +1615,9 @@ case_clone_boot_origin() {
   eq "$t/mirror.git" "$(git -C "$t/work/repo" remote get-url origin)" "a kept volume's origin moves to the mirror"
   (cd "$t" && HOME="$t/home" PI_CLONE=owner/repo bash -c "$d" boot true)
   eq https://github.com/owner/repo.git "$(git -C "$t/work/repo" remote get-url origin)" "and back to GitHub"
+  git -C "$t/work/repo" remote remove origin
+  (cd "$t" && HOME="$t/home" PI_CLONE=owner/repo bash -c "$d" boot true)
+  eq https://github.com/owner/repo.git "$(git -C "$t/work/repo" remote get-url origin 2>/dev/null)" "a kept volume with no origin gets one"
 }
 
 # A local model_url needs no OpenRouter key, under standard egress too.

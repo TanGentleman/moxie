@@ -75,7 +75,7 @@ repo empty, and spawn. Each session is one chat; a node runs 2 turns at
 once and answers `node busy` to a third. Each turn's line in the session
 shows the image and egress it ran with.
 
-With a repo, sessions on `min` push nothing (it has no `gh` to hand git the
+With a repo, sessions on `min` push nothing (it has no `gh`, so it gets no
 token): they clone a local mirror or a public repo and keep their commits in
 the session's `repo.bundle` ([5](#5-no-github-token)). On `full` with a
 token they push to `fleet/<sid>`. The full fleet checklist
@@ -126,8 +126,8 @@ only; no cloud key`. For fleet, `pic serve` in that shell uses it too. Adding
 ## 5. No GitHub token
 
 Pi gets no token, so nothing in the VM can push; you push from the Mac with
-your own git. The same holds on the `min` image, which has no `gh` to hand
-git a token. Either mount your checkout, where edits land on the Mac:
+your own git. The same holds on the `min` image, which has no `gh` and so
+gets no token. Either mount your checkout, where edits land on the Mac:
 
 ```sh
 cd ~/code/your-repo && pic

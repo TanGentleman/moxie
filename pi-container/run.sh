@@ -225,6 +225,10 @@ fi
 gh_token_set=""
 [ -z "$(pi_env_value "$env_file" GITHUB_TOKEN)" ] || gh_token_set=1
 pack_caps=$(pi_pack_caps "$pack" || true)
+# The token reaches the VM only where the profile allows it and the pack has
+# gh, the only thing that gives git the token; without gh nothing needs it.
+pi_gets_token=0
+if [ "$egress_token" = true ] && pi_egress_tunnels "$pack_caps" gh; then pi_gets_token=1; fi
 clone_mode=$(pi_clone_mode "$egress_tunnel" "$egress_token" "$gh_token_set" "$pack_caps")
 clone_why=$(pi_clone_nopush_why "$egress_tunnel" "$egress_token" "$gh_token_set" "$pack_caps" "$egress_mode" "$pack" "$env_file")
 
@@ -239,6 +243,7 @@ config_summary() {
   elif [ "$model_url" = openrouter ]; then printf '  models   openrouter.ai with OPENROUTER_API_KEY from the env file\n'
   else printf '  models   model_url only; no cloud key\n'; fi
   if [ "$egress_token" != true ]; then printf '  token    none\n'
+  elif ! pi_egress_tunnels "$pack_caps" gh; then printf '  token    none: the %s pack has no gh\n' "$pack"
   elif [ -n "$gh_token_set" ]; then printf '  token    GITHUB_TOKEN from the env file\n'
   else printf '  token    none: no GITHUB_TOKEN in the env file\n'; fi
   case $clone_mode in
@@ -448,7 +453,7 @@ if [ -n "${PI_CLONE_SOURCE:-}" ]; then
 fi
 # A kept clone volume follows this run's source (GitHub or the mirror).
 if [ -d "$d/.git" ]; then
-  git -C "$d" remote set-url origin "$src" || exit 1
+  git -C "$d" remote set-url origin "$src" 2>/dev/null || git -C "$d" remote add origin "$src" || exit 1
 elif [ -n "${PI_CLONE_SOURCE:-}" ]; then
   git clone -q "$src" "$d" || exit 1
 else
@@ -627,7 +632,7 @@ write_pi_env() {
   umask "$old_umask"
   : > "$tmp"
   for name in GITHUB_TOKEN GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL; do
-    if [ "$name" = GITHUB_TOKEN ] && [ "$egress_token" != true ]; then continue; fi
+    if [ "$name" = GITHUB_TOKEN ] && [ "$pi_gets_token" != 1 ]; then continue; fi
     line=$(grep "^${name}=" "$env_file" | tail -n 1 | tr -d '\r' || true)
     value=${line#*=}
     if [ -n "$value" ]; then
@@ -1158,13 +1163,11 @@ if [ "$gh_route" = 0 ]; then
     if [ "$code" = 403 ]; then echo "$h refused by pi-proxy"
     else echo "FAIL: pi-proxy did not refuse $h (CONNECT ${code:-no reply})"; s=1; fi
   done
-elif [ -z "${GITHUB_TOKEN:-}" ] || ! command -v gh >/dev/null 2>&1; then
+elif [ -z "${GITHUB_TOKEN:-}" ]; then
   # Pi cannot push; check only that pi-proxy opens the tunnel (CONNECT 200).
-  if [ -n "${GITHUB_TOKEN:-}" ]; then why="this pack has no gh to give git GITHUB_TOKEN"
-  else why="no GitHub token"; fi
   code=$(curl -sS -m 10 -o /dev/null -w '%{http_connect}' https://api.github.com/ 2>/dev/null || true)
   if [ "$code" = 200 ]; then
-    echo "$why: pi-proxy tunnels GitHub; --clone takes a local mirror or a public repo, and nothing is pushed"
+    echo "no GitHub token: pi-proxy tunnels GitHub; --clone takes a local mirror or a public repo, and nothing is pushed"
   else echo "FAIL: pi-proxy did not tunnel api.github.com (CONNECT ${code:-no reply}). See: run.sh proxy"; s=1; fi
 else
   gh auth status || s=1
@@ -1225,7 +1228,7 @@ elif [ -n "$fleet_state" ]; then
   if [ -n "$clone" ]; then
     args+=(-e "PI_CLONE=$clone")
     [ -z "$clone_source" ] || args+=(-v "$clone_source:$clone_source:ro" -e "PI_CLONE_SOURCE=$clone_source")
-  [ "$clone_push" = 1 ] || args+=(-e PI_CLONE_PUSH=0)
+    [ "$clone_push" = 1 ] || args+=(-e PI_CLONE_PUSH=0)
     set -- bash -c "$(clone_boot_script)" boot "$@"
   else
     set -- bash -c 'mkdir -p /work && cd /work && exec "$@"' boot "$@"

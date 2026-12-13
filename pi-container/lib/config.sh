@@ -59,7 +59,7 @@ pi_clone_nopush_why() { # tunnel csv, profile github_token, GITHUB_TOKEN value, 
   if ! pi_egress_tunnels "$1" github.com; then printf 'egress %s has no GitHub route\n' "$5"
   elif [ "$2" != true ]; then printf 'egress %s gives Pi no GitHub token\n' "$5"
   elif [ -z "$3" ]; then printf 'there is no GITHUB_TOKEN in %s\n' "$7"
-  else printf 'the %s pack has no gh to give git the token\n' "$6"; fi
+  else printf 'the %s pack has no gh, so Pi gets no GitHub token\n' "$6"; fi
 }
 
 # Refuse an egress/model_url pair that cannot work. A profile whose model_url

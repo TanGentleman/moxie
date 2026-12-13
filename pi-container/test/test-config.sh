@@ -32,7 +32,7 @@ eq mirror "$(pi_clone_mode api.github.com true t "$full")" "api.github.com alone
 eq "egress lab has no GitHub route" "$(pi_clone_nopush_why "" true t "$full" lab full /e)" "why: no route"
 eq "egress lab gives Pi no GitHub token" "$(pi_clone_nopush_why "$gh" false t "$full" lab full /e)" "why: profile"
 eq "there is no GITHUB_TOKEN in /e" "$(pi_clone_nopush_why "$gh" true '' "$full" lab full /e)" "why: env file"
-eq "the min pack has no gh to give git the token" "$(pi_clone_nopush_why "$gh" true t "$min" lab min /e)" "why: pack"
+eq "the min pack has no gh, so Pi gets no GitHub token" "$(pi_clone_nopush_why "$gh" true t "$min" lab min /e)" "why: pack"
 
 eq OPENROUTER_API_KEY "$(pi_model_key_name openrouter)" "openrouter needs its key"
 for u in http://gateway:8090 http://192.168.64.1:8090 http://models.example:80; do

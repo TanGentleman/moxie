@@ -30,7 +30,7 @@ without it, zsh passes a trailing `# comment` to the command.
 | Node config | `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL` in the shell that runs `pic serve`; `pic config` prints it, `GET /v1/node` serves it |
 | OpenRouter key, GitHub token | `~/.pic/config/env`, mode 600; only the proxy and the VM read them |
 | Sessions | `~/.pic/fleet` (fixed); each turn's errors in `~/.pic/fleet/sessions/<sid>/stderr-N.log` |
-| Code | branch `fleet/<sid>` in the repo you picked |
+| Code | branch `fleet/<sid>` in the repo you picked; without a GitHub token, or on `min`, `~/.pic/fleet/sessions/<sid>/state/repo.bundle` |
 
 ## 1. Command Line Tools and container
 

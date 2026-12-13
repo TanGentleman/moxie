@@ -43,7 +43,7 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
 | --- | --- | --- |
 | Image | `full`: Pi, `gh`, enforcer | Zig, zigpeek, Neovim and ZLS are opt-in (`zig`); `min` is the smallest Pi image. |
 | OpenRouter key | Required for model_url `openrouter` | The proxy holds the real key; it goes only to openrouter.ai. An http `model_url` needs no key, so the proxy holds none. |
-| GitHub token | Optional | Pi can work on a mounted repo, and without a token `--clone` uses a local mirror the Mac's own git credentials made; `min` has no `gh`; `offline` never passes it. |
+| GitHub token | Optional | Pi can work on a mounted repo; without a token `--clone` takes a local mirror the Mac's own git credentials made, else a public repo, and pushes nothing. `min` has no `gh`, so it gets no token; `offline` never passes it. |
 | Pi hook | Installed but disabled | `enforcer on` is per instance; no prompt is blocked by surprise. |
 | Agent state | Per instance, in a volume | Sessions and extensions survive restarts and stay isolated. |
 | Settings | Shared per profile, read-only | Pi cannot persist preference or install changes. |
@@ -65,7 +65,7 @@ mode does not require it.
 | Key | Used by | Notes |
 | --- | --- | --- |
 | `OPENROUTER_API_KEY` | `pi-proxy`, `--allow-egress` | Required with model_url `openrouter` (normal Pi, `check`, `proxy`, `serve`) and for `--allow-egress`; not read with an http `model_url`. Pi receives `sk-or-v1-placeholder` in normal mode; the proxy adds the real key. Egress mode passes the real key in `private/egress.env`. Set a credit limit. |
-| `GITHUB_TOKEN` | Pi, `check` | Optional; without it `--clone` uses a [local mirror](#egress-profiles) and nothing is pushed. Fine-grained, **Only select repositories**, **Contents: Read and write**, nothing else: not Workflows, not Administration (Metadata: Read is added for you). Add **Pull requests: Read and write** only if Pi should open PRs with `gh`; fleet doesn't. Anything in the VM can use it to push any branch of those repos, so protect your default branch with a ruleset. |
+| `GITHUB_TOKEN` | Pi, `check` | Optional; without it, or on `min`, which has no `gh` and gets no token, `--clone` takes a [local mirror](#egress-profiles) or a public repo and nothing is pushed. Fine-grained, **Only select repositories**, **Contents: Read and write**, nothing else: not Workflows, not Administration (Metadata: Read is added for you). Add **Pull requests: Read and write** only if Pi should open PRs with `gh`; fleet doesn't. Anything in the VM can use it to push any branch of those repos, so protect your default branch with a ruleset. |
 | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` | Pi | Optional commit identity. |
 | `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` | Pi | Optional; set only when the committer differs from the author. |
 | `PI_EXTRA_TUNNEL` | `pi-proxy` | Optional, not a secret: extra hosts to tunnel. A shell `PI_EXTRA_TUNNEL` wins. See [Extra tunnel hosts](#extra-tunnel-hosts). |
@@ -77,7 +77,8 @@ mode does not require it.
 - `$PI_CONFIG_DIR/private/egress.env`: the OpenRouter key plus the `pi.env`
   values, passed only to `--allow-egress`. See [Egress mode](egress.md).
 - `$PI_CONFIG_DIR/pi.env`: the GitHub token and commit identity, passed only to
-  Pi. With egress `offline` it holds the commit identity only. It is created only when at least one value is present; removing a token
+  Pi. With egress `offline`, or a pack without `gh` (`min`), it holds the
+  commit identity only. It is created only when at least one value is present; removing a token
   from the host file removes the generated file on the next normal run or
   manual clone.
 
@@ -150,7 +151,7 @@ mode refuses an image that lacks what it needs:
 | Mode | Needs |
 | --- | --- |
 | normal Pi, `--fleet-state` | `pi`, `netlock` (iptables for the egress lock) |
-| `check` | `pi`, `netlock`; `gh` when `GITHUB_TOKEN` is set, except offline |
+| `check` | `pi`, `netlock` |
 | `pic serve --check` | `pi`, `netlock`, and capability metadata |
 
 `check` tests Zig and zigpeek only in an image that lists `zig`, and enforcer
@@ -205,7 +206,7 @@ Every profile runs behind `pi-proxy` and the egress lock. The built-ins:
 | GitHub (`github.com`, `api.github.com`, ...) | Tunnelled | Refused (403) |
 | Model calls (`openrouter.ai`) | To openrouter.ai with the real key, or to an http `model_url` with the placeholder | Only to `model_url`, with the placeholder |
 | Every other host, direct IPs, DNS | Refused | Refused |
-| `GITHUB_TOKEN` in `pi.env` | When set | Never |
+| `GITHUB_TOKEN` in `pi.env` | When set and the pack has `gh` | Never |
 
 `offline` needs an http `model_url` on `gateway` or a private IPv4 address
 (10/8, 172.16/12, 192.168/16, 169.254/16); `openrouter`, a name, loopback or
@@ -216,7 +217,7 @@ to start without one. Any profile but `standard` refuses `--manual` and
 Behind `pi-proxy`, `--clone O/R` and fleet repo sessions push only when Pi
 can: `github.com` in `tunnel`, `github_token` true, a `GITHUB_TOKEN` in the
 env file, and a pack with `gh` (git's credential helper for the token; `min`
-has none). Otherwise nothing is pushed: commits stay in the clone volume,
+has none and gets no token). Otherwise nothing is pushed: commits stay in the clone volume,
 and fleet turns keep theirs in the session's `repo.bundle`. The clone then
 comes from `$PI_CONFIG_DIR/mirrors/O/R.git`, mounted read-only, if it
 exists, else from GitHub (public repos only); without a GitHub route the
