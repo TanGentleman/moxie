@@ -1,6 +1,7 @@
 {
   "v": 1,
   "backend": "omlx",
+  "default": true,
   "weights": {
     "repo": "mlx-community/Inkling-2-Mini-4bit",
     "revision": "9c0e2960609ba7cb40daf92c6f7bf8ed56e1dd62",

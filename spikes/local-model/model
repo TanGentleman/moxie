@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# model: a local OpenAI-compatible model server. What it serves, and the
-# backend's flags, come from models/<name>.json (GUIDE.md).
+# model: a local OpenAI-compatible model server. LOCAL_MODEL=<name> picks
+# models/<name>.json (default: the one marked "default"; GUIDE.md).
 #   model install                   uv sync, then asks before downloading the weights
 #   model uninstall [--keep-model]  remove what install and serve made
 #   model serve [--containers]      serve in this terminal; Ctrl-C or closing it unloads the model

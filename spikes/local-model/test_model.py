@@ -498,7 +498,8 @@ class Config(unittest.TestCase):
 
     def test_defaults(self):
         m = self.load({"v": 1, "backend": "omlx", "weights": {"repo": "a/b", "revision": "0" * 40}})
-        self.assertEqual((m["server_args"], m["weights"]["exclude"], m["model_settings"]), ([], [], {}))
+        self.assertEqual((m["server_args"], m["weights"]["exclude"], m["model_settings"], m["default"]),
+                         ([], [], {}, False))
 
     def test_refused(self):
         w = self.good["weights"]
@@ -542,10 +543,23 @@ class Config(unittest.TestCase):
 
     def test_selection(self):
         models = os.path.join(self.dir, "models")
+        os.makedirs(models)
+        with self.assertRaisesRegex(config.ConfigError, "no models"):
+            config.selected(models, "")
         write(os.path.join(models, "a.json"), "{}")
         self.assertEqual(config.selected(models, ""), "a")
         write(os.path.join(models, "b.json"), "{}")
-        with self.assertRaisesRegex(config.ConfigError, "2 models.*LOCAL_MODEL=<name>"):
+        with self.assertRaisesRegex(config.ConfigError, '2 models.*0 marked "default": true.*LOCAL_MODEL=<name>'):
+            config.selected(models, "")
+        write(os.path.join(models, "b.json"), '{"default": true}')
+        self.assertEqual(config.selected(models, ""), "b")
+        write(os.path.join(models, "a.json"), '{"default": true}')
+        with self.assertRaisesRegex(config.ConfigError, "2 marked"):
+            config.selected(models, "")
+        write(os.path.join(models, "a.json"), '{"default": "yes"}')  # only true counts
+        self.assertEqual(config.selected(models, ""), "b")
+        write(os.path.join(models, "a.json"), "{")
+        with self.assertRaisesRegex(config.ConfigError, "a.json"):
             config.selected(models, "")
         self.assertEqual(config.selected(models, "b"), "b")
         with self.assertRaisesRegex(config.ConfigError, "no model 'c'"):
@@ -553,6 +567,10 @@ class Config(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigError, "must match"):
             config.selected(models, "B/../a")
 
+    def test_default_is_a_bool(self):
+        self.assertTrue(self.load({**self.good, "default": True})["default"])
+        with self.assertRaisesRegex(config.ConfigError, "default must be true or false"):
+            self.load({**self.good, "default": 1})
 
 if __name__ == "__main__":
     unittest.main()

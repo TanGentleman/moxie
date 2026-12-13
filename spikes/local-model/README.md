@@ -17,6 +17,8 @@ spikes/local-model/eval.sh [TASK.json ...]       # small tasks for Pi, checked o
 so Pi can use it: `pi-container/run.sh --model-url http://gateway:8090` (GitHub
 and the local model, no OpenRouter key needed), or add `--egress offline` for
 the local model alone.
+Another model is another `models/<name>.json`; run any command with
+`LOCAL_MODEL=<name>` to use it, one model at a time.
 Guide: [GUIDE.md](GUIDE.md).
 
 Needs [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
@@ -31,7 +33,7 @@ state (`omlx/`: settings, logs, KV cache, and its HOME and TMPDIR), so
 | File | What |
 |---|---|
 | `model` | the CLI; `lib.sh` holds paths and ports |
-| `models/<name>.json` | what to serve: backend, pinned weights, the model's sampling settings, backend flags |
+| `models/<name>.json` | what to serve: backend, pinned weights, the model's sampling settings, backend flags; `"default": true` marks the model served without `LOCAL_MODEL` |
 | `config.py` | reads and checks those files; one class per backend (`omlx` only, for now) |
 | `gateway.py` | OpenAI-compatible front on port 8090; logs one line per request, never prompt or reply text |
 | `eval.py`, `eval.sh`, `evals/` | offline evals through `pi-container/run.sh --image min` |

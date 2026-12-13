@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Model configs for the local model server. Stdlib only.
 
-models/<name>.json, "v": 1, every key required but "exclude", "model_settings"
-and "server_args":
-  {"v": 1, "backend": "omlx",
+models/<name>.json, "v": 1, every key required but "default", "exclude",
+"model_settings" and "server_args":
+  {"v": 1, "backend": "omlx", "default": true,
    "weights": {"repo": "ORG/NAME", "revision": "<40-hex commit>", "exclude": ["GLOB", ...]},
    "model_settings": {"temperature": 1.0, ...},
    "server_args": ["--flag", "value", ...]}
 model_settings is the model's entry in the backend's per-model settings;
 server_args go to the backend unchanged, after the flags it owns. Both are
 written fresh on every start, so this file is the only place to change them.
-LOCAL_MODEL=<name> picks the model; without it, models/ must hold exactly one.
+LOCAL_MODEL=<name> picks the model; without it, the only model in models/, else
+the one with "default": true.
 
   config.py show       the selected model as one JSON object
   config.py exec PORT  replace this process with the backend on 127.0.0.1:PORT
@@ -140,9 +141,11 @@ def exact_keys(obj, required, optional, where):
 
 def load_model(path):
     m = read_json(path)
-    exact_keys(m, {"v", "backend", "weights"}, {"model_settings", "server_args"}, path)
+    exact_keys(m, {"v", "backend", "weights"}, {"default", "model_settings", "server_args"}, path)
     if m["v"] != V:
         raise ConfigError(f"{path}: v must be {V}, got {m['v']!r}")
+    if not isinstance(m.setdefault("default", False), bool):
+        raise ConfigError(f"{path}: default must be true or false")
     if m["backend"] not in BACKENDS:
         raise ConfigError(f"{path}: backend must be one of {sorted(BACKENDS)}")
     b = BACKENDS[m["backend"]]
@@ -172,7 +175,8 @@ def load_model(path):
 
 
 def selected(models_dir, name):
-    """Name of the model to serve: name (LOCAL_MODEL), else the only one."""
+    """Name of the model to serve: name (LOCAL_MODEL), else the only one, else
+    the one marked "default": true. Only the default key of the others is read."""
     if name:
         if not NAME.match(name):
             raise ConfigError(f"LOCAL_MODEL must match {NAME.pattern}")
@@ -180,9 +184,19 @@ def selected(models_dir, name):
             raise ConfigError(f"LOCAL_MODEL: no model {name!r} in {models_dir}")
         return name
     names = sorted(f[:-5] for f in os.listdir(models_dir) if f.endswith(".json"))
-    if len(names) != 1:
-        raise ConfigError(f"{len(names)} models in {models_dir}; pick one with LOCAL_MODEL=<name>")
-    return names[0]
+    if len(names) == 1:
+        return names[0]
+    if not names:
+        raise ConfigError(f"no models in {models_dir}")
+    defaults = []
+    for n in names:
+        m = read_json(os.path.join(models_dir, n + ".json"))
+        if isinstance(m, dict) and m.get("default") is True:
+            defaults.append(n)
+    if len(defaults) != 1:
+        raise ConfigError(f"{len(names)} models in {models_dir} and {len(defaults)} marked "
+                          f'"default": true; mark one, or pick one with LOCAL_MODEL=<name>')
+    return defaults[0]
 
 
 def info(here, home, name=""):
@@ -196,7 +210,7 @@ def info(here, home, name=""):
             installed = f.read().strip() == m["weights"]["revision"]
     except OSError:
         installed = False
-    return {"name": name, "backend": m["backend"], "weights": m["weights"],
+    return {"name": name, "default": m["default"], "backend": m["backend"], "weights": m["weights"],
             "model_settings": m["model_settings"], "server_args": m["server_args"],
             "dir": d, "installed": installed, "platform": b.platform, "server_log": b.server_log(home)}
 

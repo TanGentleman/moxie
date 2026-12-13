@@ -104,12 +104,14 @@ through a symlink. Checks: `file_equals` (ignores surrounding whitespace),
 `models/<name>.json` says what to serve; `config.py` refuses anything else:
 
 ```json
-{"v": 1, "backend": "omlx",
+{"v": 1, "backend": "omlx", "default": true,
  "weights": {"repo": "ORG/NAME", "revision": "<40-hex commit>", "exclude": ["GLOB"]},
  "model_settings": {"temperature": 1.0, "top_k": 20},
  "server_args": ["--max-concurrent-requests", "2"]}
 ```
 
+- `default`: with more than one model file, the model to serve when
+  `LOCAL_MODEL` is unset. Exactly one file sets it to `true`.
 - `backend`: `omlx` (Apple silicon). Another backend (llama.cpp, vLLM) is
   another class in `config.py`'s `BACKENDS`.
 - `model_settings`: the model's entry in oMLX's `model_settings.json`
@@ -127,10 +129,23 @@ through a symlink. Checks: `file_equals` (ignores surrounding whitespace),
 - oMLX parses the model's markup itself (tool calls, reasoning), so the
   gateway passes replies through.
 
-With more than one model file, pick one with `LOCAL_MODEL=<name>` (the same
-for every command). `install` downloads its weights to `models/<name>/`.
+To add a model, copy a model file to `models/<name>.json`. Set `weights.repo`
+to an MLX repo on Hugging Face and `weights.revision` to its commit. Set the
+model's own sampling settings from its `generation_config.json`. The model
+needs no edits outside `models/`:
 
-Environment: `LOCAL_MODEL` (the model; default the only one in `models/`),
+```sh
+LOCAL_MODEL=<name> model install
+LOCAL_MODEL=<name> model serve --containers
+```
+
+Use the same `LOCAL_MODEL` for every command, or none for the default model.
+One model runs at a time on port 8090. Pi's `--model-url` does not change,
+since the gateway asks the backend for `<name>` whatever model Pi names.
+`install` downloads its weights to `models/<name>/`.
+
+Environment: `LOCAL_MODEL` (the model; default the only one in `models/`, else
+the one with `"default": true`),
 `LOCAL_MODEL_HOME` (default `~/.local/share/local-model`),
 `LOCAL_MODEL_PORT` (gateway, 8090), `LOCAL_MODEL_BACKEND_PORT` (loopback, 8091).
 Pi's `--model-url` must use the same port as `LOCAL_MODEL_PORT`.
