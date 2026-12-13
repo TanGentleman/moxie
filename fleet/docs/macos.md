@@ -17,7 +17,8 @@ without it, zsh passes a trailing `# comment` to the command.
 - An [OpenRouter](https://openrouter.ai) key, unless turns use only a model
   on this Mac (`PI_MODEL_URL=http://gateway:8090`,
   [playbook 4](../../docs/playbooks.md#4-github-with-a-local-model-no-cloud-key)).
-- A GitHub repo for the agents, and a fine-grained token for it (step 4).
+- A GitHub repo for the agents, and a fine-grained token for it (step 4) if
+  turns should push; without one they clone a local mirror and push nothing.
 - A [Tailscale](https://tailscale.com) account (free is enough) and the
   Tailscale app on your phone.
 
@@ -76,7 +77,11 @@ Make a GitHub **fine-grained** token (Settings → Developer settings →
 Fine-grained tokens) for the repos agents may push to, with the scope in
 [configuration.md](../../pi-container/docs/configuration.md#host-env-file):
 Contents: Read and write, nothing else. The token is inside the VM, so
-anything a turn runs can use it.
+anything a turn runs can use it. Leave `GITHUB_TOKEN` empty and repo
+sessions clone a mirror you make on the Mac and keep their commits in the
+session's `repo.bundle`
+([playbook 5](../../docs/playbooks.md#5-no-github-token)); the steps below
+that push to `fleet/<sid>` then don't apply.
 
 ```sh
 mkdir -p ~/.pic/config
@@ -239,7 +244,8 @@ logged in as it. And each of these makes `pic serve --check` print a `FAIL`
 line (restore each after): Tailscale logged out, HTTPS certificates off,
 `container system stop`, `chmod 644` on the env file,
 `OPENROUTER_API_KEY=x pic serve --check`. With `GITHUB_TOKEN` removed it
-prints a `warn` line and still passes: scratch chats need no token. With
+still passes, with `ok    no GITHUB_TOKEN` and `repo sessions clone
+$HOME/.pic/config/mirrors/O/R.git ... nothing is pushed`. With
 `OPENROUTER_API_KEY` removed it fails, and passes again with
 `PI_MODEL_URL=http://gateway:8090 pic serve --check` (`needs no cloud key`).
 

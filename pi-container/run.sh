@@ -220,6 +220,7 @@ if ! why=$(pi_config_combo_check "$egress_mode" "$egress_model_rule" "$model_url
   echo "run.sh: $why" >&2
   exit 2
 fi
+clone_from=$(pi_clone_from "$egress_tunnel" "$egress_token" "$(pi_env_value "$env_file" GITHUB_TOKEN)")
 
 config_summary() {
   printf 'image      %-26s %s\n' "$pack ($image)" "$pack_source"
@@ -231,8 +232,11 @@ config_summary() {
   if [ "$egress_model_rule" = private ]; then printf '  models   model_url only, on gateway or a private IPv4 address\n'
   elif [ "$model_url" = openrouter ]; then printf '  models   openrouter.ai with OPENROUTER_API_KEY from the env file\n'
   else printf '  models   model_url only; no cloud key\n'; fi
-  if [ "$egress_token" = true ]; then printf '  token    GITHUB_TOKEN from the env file\n'
-  else printf '  token    none\n'; fi
+  if [ "$egress_token" != true ]; then printf '  token    none\n'
+  elif [ -n "$(pi_env_value "$env_file" GITHUB_TOKEN)" ]; then printf '  token    GITHUB_TOKEN from the env file\n'
+  else printf '  token    none: no GITHUB_TOKEN in the env file\n'; fi
+  if [ "$clone_from" = github ]; then printf '  clone    --clone O/R from GitHub; Pi can push\n'
+  else printf '  clone    --clone O/R from %s; nothing is pushed\n' "$(pi_show "$cfg/mirrors/O/R.git")"; fi
 }
 
 case "${1:-}" in
@@ -348,13 +352,17 @@ if [ "$egress_mode" != standard ] && { [ "$manual" = 1 ] || [ "$egress" = 1 ]; }
   echo "run.sh: egress $egress_mode needs pi-proxy; --manual and --allow-egress have none (pass --egress standard)" >&2
   exit 2
 fi
-# Without a GitHub route, --clone clones from a local mirror, mounted
-# read-only; nothing is pushed.
+# Behind pi-proxy, without a GitHub route or a token for Pi (pi_clone_from),
+# --clone clones from a local mirror, mounted read-only; nothing is pushed.
+# The mirror is made on the Mac, with the Mac's own git credentials.
 clone_source=""
-if [ -n "$clone" ] && [ "$manual" = 0 ] && [ "$egress" = 0 ] && ! pi_egress_tunnels "$egress_tunnel" github.com; then
+if [ -n "$clone" ] && [ "$manual" = 0 ] && [ "$egress" = 0 ] && [ "$clone_from" = mirror ]; then
   clone_source="$cfg/mirrors/$clone.git"
   if ! pi_mirror_ready "$clone_source"; then
-    echo "run.sh: egress $egress_mode has no GitHub route, so --clone needs a local mirror. Make it with: git clone --mirror https://github.com/$clone.git $clone_source (refresh: git -C $clone_source fetch --prune)" >&2
+    if ! pi_egress_tunnels "$egress_tunnel" github.com; then why="egress $egress_mode has no GitHub route"
+    elif [ "$egress_token" != true ]; then why="egress $egress_mode gives Pi no GitHub token"
+    else why="there is no GITHUB_TOKEN in $env_file"; fi
+    pi_show "run.sh: $why, so --clone needs a local mirror; nothing is pushed. Make it with: git clone --mirror https://github.com/$clone.git $clone_source (refresh: git -C $clone_source fetch --prune)" >&2
     exit 2
   fi
 fi
@@ -1066,6 +1074,11 @@ if [ "$1" = check ]; then
   case $check_repo in
     *.git) check_repo=${check_repo%.git} ;;
   esac
+  # Without GitHub cloning, --clone O/R needs the mirror; it lives on the Mac.
+  if [ "$clone_from" = mirror ] && [ -n "$check_repo" ] && pi_repo_valid "$check_repo"; then
+    if pi_mirror_ready "$cfg/mirrors/$check_repo.git"; then pi_show "mirror     $cfg/mirrors/$check_repo.git"
+    else pi_show "WARN: no mirror for $check_repo, so --clone $check_repo is refused. Make it with: git clone --mirror https://github.com/$check_repo.git $cfg/mirrors/$check_repo.git"; fi
+  fi
   read -r -d '' script <<'EOF' || true
 s=0
 mode=${2:-standard} token=${3:-true} tunnel=${4:-} rule=${5:-any} url=${6:-openrouter}
@@ -1118,7 +1131,11 @@ if [ "$gh_route" = 0 ]; then
     else echo "FAIL: pi-proxy did not refuse $h (CONNECT ${code:-no reply})"; s=1; fi
   done
 elif [ -z "${GITHUB_TOKEN:-}" ]; then
-  echo "WARN: GITHUB_TOKEN is not set; skipping GitHub checks"
+  # Any HTTP answer proves the tunnel; unauthenticated calls may be rate limited.
+  code=$(curl -sS -m 10 -o /dev/null -w '%{http_code}' https://api.github.com/ 2>/dev/null || true)
+  if [ -n "$code" ] && [ "$code" != 000 ]; then
+    echo "no GitHub token: api.github.com answers (HTTP $code); --clone uses local mirrors and nothing is pushed"
+  else echo "FAIL: api.github.com did not answer through pi-proxy. See: run.sh proxy"; s=1; fi
 elif ! command -v gh >/dev/null 2>&1; then
   echo "FAIL: GITHUB_TOKEN is set but gh is missing from the image"; s=1
 else

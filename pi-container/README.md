@@ -28,6 +28,7 @@ cat > ~/.pic/config/env <<'EOF'
 OPENROUTER_API_KEY=
 
 # Optional: GitHub and commit identity. The min image and offline egress do not use the token.
+# Without a token, --clone uses a local mirror (git clone --mirror on this Mac) and pushes nothing.
 # Token scope: docs/configuration.md#host-env-file
 # GITHUB_TOKEN=
 # GIT_AUTHOR_NAME=
@@ -57,8 +58,8 @@ PI_IMAGE=min ./run.sh config   # image min, from env
 ```
 
 `min` has Pi, git, jq, ripgrep and fd; no `gh` or enforcer, and its build
-skips Zig. `check` skips GitHub without a token and reports enforcer as not in
-the pack. `zig` adds Zig, zigpeek, Neovim and ZLS.
+skips Zig. `check` reports enforcer as not in the pack; without a token it
+only checks that GitHub answers. `zig` adds Zig, zigpeek, Neovim and ZLS.
 
 The first `check` in a profile builds that profile's proxy image and spends no OpenRouter credits.
 
@@ -79,7 +80,7 @@ pic                      # edits land on your Mac
 pic --instance work      # separate sessions and agent state
 pic pi --continue
 pic bash
-pic --clone you/your-repo
+pic --clone you/your-repo   # without GITHUB_TOKEN: from a local mirror, nothing pushed
 
 pic --manual             # local Neovim/ZLS shell, no Pi or proxy
 pic --manual nvim .
@@ -94,7 +95,8 @@ pic serve                # fleetd on your tailnet; spawn Pi sessions from your p
 `pic serve` runs this Mac as a [fleet](../fleet/README.md) node whose turns
 are headless Pi runs in this container (`pi-ctr`, through
 `run.sh --fleet-state`), each on a fresh clone that is pushed to a
-`fleet/<session>` branch. Setup: [fleet/docs/macos.md](../fleet/docs/macos.md).
+`fleet/<session>` branch, or, without a GitHub token, cloned from a local
+mirror with its commits kept in the session's `repo.bundle`. Setup: [fleet/docs/macos.md](../fleet/docs/macos.md).
 
 A trailing command runs in the normal Pi container instead of `pi`. For example,
 `pic bash` has the proxy, settings, and agent volume mounted; `pic --manual` has

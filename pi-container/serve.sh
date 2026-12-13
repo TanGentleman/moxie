@@ -10,8 +10,9 @@
 # requires for a turn), the env file (mode 600 or 400; a real OpenRouter key
 # when model_url is openrouter), that this shell does not hold the real key,
 # the fleetd binary and the port.
-# If any check fails it prints all of them and refuses to start. A missing
-# GITHUB_TOKEN is a warning: scratch chats need none, repo sessions do.
+# If any check fails it prints all of them and refuses to start.
+# A missing GITHUB_TOKEN is not an error either: repo sessions then clone
+# local mirrors and keep their commits in repo.bundle.
 # --check stops after the checks.
 #
 # Then it runs fleetd and a foreground `tailscale serve --https=443` in front
@@ -28,6 +29,8 @@ root=$(CDPATH= cd -- "$here/.." && pwd -P)
 . "$here/names.sh"
 . "$here/lib/paths.sh"
 . "$here/lib/inspect.sh"
+. "$here/lib/validate.sh"
+. "$here/lib/egress.sh"
 . "$here/lib/config.sh"
 pi_overrides_load "$(pi_pic_home)/overrides.env" || { echo "pic serve: $pi_overrides_error" >&2; exit 2; }
 legacy=$(pi_legacy_message "${PI_BACKUP_DIR:-}")
@@ -54,7 +57,6 @@ done
 bad=0
 ok() { printf 'ok    %s\n' "$*" >&2; }
 no() { printf 'FAIL  %s\n' "$*" >&2; bad=1; }
-warn() { printf 'warn  %s\n' "$*" >&2; }
 
 dns="" login="" host=""
 if ! ts=$(tailscale status --json 2>/dev/null) || ! jq -e . >/dev/null 2>&1 <<<"$ts"; then
@@ -79,13 +81,14 @@ else
   fi
 fi
 
-image="" egress="" pack_name="" token=true model_url=openrouter
+image="" egress="" pack_name="" token=true model_url=openrouter tunnel=""
 if conf=$("$here/run.sh" config --json 2>&1); then
   image=$(jq -r .tag <<<"$conf")
   pack_name=$(jq -r .image <<<"$conf")
   egress=$(jq -r .egress <<<"$conf")
   token=$(jq -r .egress_profile.github_token <<<"$conf")
   model_url=$(jq -r .model_url <<<"$conf")
+  tunnel=$(jq -r '.egress_profile.tunnel | join(",")' <<<"$conf")
   ok "$(jq -r '"config: image \(.image), egress \(.egress), model_url \(.model_url)"' <<<"$conf")"
 else
   no "config: ${conf#run.sh: }"
@@ -123,9 +126,12 @@ else
   elif grep -q "^$key=." "$env_file" && ! grep -q "^$key=$placeholder[[:space:]]*\$" "$env_file"; then
     ok "$key is in $env_file, for the proxy"
   else no "set $key in $env_file, or export PI_MODEL_URL=http://gateway:8090 for a model server on this Mac"; fi
+  gh_token=$(pi_env_value "$env_file" GITHUB_TOKEN)
   if [ "$token" = false ]; then ok "egress $egress: turns get no GitHub token"
-  elif grep -q '^GITHUB_TOKEN=.' "$env_file"; then ok "GITHUB_TOKEN is in $env_file"
-  else warn "no GITHUB_TOKEN in $env_file: scratch chats only; repo sessions need a fine-grained token (selected repos, Contents read and write)"; fi
+  elif [ -n "$gh_token" ]; then ok "GITHUB_TOKEN is in $env_file"
+  else ok "no GITHUB_TOKEN in $env_file: turns get none"; fi
+  if [ "$(pi_clone_from "$tunnel" "$token" "$gh_token")" = github ]; then ok "repo sessions clone from GitHub and push to fleet/<sid>"
+  else ok "repo sessions clone $(pi_show "$cfg/mirrors")/O/R.git (git clone --mirror) and keep commits in repo.bundle; nothing is pushed"; fi
 fi
 case ${OPENROUTER_API_KEY:-} in
   ''|"$placeholder") ok "fleetd will not hold the OpenRouter key" ;;

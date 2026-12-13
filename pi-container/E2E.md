@@ -70,8 +70,14 @@ the remaining checks by hand; the script lists them at the end.
 - [ ] `./run.sh bash -c '! command -v zig && ! command -v nvim && ! command -v zls'`
       succeeds: the default image has none of them.
 - [ ] With an env file containing only `OPENROUTER_API_KEY`,
-      `./run.sh --image min check "$owner/tan-toolchains-e2e"` reports GitHub
-      as skipped and enforcer as not in this pack, and no failure.
+      `./run.sh --image min check "$owner/tan-toolchains-e2e"` reports
+      `no GitHub token: api.github.com answers`, the repo's mirror (or a
+      `WARN` naming the `git clone --mirror` command), enforcer as not in this
+      pack, and no failure.
+- [ ] With that env file and no mirror, `./run.sh --clone "$owner/tan-toolchains-e2e"`
+      exits 2 naming `git clone --mirror`. Run that command on the Mac (its git
+      credentials, no token in the VM); the same run then clones the mirror,
+      and `git push` inside it fails: nothing is pushed.
 - [ ] `./run.sh --image min bash -c 'pi --version && git --version && jq --version && rg --version && fd --version && ! command -v enforcer && ! command -v gh && ! command -v zig'`
       succeeds.
 - [ ] `container image list` shows `pi-min:local` smaller than `pi-full:local`.

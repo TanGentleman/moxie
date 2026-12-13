@@ -25,12 +25,16 @@ Setup on a Mac, every step: [docs/macos.md](docs/macos.md).
    and runs `pi-ctr`, which starts a fresh VM on the `pi-locked` network
    with only that folder mounted.
 3. With a repo: the VM clones it and checks out `fleet/<sid>`, or on the
-   first turn (and a fork's first turn) the session's base.
+   first turn (and a fork's first turn) the session's base. Without a GitHub
+   route or token it clones the Mac's local mirror of the repo instead, and
+   starts from the session's `repo.bundle`, if any.
 4. Pi runs on the transcript so far. Every line it prints is stored as is.
 5. With a repo: everything is staged, the push guardrails run (no file over
    10 MiB, nothing that looks like a GitHub token), and the turn commits and
-   pushes to `fleet/<sid>`.
-6. Only Pi's session file and `agent.json` are kept and checkpointed. The VM,
+   pushes to `fleet/<sid>`, or, from a mirror, writes the session's commits
+   to `repo.bundle` and pushes nothing.
+6. Only Pi's session file, `agent.json` and `repo.bundle` are kept and
+   checkpointed. The VM,
    its disk and the clone are gone.
 
 A failed Pi turn is still pushed, since its transcript is kept. An aborted
@@ -64,7 +68,7 @@ The UI fills in a title from the prompt and a fresh retry key.
   Tailscale's resolver, the tailnet and the internet
   ([network boundary](../README.md#network-boundary)).
   `pi-container/test/fleet-isolation.sh` checks this from a turn's VM.
-- **The GitHub token is in the VM,** so anything a turn runs can use it. Use
+- **The GitHub token, if any, is in the VM,** so anything a turn runs can use it. Use
   a fine-grained token with the scope in
   [configuration.md](../pi-container/docs/configuration.md#host-env-file).
   Without Workflows permission GitHub refuses a push that changes `.github/workflows`. A public repo's

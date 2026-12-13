@@ -9,7 +9,9 @@ and start them from your phone.
 You need an Apple silicon Mac on macOS 26, and an OpenRouter key unless every
 model call goes to a model on the Mac
 ([local model, no cloud key](docs/playbooks.md#4-github-with-a-local-model-no-cloud-key)).
-This table is everything the Mac itself needs; the images build every other tool, so there
+A GitHub token is optional: without one Pi pushes nothing
+([no GitHub token](docs/playbooks.md#5-no-github-token)). This table is
+everything the Mac itself needs; the images build every other tool, so there
 is no Homebrew, Node, Zig or Go to install for normal use.
 
 | What | Needed for | Install |
@@ -48,7 +50,7 @@ both. The `.pkg` is preferred because it is on every account's `PATH`;
 
 Start with the [playbooks](docs/playbooks.md): setup once, then Pi on a
 repo, several chats from your phone on the `min` image, offline with a
-local model, or GitHub with a local model and no cloud key.
+local model, GitHub with a local model and no cloud key, or no GitHub token.
 
 ## Docs
 

@@ -21,7 +21,8 @@ chmod 600 ~/.pic/config/env && open -e ~/.pic/config/env
 ```
 
 Leave `OPENROUTER_API_KEY` empty if every model call goes to a model on this
-Mac; only `model_url` `openrouter` needs it.
+Mac; only `model_url` `openrouter` needs it. `GITHUB_TOKEN` is optional too:
+without it nothing in the VM can push ([no GitHub token](#5-no-github-token)).
 
 Pick the image, egress profile and model route with env vars, best in
 aliases (a flag beats them):
@@ -47,7 +48,8 @@ pic check you/your-repo         # every line ok
 cd ~/code/your-repo && pic      # or: pic --clone you/your-repo
 ```
 
-Needs `GITHUB_TOKEN` in the env file for private repos and pushes.
+With `GITHUB_TOKEN` in the env file, `--clone` reaches private repos and Pi
+can push. Without one, see [5](#5-no-github-token).
 
 ## 2. Several chats from your phone on the min image
 
@@ -73,8 +75,10 @@ repo empty, and spawn. Each session is one chat; a node runs 2 turns at
 once and answers `node busy` to a third. Each turn's line in the session
 shows the image and egress it ran with.
 
-With a token and a repo, sessions push to `fleet/<sid>` instead; the full
-fleet checklist is [fleet/docs/macos.md](../fleet/docs/macos.md).
+With a repo, sessions push to `fleet/<sid>` when the env file has a token;
+without one they clone a local mirror and keep their commits in the
+session's `repo.bundle` ([5](#5-no-github-token)). The full fleet checklist
+is [fleet/docs/macos.md](../fleet/docs/macos.md).
 
 ## 3. Offline with a local model
 
@@ -101,9 +105,9 @@ For fleet, export the three env vars before `pic serve`.
 
 ## 4. GitHub with a local model, no cloud key
 
-Pi clones and pushes through GitHub as in 1, and every model call goes to
-the model on this Mac. The env file needs only `GITHUB_TOKEN` and the commit
-identity; `pi-proxy` holds no model key.
+Pi reaches GitHub as in 1, and every model call goes to the model on this
+Mac. The env file needs no OpenRouter key, so `pi-proxy` holds none; with no
+`GITHUB_TOKEN` either, work on repos as in [5](#5-no-github-token).
 
 ```sh
 echo 'export PI_MODEL_URL=http://gateway:8090' >> ~/.zshrc && source ~/.zshrc
@@ -117,6 +121,33 @@ cd ~/code/your-repo && pic
 `pic config` shows `model_url http://gateway:8090 env` and `models model_url
 only; no cloud key`. For fleet, `pic serve` in that shell uses it too. Adding
 `OPENROUTER_API_KEY` later lets one run use `pic --model-url openrouter`.
+
+## 5. No GitHub token
+
+Pi gets no token, so nothing in the VM can push; you push from the Mac with
+your own git. Either mount your checkout, where edits land on the Mac:
+
+```sh
+cd ~/code/your-repo && pic
+```
+
+or clone from a mirror made on the Mac with its git credentials (a public
+repo needs none). `--clone` and fleet repo sessions then use it, read-only:
+
+```sh
+M=~/.pic/config/mirrors/you/your-repo.git
+git clone --mirror https://github.com/you/your-repo.git $M
+git -C $M fetch --prune                     # refresh before new work
+pic check you/your-repo                     # names the mirror
+pic --clone you/your-repo
+pic --clone you/your-repo git bundle create - --branches --not --remotes=origin > /tmp/pi-work.bundle
+git -C ~/code/your-repo fetch /tmp/pi-work.bundle 'refs/heads/*:refs/remotes/pi/*'   # take the work out
+```
+
+`pic config` shows `token none: no GITHUB_TOKEN in the env file` and the
+mirror path under `clone`. Fleet turns keep their commits in the session's
+`repo.bundle`; take them out as in 3. Without a mirror, `--clone` and a
+fleet repo session fail and name the `git clone --mirror` command.
 
 ## Your own egress profile
 

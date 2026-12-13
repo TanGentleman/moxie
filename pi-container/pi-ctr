@@ -14,7 +14,9 @@
 # 10 MiB) or anything that looks like a GitHub token, commits and pushes to
 # $FLEET_PUSH, and writes {"commit","base"} to $FLEET_RESULT, or {"error"}
 # when it refuses. A failed Pi turn
-# is still pushed; an aborted one is not.
+# is still pushed; an aborted one is not. A turn cloned from a local mirror
+# (run.sh: no GitHub route, or no token for Pi) keeps its commits in
+# $FLEET_STATE/repo.bundle instead of pushing.
 #
 # Afterwards only agent.json and pi/sessions/*.jsonl are kept in
 # $FLEET_STATE, so nothing else the container wrote reaches a checkpoint.
@@ -89,7 +91,8 @@ if [ -z "$push" ]; then
   wait "$pid"
   exit $?
 fi
-# Cloned from a local mirror (no GitHub route): nothing is pushed. Each
+# Cloned from a local mirror (no GitHub route, or no token for Pi; run.sh
+# pi_clone_from): nothing is pushed. Each
 # turn's commits go to $FLEET_STATE/repo.bundle instead, which fleetd
 # checkpoints, so the next turn and forks start from it.
 offline=0 bundle="$FLEET_STATE/repo.bundle"

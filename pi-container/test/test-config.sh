@@ -6,6 +6,7 @@ here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib.sh"
 . "$root/lib/validate.sh"
 . "$root/lib/paths.sh"
+. "$root/lib/egress.sh"
 . "$root/lib/config.sh"
 
 tmp=$(mktemp -d)
@@ -14,6 +15,18 @@ eq "min flag" "$(pi_config_pick min zig full)" "flag beats env"
 eq "min env" "$(pi_config_pick '' min full)" "env beats default"
 eq "full default" "$(pi_config_pick '' '' full)" "default last"
 eq "full standard openrouter" "$pi_config_default_image $pi_config_default_egress $pi_config_default_model_url" "built-in defaults"
+
+printf 'A=1\nGITHUB_TOKEN=old\nGITHUB_TOKEN=new\r\nE=\n' > "$tmp/env"
+eq new "$(pi_env_value "$tmp/env" GITHUB_TOKEN)" "env value: the last line, CR removed"
+eq "" "$(pi_env_value "$tmp/env" E)" "env value: empty"
+eq "" "$(pi_env_value "$tmp/env" MISSING)" "env value: missing line"
+eq "" "$(pi_env_value "$tmp/nope" A)" "env value: missing file"
+gh=github.com,api.github.com
+eq github "$(pi_clone_from "$gh" true t)" "clone from GitHub with a route and a token"
+eq mirror "$(pi_clone_from "$gh" true '')" "clone from a mirror without a token"
+eq mirror "$(pi_clone_from "$gh" false t)" "clone from a mirror when the profile gives no token"
+eq mirror "$(pi_clone_from "" true t)" "clone from a mirror without a GitHub route"
+eq mirror "$(pi_clone_from api.github.com true t)" "api.github.com alone is no clone route"
 
 eq OPENROUTER_API_KEY "$(pi_model_key_name openrouter)" "openrouter needs its key"
 for u in http://gateway:8090 http://192.168.64.1:8090 http://models.example:80; do

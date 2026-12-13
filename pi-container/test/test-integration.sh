@@ -1358,7 +1358,7 @@ case_offline_refusals() {
   : > "$logfile"
   offline_pi --clone owner/repo
   expect_status 2 "offline --clone without a mirror is refused"
-  contains "needs a local mirror. Make it with: git clone --mirror https://github.com/owner/repo.git $cfg/mirrors/owner/repo.git" "$(e)" "offline --clone names the mirror command"
+  contains 'egress offline has no GitHub route, so --clone needs a local mirror; nothing is pushed. Make it with: git clone --mirror https://github.com/owner/repo.git $HOME/.pic/config/mirrors/owner/repo.git' "$(e)" "offline --clone names the mirror command"
   log_lacks "CALL run" "offline --clone without a mirror starts nothing"
   git init -q --bare "$cfg/mirrors/owner/repo.git"
   : > "$logfile"
@@ -1422,6 +1422,9 @@ done
 case $url in
   */egress) cat "$(dirname "$0")/egress" 2>/dev/null || echo offline ;;
   https://openrouter.ai/api/v1/key) printf '{"data":{"label":"local","limit":null}}\n' ;;
+  https://api.github.com/)
+    [ "$w" != '%{http_code}' ] || { cat "$(dirname "$0")/http" 2>/dev/null || printf 200; exit 0; }
+    [ "$w" != '%{http_connect}' ] || cat "$(dirname "$0")/connect" 2>/dev/null || printf 403; exit 56 ;;
   https://github.com/|https://api.github.com/)
     [ "$w" != '%{http_connect}' ] || cat "$(dirname "$0")/connect" 2>/dev/null || printf 403; exit 56 ;;
   *) [ -z "$w" ] || printf '000'; exit 7 ;;
@@ -1468,6 +1471,91 @@ case_offline_check() {
   contains "FAIL: pi-proxy reports egress 'normal', not offline" "$out" "check fails when the proxy is not offline"
   contains 'FAIL: pi-proxy did not refuse github.com (CONNECT 200)' "$out" "check fails when GitHub is reachable"
   [ "$(s)" != 0 ] && pass || fail "offline check exits nonzero on failures"
+}
+
+# Without a GitHub token, --clone uses the local mirror and pushes nothing,
+# under standard egress too; with one it clones from GitHub.
+case_tokenless_clone() {
+  offline_world tokenlessclone
+  printf 'OPENROUTER_API_KEY=sk-or-v1-real\nGIT_AUTHOR_NAME=Test\nGITHUB_TOKEN=\n' > "$cfg/env"
+  case_env=""
+  (cd "$t/project" && pi "$run_sh" --clone owner/repo pi)
+  expect_status 2 "tokenless --clone without a mirror is refused"
+  contains 'there is no GITHUB_TOKEN in $HOME/.pic/config/env, so --clone needs a local mirror; nothing is pushed. Make it with: git clone --mirror https://github.com/owner/repo.git $HOME/.pic/config/mirrors/owner/repo.git' "$(e)" "tokenless --clone names the mirror command"
+  log_lacks "CALL run" "tokenless --clone without a mirror starts nothing"
+  log_lacks "volume create" "tokenless --clone without a mirror creates no volume"
+  git init -q --bare "$cfg/mirrors/owner/repo.git"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --clone owner/repo pi)
+  expect_status 0 "tokenless --clone with a mirror runs"
+  log_has "-v $cfg/mirrors/owner/repo.git:$cfg/mirrors/owner/repo.git:ro -e PI_CLONE_SOURCE=$cfg/mirrors/owner/repo.git" "tokenless --clone mounts the mirror read-only"
+  contains 'egress=standard' "$(e)" "tokenless --clone keeps standard egress"
+  : > "$logfile"
+  local st
+  mkdir -p "$home/.pic/fleet/sessions/s1/state"
+  st=$(cd "$home/.pic/fleet/sessions/s1/state" && pwd -P)
+  (cd "$t/project" && pi "$run_sh" --fleet-state "$st" --clone owner/repo pi)
+  expect_status 0 "tokenless fleet turn with a mirror runs"
+  log_has "PI_CLONE_SOURCE=$cfg/mirrors/owner/repo.git" "tokenless fleet turn clones the mirror (pi-ctr then bundles)"
+  (cd "$t/project" && pi "$run_sh" config)
+  contains 'token    none: no GITHUB_TOKEN in the env file' "$(o)" "config says the env file has no token"
+  contains 'clone    --clone O/R from $HOME/.pic/config/mirrors/O/R.git; nothing is pushed' "$(o)" "config says --clone uses mirrors"
+  # check: GitHub reachable without a token, and the mirror named on the host.
+  fake_vm_curl "$t/vmbin"
+  printf 'standard\n' > "$t/vmbin/egress"
+  printf 403 > "$t/vmbin/http"
+  mkdir -p "$t/disk"
+  : > "$logfile"
+  (
+    cd "$t/project" || exit 1
+    export FAKE_CONTAINER_EXEC="$t/disk" FAKE_CONTAINER_PATH="$t/vmbin"
+    pi "$run_sh" check owner/repo
+  )
+  contains 'mirror     $HOME/.pic/config/mirrors/owner/repo.git' "$(o)" "check names the mirror"
+  contains 'no GitHub token: api.github.com answers (HTTP 403); --clone uses local mirrors and nothing is pushed' "$(o)" "tokenless check probes GitHub"
+  not_contains 'FAIL: api.github.com' "$(o)" "a rate-limited answer still proves the route"
+  : > "$logfile"
+  (
+    cd "$t/project" || exit 1
+    export FAKE_CONTAINER_EXEC="$t/disk" FAKE_CONTAINER_PATH="$t/vmbin"
+    pi "$run_sh" check other/repo
+  )
+  contains 'WARN: no mirror for other/repo, so --clone other/repo is refused. Make it with: git clone --mirror https://github.com/other/repo.git $HOME/.pic/config/mirrors/other/repo.git' "$(o)" "check names a missing mirror"
+  printf 000 > "$t/vmbin/http"
+  : > "$logfile"
+  (
+    cd "$t/project" || exit 1
+    export FAKE_CONTAINER_EXEC="$t/disk" FAKE_CONTAINER_PATH="$t/vmbin"
+    pi "$run_sh" check
+  )
+  contains 'FAIL: api.github.com did not answer through pi-proxy' "$(o)" "tokenless check fails without a GitHub route"
+  not_contains 'mirror     ' "$(o)" "check without a repo names no mirror"
+  # With a token, --clone goes to GitHub even when a mirror exists.
+  printf 'GITHUB_TOKEN=ghp_test\n' >> "$cfg/env"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --clone owner/repo pi)
+  expect_status 0 "--clone with a token runs"
+  log_lacks "-e PI_CLONE_SOURCE=" "with a token, --clone clones from GitHub"
+  (cd "$t/project" && pi "$run_sh" config)
+  contains 'clone    --clone O/R from GitHub; Pi can push' "$(o)" "config says --clone uses GitHub"
+  # A profile that gives no token uses the mirror even with one in the env file.
+  mkdir -p "$cfg/egress"
+  printf '{"v":1,"tunnel":["github.com"],"model_url":"any","github_token":false}\n' > "$cfg/egress/notoken.json"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --egress notoken --clone owner/repo pi)
+  expect_status 0 "a no-token profile with a mirror runs"
+  log_has "PI_CLONE_SOURCE=$cfg/mirrors/owner/repo.git" "a no-token profile clones the mirror"
+  rm -rf "$cfg/mirrors"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --egress notoken --clone owner/repo pi)
+  expect_status 2 "a no-token profile without a mirror is refused"
+  contains 'egress notoken gives Pi no GitHub token, so --clone needs a local mirror' "$(e)" "the profile is named"
+  # --manual has no proxy: it clones from GitHub, as before.
+  printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' > "$cfg/env"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --manual --clone owner/repo true)
+  expect_status 0 "tokenless --manual --clone runs"
+  log_lacks "-e PI_CLONE_SOURCE=" "--manual clones from GitHub"
 }
 
 # A local model_url needs no OpenRouter key, under standard egress too.
@@ -1683,7 +1771,7 @@ for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_c
          case_netlock_modes case_netlock_capability case_proxy_running_no_addr case_model_url \
          case_config_command case_images_command \
          case_min case_enforcer_check_script case_offline_run case_offline_refusals case_offline_check \
-         case_local_model_no_key case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
+         case_local_model_no_key case_tokenless_clone case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
   "$c"
 done
 

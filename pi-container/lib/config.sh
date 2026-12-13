@@ -1,7 +1,8 @@
 # The three settings that decide what a run is: the image pack, the egress
 # profile, and where model calls go. Each comes from a flag, then an env var
 # (PI_IMAGE, PI_EGRESS, PI_MODEL_URL), then the default. Sourced, never
-# executed; needs jq and lib/validate.sh. Secrets stay in the env file.
+# executed; needs jq, lib/validate.sh and lib/egress.sh. Secrets stay in the
+# env file.
 
 pi_config_default_image=full
 pi_config_default_egress=standard
@@ -23,6 +24,27 @@ pi_model_key_name() { # model_url
   case $1 in
     openrouter) printf 'OPENROUTER_API_KEY\n' ;;
   esac
+}
+
+# The last NAME=value in an env file, carriage returns removed; nothing when
+# the file or the line is missing.
+pi_env_value() { # file, name
+  local line
+  [ -f "$1" ] && [ -r "$1" ] || return 0
+  line=$(grep "^$2=" "$1" | tail -n 1 | tr -d '\r') || true
+  printf '%s\n' "${line#*=}"
+}
+
+# Where --clone O/R clones from behind pi-proxy: "github", or "mirror" (the
+# local $PI_CONFIG_DIR/mirrors/O/R.git, read-only; nothing is pushed) when
+# the profile tunnels no github.com, gives Pi no token, or the env file has
+# none.
+pi_clone_from() { # tunnel csv, profile github_token, GITHUB_TOKEN value
+  if pi_egress_tunnels "$1" github.com && [ "$2" = true ] && [ -n "$3" ]; then
+    printf 'github\n'
+  else
+    printf 'mirror\n'
+  fi
 }
 
 # Refuse an egress/model_url pair that cannot work. A profile whose model_url
