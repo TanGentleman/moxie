@@ -35,16 +35,31 @@ pi_env_value() { # file, name
   printf '%s\n' "${line#*=}"
 }
 
-# Where --clone O/R clones from behind pi-proxy: "github", or "mirror" (the
-# local $PI_CONFIG_DIR/mirrors/O/R.git, read-only; nothing is pushed) when
-# the profile tunnels no github.com, gives Pi no token, or the env file has
-# none.
-pi_clone_from() { # tunnel csv, profile github_token, GITHUB_TOKEN value
-  if pi_egress_tunnels "$1" github.com && [ "$2" = true ] && [ -n "$3" ]; then
-    printf 'github\n'
-  else
+# How --clone O/R works behind pi-proxy (the mirror is
+# $PI_CONFIG_DIR/mirrors/O/R.git, made on the Mac, mounted read-only):
+#   push    from GitHub, and Pi can push: github.com is tunnelled, the profile
+#           gives Pi GITHUB_TOKEN, the env file has one, and the pack has gh
+#           (git's credential helper for the token).
+#   nopush  github.com is tunnelled but Pi cannot push: from the mirror if
+#           there is one, else from GitHub (public repos only).
+#   mirror  no GitHub route: from the mirror, which must exist.
+# Without push, nothing is pushed; fleet turns keep commits in repo.bundle.
+pi_clone_mode() { # tunnel csv, profile github_token, GITHUB_TOKEN value, pack capabilities csv
+  if ! pi_egress_tunnels "$1" github.com; then
     printf 'mirror\n'
+  elif [ "$2" = true ] && [ -n "$3" ] && pi_egress_tunnels "$4" gh; then
+    printf 'push\n'
+  else
+    printf 'nopush\n'
   fi
+}
+
+# Why Pi cannot push (pi_clone_mode is not push), for messages.
+pi_clone_nopush_why() { # tunnel csv, profile github_token, GITHUB_TOKEN value, pack capabilities csv, egress name, pack, env file
+  if ! pi_egress_tunnels "$1" github.com; then printf 'egress %s has no GitHub route\n' "$5"
+  elif [ "$2" != true ]; then printf 'egress %s gives Pi no GitHub token\n' "$5"
+  elif [ -z "$3" ]; then printf 'there is no GITHUB_TOKEN in %s\n' "$7"
+  else printf 'the %s pack has no gh to give git the token\n' "$6"; fi
 }
 
 # Refuse an egress/model_url pair that cannot work. A profile whose model_url

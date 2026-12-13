@@ -23,8 +23,10 @@ func TestPiConfig(t *testing.T) {
 	t.Setenv("HOME", "/home/x")
 	t.Setenv("PI_CONFIG_DIR", "/cfg")
 	t.Setenv("OPENROUTER_API_KEY", "sk-or-v1-real")
+	t.Setenv("PI_EXTRA_TUNNEL", "a.example.com")
 	fakeCtr(t, `[ "$1" = --config ] || exit 9
 [ "$PI_CTR_HOME" = /home/x ] && [ "$PI_CONFIG_DIR" = /cfg ] && [ -z "$OPENROUTER_API_KEY" ] || exit 8
+[ "$PI_EXTRA_TUNNEL" = a.example.com ] || exit 7
 echo '{"v":1,"image":"min","tag":"pi-min:local","egress":"offline","model_url":"http://gateway:8090","source":{"image":"env"}}'`)
 	c, err := piConfig()
 	if err != nil {

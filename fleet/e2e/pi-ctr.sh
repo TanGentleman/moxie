@@ -236,4 +236,32 @@ o2=$(st "$osid" commit)
   fail "offline turn 2 did not continue from the bundle"
 has "$osid" '"egress":"offline"' || fail "offline turns do not record egress offline"
 
+# No GitHub token: a standard session clones the mirror and bundles; when a
+# token comes back the next turn pushes the bundled work and drops the
+# bundle; without one again it starts from the refreshed mirror's
+# fleet/<sid>.
+bundle_tip() { git bundle list-heads "$home/.pic/fleet/sessions/$1/state/repo.bundle" | awk '{print $1}'; }
+sed -i.bak '/^GITHUB_TOKEN=/d' "$cfg/env" && rm -f "$cfg/env.bak"
+restart_fleetd
+tsid=$(api POST /v1/sessions '{"harness":"pi-ctr","repo":"o/r","key":"k-tok","prompt":"write t1"}' | jq -r .sid)
+idle "$tsid"
+t1=$(st "$tsid" commit)
+[ -n "$t1" ] && [ -z "$(tip "fleet/$tsid")" ] || fail "tokenless turn pushed or recorded nothing: $(events "$tsid" | tail -5)"
+[ "$(bundle_tip "$tsid")" = "$t1" ] || fail "tokenless turn did not bundle its commit"
+grep -q -- "-e PI_CLONE_PUSH=0" "$tmp/container.log" || fail "tokenless turn was not told it cannot push"
+printf 'GITHUB_TOKEN=%s\n' "$token" >> "$cfg/env"
+restart_fleetd
+say "$tsid" tok2 "write t2"
+t2=$(tip "fleet/$tsid")
+[ "$(git -C "$tmp/gh/o/r.git" rev-parse "$t2^")" = "$t1" ] || fail "the turn with a token did not push the bundled work"
+[ ! -e "$home/.pic/fleet/sessions/$tsid/state/repo.bundle" ] || fail "repo.bundle outlived the push"
+sed -i.bak '/^GITHUB_TOKEN=/d' "$cfg/env" && rm -f "$cfg/env.bak"
+git --git-dir="$cfg/mirrors/o/r.git" fetch -q --prune
+restart_fleetd
+say "$tsid" tok3 "write t3"
+t3=$(st "$tsid" commit)
+[ "$(tip "fleet/$tsid")" = "$t2" ] || fail "the tokenless turn pushed"
+git --git-dir="$cfg/mirrors/o/r.git" fetch -q "$home/.pic/fleet/sessions/$tsid/state/repo.bundle" "refs/heads/fleet/$tsid:refs/t3"
+[ "$(git --git-dir="$cfg/mirrors/o/r.git" rev-parse "refs/t3^")" = "$t2" ] || fail "the tokenless turn did not start from the mirror's fleet/$tsid"
+
 echo "pi-ctr: ok ($sid; $ms)"

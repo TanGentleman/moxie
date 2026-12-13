@@ -44,7 +44,7 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
 
 ```sh
 cd $T/pi-container && ./build.sh full
-pic check you/your-repo         # every line ok
+pic check you/your-repo         # no FAIL lines
 cd ~/code/your-repo && pic      # or: pic --clone you/your-repo
 ```
 
@@ -75,9 +75,10 @@ repo empty, and spawn. Each session is one chat; a node runs 2 turns at
 once and answers `node busy` to a third. Each turn's line in the session
 shows the image and egress it ran with.
 
-With a repo, sessions push to `fleet/<sid>` when the env file has a token;
-without one they clone a local mirror and keep their commits in the
-session's `repo.bundle` ([5](#5-no-github-token)). The full fleet checklist
+With a repo, sessions on `min` push nothing (it has no `gh` to hand git the
+token): they clone a local mirror or a public repo and keep their commits in
+the session's `repo.bundle` ([5](#5-no-github-token)). On `full` with a
+token they push to `fleet/<sid>`. The full fleet checklist
 is [fleet/docs/macos.md](../fleet/docs/macos.md).
 
 ## 3. Offline with a local model
@@ -114,7 +115,7 @@ echo 'export PI_MODEL_URL=http://gateway:8090' >> ~/.zshrc && source ~/.zshrc
 S=$T/spikes/local-model
 $S/model install                  # once
 $S/model serve --containers       # tab 1: owns the model; Ctrl-C unloads it
-pic check you/your-repo           # tab 2: every line ok; the OpenRouter line is the local model
+pic check you/your-repo           # tab 2: no FAIL lines; the OpenRouter line is the local model
 cd ~/code/your-repo && pic
 ```
 
@@ -125,29 +126,37 @@ only; no cloud key`. For fleet, `pic serve` in that shell uses it too. Adding
 ## 5. No GitHub token
 
 Pi gets no token, so nothing in the VM can push; you push from the Mac with
-your own git. Either mount your checkout, where edits land on the Mac:
+your own git. The same holds on the `min` image, which has no `gh` to hand
+git a token. Either mount your checkout, where edits land on the Mac:
 
 ```sh
 cd ~/code/your-repo && pic
 ```
 
-or clone from a mirror made on the Mac with its git credentials (a public
-repo needs none). `--clone` and fleet repo sessions then use it, read-only:
+or clone. `--clone` and fleet repo sessions take a mirror made on the Mac
+with its git credentials, mounted read-only, or, without one, clone a public
+repo from GitHub:
 
 ```sh
 M=~/.pic/config/mirrors/you/your-repo.git
-git clone --mirror https://github.com/you/your-repo.git $M
-git -C $M fetch --prune                     # refresh before new work
-pic check you/your-repo                     # names the mirror
+git clone --mirror https://github.com/you/your-repo.git $M    # once; needed for a private repo
+git -C $M fetch --prune                       # refresh before new work
+pic check you/your-repo                       # names the mirror, or says there is none
 pic --clone you/your-repo
-pic --clone you/your-repo git bundle create - --branches --not --remotes=origin > /tmp/pi-work.bundle
-git -C ~/code/your-repo fetch /tmp/pi-work.bundle 'refs/heads/*:refs/remotes/pi/*'   # take the work out
 ```
 
-`pic config` shows `token none: no GITHUB_TOKEN in the env file` and the
-mirror path under `clone`. Fleet turns keep their commits in the session's
-`repo.bundle`; take them out as in 3. Without a mirror, `--clone` and a
-fleet repo session fail and name the `git clone --mirror` command.
+Take the work out of the clone volume as a bundle (it needs at least one
+commit Pi made; with none, `git bundle` refuses and the file is empty):
+
+```sh
+pic --clone you/your-repo git bundle create - --branches --not --remotes=origin > /tmp/pi-work.bundle
+git -C ~/code/your-repo fetch /tmp/pi-work.bundle 'refs/heads/*:refs/remotes/pi/*'
+```
+
+`pic config` shows `token` and where `--clone` clones from. Fleet turns
+keep their commits in the session's `repo.bundle`; take them out as in 3.
+Adding a token later (on `full` or `zig`) makes the session's next turn
+push them to `fleet/<sid>`.
 
 ## Your own egress profile
 

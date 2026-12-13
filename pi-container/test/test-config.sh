@@ -22,11 +22,17 @@ eq "" "$(pi_env_value "$tmp/env" E)" "env value: empty"
 eq "" "$(pi_env_value "$tmp/env" MISSING)" "env value: missing line"
 eq "" "$(pi_env_value "$tmp/nope" A)" "env value: missing file"
 gh=github.com,api.github.com
-eq github "$(pi_clone_from "$gh" true t)" "clone from GitHub with a route and a token"
-eq mirror "$(pi_clone_from "$gh" true '')" "clone from a mirror without a token"
-eq mirror "$(pi_clone_from "$gh" false t)" "clone from a mirror when the profile gives no token"
-eq mirror "$(pi_clone_from "" true t)" "clone from a mirror without a GitHub route"
-eq mirror "$(pi_clone_from api.github.com true t)" "api.github.com alone is no clone route"
+full=enforcer,netlock,pi,gh min=netlock,pi
+eq push "$(pi_clone_mode "$gh" true t "$full")" "push with a route, a token and gh"
+eq nopush "$(pi_clone_mode "$gh" true '' "$full")" "no push without a token"
+eq nopush "$(pi_clone_mode "$gh" false t "$full")" "no push when the profile gives no token"
+eq nopush "$(pi_clone_mode "$gh" true t "$min")" "no push from a pack without gh"
+eq mirror "$(pi_clone_mode "" true t "$full")" "mirror only without a GitHub route"
+eq mirror "$(pi_clone_mode api.github.com true t "$full")" "api.github.com alone is no clone route"
+eq "egress lab has no GitHub route" "$(pi_clone_nopush_why "" true t "$full" lab full /e)" "why: no route"
+eq "egress lab gives Pi no GitHub token" "$(pi_clone_nopush_why "$gh" false t "$full" lab full /e)" "why: profile"
+eq "there is no GITHUB_TOKEN in /e" "$(pi_clone_nopush_why "$gh" true '' "$full" lab full /e)" "why: env file"
+eq "the min pack has no gh to give git the token" "$(pi_clone_nopush_why "$gh" true t "$min" lab min /e)" "why: pack"
 
 eq OPENROUTER_API_KEY "$(pi_model_key_name openrouter)" "openrouter needs its key"
 for u in http://gateway:8090 http://192.168.64.1:8090 http://models.example:80; do

@@ -68,7 +68,9 @@ Run options:
   --image PACK        min, full or zig; tools or editor with --manual
   --egress PROFILE    standard (GitHub and the model route) or offline (model route only)
   --model-url URL     openrouter (OPENROUTER_API_KEY), or http://HOST:PORT (no key); HOST may be gateway (this Mac)
-  --clone O/R         default: $PI_CLONE
+  --clone O/R         default: $PI_CLONE. When Pi cannot push (no GitHub token,
+                      or a pack without gh), from $PI_CONFIG_DIR/mirrors/O/R.git
+                      if it exists, else GitHub (public repos only); see config
   --scratch           no agent volume: Pi's sessions and installs end with the run;
                       the current folder is still mounted
 
@@ -220,7 +222,11 @@ if ! why=$(pi_config_combo_check "$egress_mode" "$egress_model_rule" "$model_url
   echo "run.sh: $why" >&2
   exit 2
 fi
-clone_from=$(pi_clone_from "$egress_tunnel" "$egress_token" "$(pi_env_value "$env_file" GITHUB_TOKEN)")
+gh_token_set=""
+[ -z "$(pi_env_value "$env_file" GITHUB_TOKEN)" ] || gh_token_set=1
+pack_caps=$(pi_pack_caps "$pack" || true)
+clone_mode=$(pi_clone_mode "$egress_tunnel" "$egress_token" "$gh_token_set" "$pack_caps")
+clone_why=$(pi_clone_nopush_why "$egress_tunnel" "$egress_token" "$gh_token_set" "$pack_caps" "$egress_mode" "$pack" "$env_file")
 
 config_summary() {
   printf 'image      %-26s %s\n' "$pack ($image)" "$pack_source"
@@ -233,10 +239,13 @@ config_summary() {
   elif [ "$model_url" = openrouter ]; then printf '  models   openrouter.ai with OPENROUTER_API_KEY from the env file\n'
   else printf '  models   model_url only; no cloud key\n'; fi
   if [ "$egress_token" != true ]; then printf '  token    none\n'
-  elif [ -n "$(pi_env_value "$env_file" GITHUB_TOKEN)" ]; then printf '  token    GITHUB_TOKEN from the env file\n'
+  elif [ -n "$gh_token_set" ]; then printf '  token    GITHUB_TOKEN from the env file\n'
   else printf '  token    none: no GITHUB_TOKEN in the env file\n'; fi
-  if [ "$clone_from" = github ]; then printf '  clone    --clone O/R from GitHub; Pi can push\n'
-  else printf '  clone    --clone O/R from %s; nothing is pushed\n' "$(pi_show "$cfg/mirrors/O/R.git")"; fi
+  case $clone_mode in
+    push) printf '  clone    --clone O/R from GitHub; Pi can push\n' ;;
+    nopush) printf '  clone    --clone O/R from %s if it exists, else GitHub (public repos only); nothing is pushed: %s\n' "$(pi_show "$cfg/mirrors/O/R.git")" "$(pi_show "$clone_why")" ;;
+    *) printf '  clone    --clone O/R from %s; nothing is pushed\n' "$(pi_show "$cfg/mirrors/O/R.git")" ;;
+  esac
 }
 
 case "${1:-}" in
@@ -352,20 +361,30 @@ if [ "$egress_mode" != standard ] && { [ "$manual" = 1 ] || [ "$egress" = 1 ]; }
   echo "run.sh: egress $egress_mode needs pi-proxy; --manual and --allow-egress have none (pass --egress standard)" >&2
   exit 2
 fi
-# Behind pi-proxy, without a GitHub route or a token for Pi (pi_clone_from),
-# --clone clones from a local mirror, mounted read-only; nothing is pushed.
-# The mirror is made on the Mac, with the Mac's own git credentials.
-clone_source=""
-if [ -n "$clone" ] && [ "$manual" = 0 ] && [ "$egress" = 0 ] && [ "$clone_from" = mirror ]; then
-  clone_source="$cfg/mirrors/$clone.git"
-  if ! pi_mirror_ready "$clone_source"; then
-    if ! pi_egress_tunnels "$egress_tunnel" github.com; then why="egress $egress_mode has no GitHub route"
-    elif [ "$egress_token" != true ]; then why="egress $egress_mode gives Pi no GitHub token"
-    else why="there is no GITHUB_TOKEN in $env_file"; fi
-    pi_show "run.sh: $why, so --clone needs a local mirror; nothing is pushed. Make it with: git clone --mirror https://github.com/$clone.git $clone_source (refresh: git -C $clone_source fetch --prune)" >&2
-    exit 2
-  fi
-fi
+# Behind pi-proxy, when Pi cannot push (pi_clone_mode), --clone takes the
+# local mirror, mounted read-only, if there is one, else GitHub (public repos
+# only), and the run pushes nothing: PI_CLONE_PUSH=0 makes pi-ctr keep fleet
+# turns' commits in repo.bundle. Without a GitHub route the mirror is
+# required. The mirror is made on the Mac, with its own git credentials.
+# check and the proxy commands clone nothing.
+clone_source="" clone_push=1
+mirror_cmd() { pi_show "git clone --mirror https://github.com/$1.git \"$cfg/mirrors/$1.git\""; }
+case ${1:-} in
+  check|proxy|proxy-stop) ;;
+  *)
+    if [ -n "$clone" ] && [ "$manual" = 0 ] && [ "$egress" = 0 ] && [ "$clone_mode" != push ]; then
+      clone_push=0
+      if pi_mirror_ready "$cfg/mirrors/$clone.git"; then
+        clone_source="$cfg/mirrors/$clone.git"
+      elif [ "$clone_mode" = mirror ]; then
+        pi_show "run.sh: $clone_why, so --clone needs a local mirror; nothing is pushed. Make it with: $(mirror_cmd "$clone")" >&2
+        exit 2
+      else
+        pi_show "run.sh: $clone_why, so nothing is pushed; cloning github.com/$clone, which works for public repos only. For a private repo make a local mirror: $(mirror_cmd "$clone")" >&2
+      fi
+    fi
+    ;;
+esac
 if [ "$egress" = 1 ] && [ "$model_url" != openrouter ]; then
   echo "run.sh: --allow-egress calls openrouter.ai directly; model_url $model_url needs pi-proxy (pass --model-url openrouter)" >&2
   exit 2
@@ -422,11 +441,18 @@ if [ -e "$d" ] && [ ! -d "$d/.git" ]; then
   echo "run.sh: $d exists but is not a git clone; delete the clone volume and retry" >&2
   exit 1
 fi
+src="https://github.com/$PI_CLONE.git"
 if [ -n "${PI_CLONE_SOURCE:-}" ]; then
   git config --global --add safe.directory "$PI_CLONE_SOURCE"
-  [ -d "$d/.git" ] || git clone -q "$PI_CLONE_SOURCE" "$d" || exit 1
+  src=$PI_CLONE_SOURCE
+fi
+# A kept clone volume follows this run's source (GitHub or the mirror).
+if [ -d "$d/.git" ]; then
+  git -C "$d" remote set-url origin "$src" || exit 1
+elif [ -n "${PI_CLONE_SOURCE:-}" ]; then
+  git clone -q "$src" "$d" || exit 1
 else
-  [ -d "$d/.git" ] || git clone "https://github.com/$PI_CLONE.git" "$d" || exit 1
+  GIT_TERMINAL_PROMPT=0 git clone "$src" "$d" || exit 1
 fi
 cd "$d" && exec "$@"
 EOF
@@ -1074,10 +1100,12 @@ if [ "$1" = check ]; then
   case $check_repo in
     *.git) check_repo=${check_repo%.git} ;;
   esac
-  # Without GitHub cloning, --clone O/R needs the mirror; it lives on the Mac.
-  if [ "$clone_from" = mirror ] && [ -n "$check_repo" ] && pi_repo_valid "$check_repo"; then
-    if pi_mirror_ready "$cfg/mirrors/$check_repo.git"; then pi_show "mirror     $cfg/mirrors/$check_repo.git"
-    else pi_show "WARN: no mirror for $check_repo, so --clone $check_repo is refused. Make it with: git clone --mirror https://github.com/$check_repo.git $cfg/mirrors/$check_repo.git"; fi
+  # When Pi cannot push, --clone O/R uses the Mac's mirror if there is one.
+  if [ "$clone_mode" != push ] && [ -n "$check_repo" ]; then
+    if ! pi_repo_valid "$check_repo"; then echo "WARN: $check_repo is not OWNER/REPO; no mirror checked"
+    elif pi_mirror_ready "$cfg/mirrors/$check_repo.git"; then pi_show "mirror     $cfg/mirrors/$check_repo.git"
+    elif [ "$clone_mode" = mirror ]; then echo "WARN: no mirror for $check_repo, so --clone $check_repo is refused. Make it with: $(mirror_cmd "$check_repo")"
+    else echo "mirror     none for $check_repo: --clone $check_repo clones github.com (public repos only). For a private repo: $(mirror_cmd "$check_repo")"; fi
   fi
   read -r -d '' script <<'EOF' || true
 s=0
@@ -1130,14 +1158,14 @@ if [ "$gh_route" = 0 ]; then
     if [ "$code" = 403 ]; then echo "$h refused by pi-proxy"
     else echo "FAIL: pi-proxy did not refuse $h (CONNECT ${code:-no reply})"; s=1; fi
   done
-elif [ -z "${GITHUB_TOKEN:-}" ]; then
-  # Any HTTP answer proves the tunnel; unauthenticated calls may be rate limited.
-  code=$(curl -sS -m 10 -o /dev/null -w '%{http_code}' https://api.github.com/ 2>/dev/null || true)
-  if [ -n "$code" ] && [ "$code" != 000 ]; then
-    echo "no GitHub token: api.github.com answers (HTTP $code); --clone uses local mirrors and nothing is pushed"
-  else echo "FAIL: api.github.com did not answer through pi-proxy. See: run.sh proxy"; s=1; fi
-elif ! command -v gh >/dev/null 2>&1; then
-  echo "FAIL: GITHUB_TOKEN is set but gh is missing from the image"; s=1
+elif [ -z "${GITHUB_TOKEN:-}" ] || ! command -v gh >/dev/null 2>&1; then
+  # Pi cannot push; check only that pi-proxy opens the tunnel (CONNECT 200).
+  if [ -n "${GITHUB_TOKEN:-}" ]; then why="this pack has no gh to give git GITHUB_TOKEN"
+  else why="no GitHub token"; fi
+  code=$(curl -sS -m 10 -o /dev/null -w '%{http_connect}' https://api.github.com/ 2>/dev/null || true)
+  if [ "$code" = 200 ]; then
+    echo "$why: pi-proxy tunnels GitHub; --clone takes a local mirror or a public repo, and nothing is pushed"
+  else echo "FAIL: pi-proxy did not tunnel api.github.com (CONNECT ${code:-no reply}). See: run.sh proxy"; s=1; fi
 else
   gh auth status || s=1
   [ -z "$1" ] || git ls-remote "https://github.com/$1.git" HEAD || s=1
@@ -1197,6 +1225,7 @@ elif [ -n "$fleet_state" ]; then
   if [ -n "$clone" ]; then
     args+=(-e "PI_CLONE=$clone")
     [ -z "$clone_source" ] || args+=(-v "$clone_source:$clone_source:ro" -e "PI_CLONE_SOURCE=$clone_source")
+  [ "$clone_push" = 1 ] || args+=(-e PI_CLONE_PUSH=0)
     set -- bash -c "$(clone_boot_script)" boot "$@"
   else
     set -- bash -c 'mkdir -p /work && cd /work && exec "$@"' boot "$@"
@@ -1208,6 +1237,7 @@ elif [ -n "$clone" ]; then
   echo "run.sh: clone volume: $vol" >&2
   args+=(-v "$vol:/work" -w /work -e "PI_CLONE=$clone")
   [ -z "$clone_source" ] || args+=(-v "$clone_source:$clone_source:ro" -e "PI_CLONE_SOURCE=$clone_source")
+  [ "$clone_push" = 1 ] || args+=(-e PI_CLONE_PUSH=0)
   set -- bash -c "$boot" boot "$@"
 else
   args+=(-v "$PWD:$PWD" -w "$PWD")

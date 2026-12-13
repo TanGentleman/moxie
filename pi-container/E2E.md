@@ -71,13 +71,20 @@ the remaining checks by hand; the script lists them at the end.
       succeeds: the default image has none of them.
 - [ ] With an env file containing only `OPENROUTER_API_KEY`,
       `./run.sh --image min check "$owner/tan-toolchains-e2e"` reports
-      `no GitHub token: api.github.com answers`, the repo's mirror (or a
-      `WARN` naming the `git clone --mirror` command), enforcer as not in this
-      pack, and no failure.
-- [ ] With that env file and no mirror, `./run.sh --clone "$owner/tan-toolchains-e2e"`
-      exits 2 naming `git clone --mirror`. Run that command on the Mac (its git
-      credentials, no token in the VM); the same run then clones the mirror,
-      and `git push` inside it fails: nothing is pushed.
+      `no GitHub token: pi-proxy tunnels GitHub`, a `mirror` line, enforcer as
+      not in this pack, and no failure.
+- [ ] With that env file (`PI_ENV_FILE`) and `--instance e2emirror` on each
+      run (a separate clone volume): with no mirror and a private repo,
+      `./run.sh --clone "$owner/tan-toolchains-e2e" true` says it clones
+      github.com for public repos only and names `git clone --mirror`, then
+      fails to clone. Run that command on the Mac (its git credentials, no
+      token in the VM); `./run.sh --clone "$owner/tan-toolchains-e2e" sh -c 'echo x > e2e.txt && git add e2e.txt && git commit -qm e2e && ! git push'`
+      succeeds: nothing is pushed. Then
+      `./run.sh --clone "$owner/tan-toolchains-e2e" git bundle create - --branches --not --remotes=origin > /tmp/e2e.bundle`
+      and `git bundle list-heads /tmp/e2e.bundle` lists that commit: stdout
+      carries only the bundle. Clean up:
+      `./clear.sh nuke clones --instance e2emirror --yes`, then remove the
+      mirror and `/tmp/e2e.bundle`.
 - [ ] `./run.sh --image min bash -c 'pi --version && git --version && jq --version && rg --version && fd --version && ! command -v enforcer && ! command -v gh && ! command -v zig'`
       succeeds.
 - [ ] `container image list` shows `pi-min:local` smaller than `pi-full:local`.

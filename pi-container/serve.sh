@@ -27,6 +27,7 @@ set -uo pipefail
 here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(CDPATH= cd -- "$here/.." && pwd -P)
 . "$here/names.sh"
+. "$here/images.sh"
 . "$here/lib/paths.sh"
 . "$here/lib/inspect.sh"
 . "$here/lib/validate.sh"
@@ -37,6 +38,7 @@ legacy=$(pi_legacy_message "${PI_BACKUP_DIR:-}")
 [ -z "$legacy" ] || { echo "pic serve: $legacy" >&2; exit 2; }
 cfg="${PI_CONFIG_DIR:-$(pi_default_config_dir)}"
 env_file="${PI_ENV_FILE:-$cfg/env}"
+env_show=$(pi_show "$env_file")
 cli="${CONTAINER_CLI:-container}"
 fleetd="${FLEETD:-$root/fleet/bin/fleetd}"
 port="${FLEET_PORT:-7433}"
@@ -115,27 +117,35 @@ else
 fi
 
 if [ ! -r "$env_file" ]; then
-  no "no env file at $env_file; see pi-container/README.md"
+  no "no env file at $env_show; see pi-container/README.md"
 else
   case $(pi_file_mode "$env_file") in
-    600|400) ok "$env_file is mode $(pi_file_mode "$env_file")" ;;
-    *) no "$env_file must be mode 600 (chmod 600 $env_file); run.sh refuses it otherwise" ;;
+    600|400) ok "$env_show is mode $(pi_file_mode "$env_file")" ;;
+    *) no "$env_show must be mode 600 (chmod 600 $env_show); run.sh refuses it otherwise" ;;
   esac
   key=$(pi_model_key_name "$model_url")
   if [ -z "$key" ]; then ok "model_url $model_url needs no cloud key"
   elif grep -q "^$key=." "$env_file" && ! grep -q "^$key=$placeholder[[:space:]]*\$" "$env_file"; then
-    ok "$key is in $env_file, for the proxy"
-  else no "set $key in $env_file, or export PI_MODEL_URL=http://gateway:8090 for a model server on this Mac"; fi
+    ok "$key is in $env_show, for the proxy"
+  else no "set $key in $env_show, or export PI_MODEL_URL=http://gateway:8090 for a model server on this Mac"; fi
   gh_token=$(pi_env_value "$env_file" GITHUB_TOKEN)
   if [ "$token" = false ]; then ok "egress $egress: turns get no GitHub token"
-  elif [ -n "$gh_token" ]; then ok "GITHUB_TOKEN is in $env_file"
-  else ok "no GITHUB_TOKEN in $env_file: turns get none"; fi
-  if [ "$(pi_clone_from "$tunnel" "$token" "$gh_token")" = github ]; then ok "repo sessions clone from GitHub and push to fleet/<sid>"
-  else ok "repo sessions clone $(pi_show "$cfg/mirrors")/O/R.git (git clone --mirror) and keep commits in repo.bundle; nothing is pushed"; fi
+  elif [ -n "$gh_token" ]; then ok "GITHUB_TOKEN is in $env_show"
+  else ok "no GITHUB_TOKEN in $env_show: turns get none"; fi
+  # Where repo sessions clone from (run.sh pi_clone_mode); needs the config.
+  if [ -n "$image" ]; then
+    pack_caps=$(pi_pack_caps "$pack_name" || true)
+    mirrors=$(pi_show "$cfg/mirrors")
+    case $(pi_clone_mode "$tunnel" "$token" "$gh_token" "$pack_caps") in
+      push) ok "repo sessions clone from GitHub and push to fleet/<sid>" ;;
+      nopush) ok "repo sessions push nothing ($(pi_show "$(pi_clone_nopush_why "$tunnel" "$token" "$gh_token" "$pack_caps" "$egress" "$pack_name" "$env_file")")): they clone $mirrors/O/R.git if it exists (git clone --mirror), else GitHub (public repos only), and keep commits in repo.bundle" ;;
+      *) ok "repo sessions clone $mirrors/O/R.git (git clone --mirror) and keep commits in repo.bundle; nothing is pushed" ;;
+    esac
+  fi
 fi
 case ${OPENROUTER_API_KEY:-} in
   ''|"$placeholder") ok "fleetd will not hold the OpenRouter key" ;;
-  *) no "OPENROUTER_API_KEY is set in this shell; unset it. The proxy reads the key from $env_file, and fleetd must not have it" ;;
+  *) no "OPENROUTER_API_KEY is set in this shell; unset it. The proxy reads the key from $env_show, and fleetd must not have it" ;;
 esac
 
 if [ -x "$fleetd" ]; then ok "fleetd is $fleetd"

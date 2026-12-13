@@ -28,7 +28,7 @@ cat > ~/.pic/config/env <<'EOF'
 OPENROUTER_API_KEY=
 
 # Optional: GitHub and commit identity. The min image and offline egress do not use the token.
-# Without a token, --clone uses a local mirror (git clone --mirror on this Mac) and pushes nothing.
+# Without a token nothing is pushed; --clone uses a local mirror (git clone --mirror on this Mac) or a public repo.
 # Token scope: docs/configuration.md#host-env-file
 # GITHUB_TOKEN=
 # GIT_AUTHOR_NAME=
@@ -80,7 +80,7 @@ pic                      # edits land on your Mac
 pic --instance work      # separate sessions and agent state
 pic pi --continue
 pic bash
-pic --clone you/your-repo   # without GITHUB_TOKEN: from a local mirror, nothing pushed
+pic --clone you/your-repo   # without GITHUB_TOKEN: a local mirror or public repo; nothing pushed
 
 pic --manual             # local Neovim/ZLS shell, no Pi or proxy
 pic --manual nvim .
@@ -95,8 +95,8 @@ pic serve                # fleetd on your tailnet; spawn Pi sessions from your p
 `pic serve` runs this Mac as a [fleet](../fleet/README.md) node whose turns
 are headless Pi runs in this container (`pi-ctr`, through
 `run.sh --fleet-state`), each on a fresh clone that is pushed to a
-`fleet/<session>` branch, or, without a GitHub token, cloned from a local
-mirror with its commits kept in the session's `repo.bundle`. Setup: [fleet/docs/macos.md](../fleet/docs/macos.md).
+`fleet/<session>` branch, or, when Pi cannot push, with its commits kept in
+the session's `repo.bundle`. Setup: [fleet/docs/macos.md](../fleet/docs/macos.md).
 
 A trailing command runs in the normal Pi container instead of `pi`. For example,
 `pic bash` has the proxy, settings, and agent volume mounted; `pic --manual` has
@@ -150,6 +150,6 @@ The default mode mounts the current folder. Use it only for repos you trust; use
 - Normal mode, `check`, and `--fleet-state` run behind the egress lock; `--manual` and `--allow-egress` do not. See the [network boundary](../README.md#network-boundary). An image without the `netlock` capability is refused; rebuild it with `./build.sh`.
 - Zig 0.17's `std.http.Client` mishandles HTTPS through a CONNECT proxy, so dev-time `zig fetch` inside the container can fail. This is a container limitation, not a reason to add network code to a shipped tool.
 - `run.sh` refuses to mount `~`, `/`, ancestors of `~`, secrets directories, or anything overlapping the current/default config directory or its env/settings files.
-- `--clone` keeps the repo in a volume until you `git push`; uncommitted changes stay outside. Clone volumes are named per profile and instance.
+- `--clone` keeps the repo in a volume until you `git push`; uncommitted changes stay outside. When Pi cannot push (no token, or `min`), it clones the Mac's mirror if there is one, else a public repo, and nothing leaves the volume until you take it out ([playbook 5](../docs/playbooks.md#5-no-github-token)). Clone volumes are named per profile and instance.
 - `--scratch` is normal mode with no agent volume: Pi's sessions and installs go with the VM. It still mounts the current folder read-write. It refuses `--manual`, `--allow-egress` and `--fleet-state`.
 - `--fleet-state DIR` (used by `pi-ctr`) keeps no volume: the clone and Pi's agent dir go with the VM, and only `DIR`, a real directory below `~/.pic/fleet/sessions`, is mounted.

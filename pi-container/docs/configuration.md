@@ -171,7 +171,7 @@ image has it, and always with its own GitHub token patterns.
 | `--manual [CMD]` | Open a shell without Pi or the proxy. See [Manual mode](manual.md). |
 | `--allow-egress` | Run Pi or `COMMAND` on the default network with the real OpenRouter key. Needs model_url `openrouter` and egress `standard`. See [Egress mode](egress.md). |
 | `COMMAND [ARG...]` | Run inside the normal Pi container instead of `pi`; for example, `run.sh bash`. |
-| `check [O/R]` | Print the config summary, then check the egress profile, keys, the proxy, GitHub (or, offline, that it is refused and the token absent), the egress lock, and enforcer when the image lists it. |
+| `check [O/R]` | Print the config summary (and, when Pi cannot push, `O/R`'s mirror or the command to make it), then check the egress profile, keys, the proxy, GitHub (with a usable token, `gh auth status`; without one, that `pi-proxy` opens the tunnel; offline, that it is refused and the token absent), the egress lock, and enforcer when the image lists it. |
 | `config [--json]` | Print the effective image, egress and model_url and their sources. Needs no container. |
 | `images` | List the packs: tag, built or not, capabilities. |
 | `proxy` / `proxy-stop` | Follow / stop the profile's proxy. |
@@ -213,12 +213,15 @@ a public address is refused before anything starts, and `pi-proxy` refuses
 to start without one. Any profile but `standard` refuses `--manual` and
 `--allow-egress`.
 
-Behind `pi-proxy`, `--clone O/R` clones from GitHub only when Pi gets a
-token: `github.com` in `tunnel`, `github_token` true, and a `GITHUB_TOKEN`
-in the env file. Otherwise it clones from `$PI_CONFIG_DIR/mirrors/O/R.git`,
-mounted read-only, and nothing is pushed: commits stay in the clone volume,
-and fleet turns keep theirs in the session's `repo.bundle`. Make the mirror
-on the Mac, with its own git credentials, and refresh it there:
+Behind `pi-proxy`, `--clone O/R` and fleet repo sessions push only when Pi
+can: `github.com` in `tunnel`, `github_token` true, a `GITHUB_TOKEN` in the
+env file, and a pack with `gh` (git's credential helper for the token; `min`
+has none). Otherwise nothing is pushed: commits stay in the clone volume,
+and fleet turns keep theirs in the session's `repo.bundle`. The clone then
+comes from `$PI_CONFIG_DIR/mirrors/O/R.git`, mounted read-only, if it
+exists, else from GitHub (public repos only); without a GitHub route the
+mirror is required. Make the mirror on the Mac, with its own git
+credentials, and refresh it there:
 
 ```sh
 git clone --mirror https://github.com/O/R.git ~/.pic/config/mirrors/O/R.git
@@ -226,8 +229,12 @@ git -C ~/.pic/config/mirrors/O/R.git fetch --prune
 ```
 
 `run.sh config` prints which (`clone`), and `check O/R` names the mirror or
-the command to make it. `--manual` and `--allow-egress` clone from GitHub,
-with the token if there is one.
+the command to make it. A kept clone volume's `origin` follows the source of
+each run. A fleet session keeps its work when this changes between turns: a
+turn that can push pushes the bundled commits and drops the bundle; one that
+cannot starts from the bundle, else the clone's `fleet/<sid>`. `--manual` and
+`--allow-egress` clone from GitHub, with the token if there is one.
+
 ### Extra tunnel hosts
 
 `PI_EXTRA_TUNNEL` adds hosts to the effective profile's `tunnel` for runs

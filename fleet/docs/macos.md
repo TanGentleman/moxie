@@ -78,10 +78,10 @@ Fine-grained tokens) for the repos agents may push to, with the scope in
 [configuration.md](../../pi-container/docs/configuration.md#host-env-file):
 Contents: Read and write, nothing else. The token is inside the VM, so
 anything a turn runs can use it. Leave `GITHUB_TOKEN` empty and repo
-sessions clone a mirror you make on the Mac and keep their commits in the
-session's `repo.bundle`
-([playbook 5](../../docs/playbooks.md#5-no-github-token)); the steps below
-that push to `fleet/<sid>` then don't apply.
+sessions push nothing: they clone a mirror you make on the Mac (or a public
+repo) and keep their commits in the session's `repo.bundle`
+([playbook 5](../../docs/playbooks.md#5-no-github-token)); the checks below
+that read `fleet/<sid>` on GitHub then don't apply.
 
 ```sh
 mkdir -p ~/.pic/config
@@ -154,8 +154,9 @@ while the certificate is issued; repeat it.
 
 Open `$URL` on the phone, with Tailscale on, and fill in:
 
-- **repo**: `you/your-repo`, one the token can push to. Empty makes a
-  scratch session: nothing Pi writes survives the turn.
+- **repo**: `you/your-repo`, one the token can push to (without a token,
+  one with a mirror, or a public one). Empty makes a scratch session:
+  nothing Pi writes survives the turn.
 - **branch**: where the first turn starts; empty means the default branch.
 - **model**: empty uses `settings.json`'s default.
 - **prompt**
@@ -167,6 +168,12 @@ lists them. Check, after the first turn ends:
 sid=s0123456789abcdef            # yours
 st $sid                          # running false, commit set
 tip you/your-repo fleet/$sid     # the same commit
+```
+
+Without a token nothing is pushed; instead:
+
+```sh
+git bundle list-heads ~/.pic/fleet/sessions/$sid/state/repo.bundle   # the same commit, as fleet/$sid
 ```
 
 ## 8. Verify before relying on it
@@ -244,8 +251,8 @@ logged in as it. And each of these makes `pic serve --check` print a `FAIL`
 line (restore each after): Tailscale logged out, HTTPS certificates off,
 `container system stop`, `chmod 644` on the env file,
 `OPENROUTER_API_KEY=x pic serve --check`. With `GITHUB_TOKEN` removed it
-still passes, with `ok    no GITHUB_TOKEN` and `repo sessions clone
-$HOME/.pic/config/mirrors/O/R.git ... nothing is pushed`. With
+still passes, with `ok    no GITHUB_TOKEN` and `repo sessions push
+nothing`. With
 `OPENROUTER_API_KEY` removed it fails, and passes again with
 `PI_MODEL_URL=http://gateway:8090 pic serve --check` (`needs no cloud key`).
 

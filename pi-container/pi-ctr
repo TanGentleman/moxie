@@ -14,11 +14,14 @@
 # 10 MiB) or anything that looks like a GitHub token, commits and pushes to
 # $FLEET_PUSH, and writes {"commit","base"} to $FLEET_RESULT, or {"error"}
 # when it refuses. A failed Pi turn
-# is still pushed; an aborted one is not. A turn cloned from a local mirror
-# (run.sh: no GitHub route, or no token for Pi) keeps its commits in
-# $FLEET_STATE/repo.bundle instead of pushing.
+# is still pushed; an aborted one is not. When Pi cannot push (run.sh sets
+# PI_CLONE_PUSH=0: no GitHub route, no usable token), the turn keeps its
+# commits in $FLEET_STATE/repo.bundle instead. A session keeps its work when
+# that changes between turns: the bundle is read in both cases, a pushing
+# turn removes it once pushed, and a bundling turn starts from
+# origin/fleet/<sid> when there is no bundle.
 #
-# Afterwards only agent.json and pi/sessions/*.jsonl are kept in
+# Afterwards only agent.json, repo.bundle and pi/sessions/*.jsonl are kept in
 # $FLEET_STATE, so nothing else the container wrote reaches a checkpoint.
 #
 # With $FLEET_SID the container is named fleet-$FLEET_SID, and run.sh removes
@@ -91,18 +94,21 @@ if [ -z "$push" ]; then
   wait "$pid"
   exit $?
 fi
-# Cloned from a local mirror (no GitHub route, or no token for Pi; run.sh
-# pi_clone_from): nothing is pushed. Each
-# turn's commits go to $FLEET_STATE/repo.bundle instead, which fleetd
-# checkpoints, so the next turn and forks start from it.
+# Pi cannot push (run.sh pi_clone_mode): nothing is pushed. Each turn's
+# commits go to $FLEET_STATE/repo.bundle instead, which fleetd checkpoints,
+# so the next turn and forks start from it.
 offline=0 bundle="$FLEET_STATE/repo.bundle"
-[ -z "${PI_CLONE_SOURCE:-}" ] || offline=1
-if [ "$offline" = 1 ] && [ -f "$bundle" ]; then
+[ "${PI_CLONE_PUSH:-1}" != 0 ] || offline=1
+# A bundle from earlier turns holds this session's newest commits, also when
+# this turn can push.
+if [ -f "$bundle" ]; then
   git fetch -q "$bundle" '+refs/heads/*:refs/bundle/*' >&2 || { log "cannot read $bundle"; exit 1; }
 fi
 new_base=""
-if [ "$offline" = 1 ] && git rev-parse -q --verify "refs/bundle/$push^{commit}" >/dev/null; then
+if git rev-parse -q --verify "refs/bundle/$push^{commit}" >/dev/null; then
   git checkout -q -B "$push" "refs/bundle/$push" >&2 || exit 1
+elif [ "$offline" = 1 ] && git rev-parse -q --verify "refs/remotes/origin/$push^{commit}" >/dev/null; then
+  git checkout -q -B "$push" "refs/remotes/origin/$push" >&2 || exit 1
 elif [ "$offline" = 0 ] && git ls-remote --exit-code --heads origin "refs/heads/$push" >/dev/null 2>&1; then
   git fetch -q origin "refs/heads/$push" >&2 && git checkout -q -B "$push" FETCH_HEAD >&2 || { log "cannot check out $push"; exit 1; }
 elif [ -n "$base" ]; then
@@ -169,6 +175,8 @@ if ! err=$(git push -q origin "HEAD:refs/heads/$push" 2>&1); then
     *) refuse "git push to $push failed" ;;
   esac
 fi
+# The bundle's commits are on GitHub now.
+rm -f "$bundle"
 commit=$(git rev-parse HEAD)
 printf '{"commit":"%s","base":"%s"}\n' "$commit" "$new_base" > "$handoff"
 event true "$commit"

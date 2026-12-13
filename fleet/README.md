@@ -3,7 +3,7 @@
 Spawn and steer Pi sessions on one Mac from any device on your tailnet,
 such as your phone. Each turn runs Pi inside pi-container's locked VM on a
 fresh clone of a repo you pick, and pushes the result to a `fleet/<session>`
-branch. `fleetd` records every line Pi prints. Go standard library only.
+branch (without a GitHub token, keeps it in the session's `repo.bundle`). `fleetd` records every line Pi prints. Go standard library only.
 
 Setup on a Mac, every step: [docs/macos.md](docs/macos.md).
 
@@ -15,7 +15,7 @@ Setup on a Mac, every step: [docs/macos.md](docs/macos.md).
 | `fleetd` | The daemon: sessions, event logs, API and phone UI, on `127.0.0.1:7433`. |
 | `pi-ctr` | The one harness: `pi-container/pi-ctr` runs one turn of Pi in the VM. `fleetd` starts it through its own `fleetd pi-ctr` subcommand. |
 | session | A transcript (Pi's session file, checkpointed after each turn) plus, with a repo, the branch `fleet/<sid>`. |
-| turn | One prompt, one Pi run, one push. One at a time per session. |
+| turn | One prompt, one Pi run, one push (or `repo.bundle` update). One at a time per session. |
 | node | One Mac running `pic serve`. Nodes don't talk to each other. |
 
 ## A turn
@@ -25,9 +25,10 @@ Setup on a Mac, every step: [docs/macos.md](docs/macos.md).
    and runs `pi-ctr`, which starts a fresh VM on the `pi-locked` network
    with only that folder mounted.
 3. With a repo: the VM clones it and checks out `fleet/<sid>`, or on the
-   first turn (and a fork's first turn) the session's base. Without a GitHub
-   route or token it clones the Mac's local mirror of the repo instead, and
-   starts from the session's `repo.bundle`, if any.
+   first turn (and a fork's first turn) the session's base. When Pi cannot
+   push (no GitHub token, or a pack without `gh`) it clones the Mac's local
+   mirror of the repo if there is one (else GitHub: public repos only), and
+   a session's `repo.bundle`, if any, comes first.
 4. Pi runs on the transcript so far. Every line it prints is stored as is.
 5. With a repo: everything is staged, the push guardrails run (no file over
    10 MiB, nothing that looks like a GitHub token), and the turn commits and
@@ -37,7 +38,7 @@ Setup on a Mac, every step: [docs/macos.md](docs/macos.md).
    checkpointed. The VM,
    its disk and the clone are gone.
 
-A failed Pi turn is still pushed, since its transcript is kept. An aborted
+A failed Pi turn is still pushed (or bundled), since its transcript is kept. An aborted
 turn (abort, or `fleetd` stopping) gets SIGTERM, then SIGKILL after 3 s,
 pushes nothing, and the session goes back to its last checkpoint.
 
