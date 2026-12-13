@@ -295,7 +295,8 @@ body say what's wrong.
 | `421 unexpected Host` | A `-url` you passed doesn't match the name you used. Drop it. |
 | `409` on input | A turn is running; wait for it, or Abort. |
 | `push refused: ...` | The session's last event says why. |
-| `cannot check out fleet/<sid>` or `cannot fetch base` | The token can't read the repo, or the base commit was force-pushed away. |
+| `cannot check out fleet/<sid>` or `cannot fetch base` | The token can't read the repo, or the base commit was force-pushed away. Without a token, the mirror is older than the session: `git -C MIRROR fetch --prune` (`pic config` names it). |
+| `the clone lacks this session's commit` or `cannot read repo.bundle` | Without a token, the mirror is older than the session's last push: refresh it as above. With a token, a commit the bundle builds on was force-pushed away on GitHub. |
 | Turn fails before Pi starts | `~/.pic/fleet/sessions/<sid>/stderr-N.log` has `run.sh`'s message. |
 | Turn exits 3 | Pi's saved session is gone or changed; fork from an earlier turn. |
 | A session shows `Unreadable` | Another `fleetd` version wrote its log. It's skipped and left as is; move `~/.pic/fleet/sessions/<sid>` out to clear it. |
