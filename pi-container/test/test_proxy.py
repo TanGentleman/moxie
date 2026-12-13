@@ -127,6 +127,61 @@ class Normal(unittest.TestCase):
         self.assertNotIn(REAL_KEY.encode(), sent.data)
 
 
+class Keyless(unittest.TestCase):
+    """With a model server pi-proxy never reads the OpenRouter key; without one it must."""
+
+    def forward(self, mod) -> bytes:
+        sent = Writer()
+
+        async def open_connection(host, port, ssl=None):
+            reader = asyncio.StreamReader()
+            reader.feed_data(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            reader.feed_eof()
+            return reader, sent
+
+        async def run() -> None:
+            with mock.patch.object(asyncio, "open_connection", open_connection):
+                await mod.forward_openrouter("openrouter.ai", "GET", "/api/v1/key", [], b"", Writer())
+
+        asyncio.run(run())
+        return sent.data
+
+    def test_model_host_needs_no_key(self) -> None:
+        for env in (STANDARD, OFFLINE):
+            mod = load(**{**env, "PI_PROXY_MODEL_HOST": "192.168.64.1", "PI_PROXY_MODEL_PORT": "8090"})
+            mod.openrouter_key = mock.Mock(side_effect=AssertionError("key read for a model server"))
+            self.assertIn(b"Bearer sk-or-v1-placeholder", self.forward(mod))
+
+    def test_openrouter_needs_the_key(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            empty = os.path.join(d, "proxy.env")
+            open(empty, "w").close()
+            os.chmod(empty, 0o600)
+            mod = load(**STANDARD, PI_ENV_FILE=empty)
+            with self.assertRaisesRegex(RuntimeError, "OPENROUTER_API_KEY is missing"):
+                mod.openrouter_key()
+            with self.assertRaises(RuntimeError):
+                self.forward(mod)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "proxy.py main() needs Python 3.11")
+    def test_main_reads_the_key_only_without_a_model_host(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            addr = os.path.join(d, "proxy.addr")
+            stop = SystemExit("stopped after the key step")
+            mod = load(**STANDARD, PI_PROXY_ADDR_FILE=addr)
+            mod.openrouter_key = mock.Mock(side_effect=RuntimeError("OPENROUTER_API_KEY is missing or not a single token"))
+            with self.assertRaises(SystemExit) as cm:
+                mod.main()
+            self.assertIn("OPENROUTER_API_KEY is missing", str(cm.exception))
+            mod = load(**STANDARD, PI_PROXY_ADDR_FILE=addr, PI_PROXY_MODEL_HOST="192.168.64.1", PI_PROXY_MODEL_PORT="8090")
+            mod.openrouter_key = mock.Mock(side_effect=AssertionError("key read for a model server"))
+            mod.ensure_certs = mock.Mock(side_effect=stop)
+            with self.assertRaises(SystemExit) as cm:
+                mod.main()
+            self.assertIs(cm.exception, stop)
+            mod.openrouter_key.assert_not_called()
+
+
 class Offline(unittest.TestCase):
     def setUp(self) -> None:
         self.mod = load(**OFFLINE)

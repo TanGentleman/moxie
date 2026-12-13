@@ -7,8 +7,9 @@
 # certificates on), the node's config (run.sh config: PI_IMAGE, PI_EGRESS and
 # PI_MODEL_URL from this shell, else the defaults; every turn uses it), the
 # container system, that image (with Pi and the egress lock, as run.sh
-# requires for a turn), the env file (mode 600 or 400, real OpenRouter key),
-# that this shell does not hold the real key, the fleetd binary and the port.
+# requires for a turn), the env file (mode 600 or 400; a real OpenRouter key
+# when model_url is openrouter), that this shell does not hold the real key,
+# the fleetd binary and the port.
 # If any check fails it prints all of them and refuses to start. A missing
 # GITHUB_TOKEN is a warning: scratch chats need none, repo sessions do.
 # --check stops after the checks.
@@ -78,12 +79,13 @@ else
   fi
 fi
 
-image="" egress="" pack_name="" token=true
+image="" egress="" pack_name="" token=true model_url=openrouter
 if conf=$("$here/run.sh" config --json 2>&1); then
   image=$(jq -r .tag <<<"$conf")
   pack_name=$(jq -r .image <<<"$conf")
   egress=$(jq -r .egress <<<"$conf")
   token=$(jq -r .egress_profile.github_token <<<"$conf")
+  model_url=$(jq -r .model_url <<<"$conf")
   ok "$(jq -r '"config: image \(.image), egress \(.egress), model_url \(.model_url)"' <<<"$conf")"
 else
   no "config: ${conf#run.sh: }"
@@ -116,9 +118,11 @@ else
     600|400) ok "$env_file is mode $(pi_file_mode "$env_file")" ;;
     *) no "$env_file must be mode 600 (chmod 600 $env_file); run.sh refuses it otherwise" ;;
   esac
-  if grep -q '^OPENROUTER_API_KEY=.' "$env_file" && ! grep -q "^OPENROUTER_API_KEY=$placeholder[[:space:]]*$" "$env_file"; then
-    ok "OpenRouter key is in $env_file, for the proxy"
-  else no "set OPENROUTER_API_KEY in $env_file"; fi
+  key=$(pi_model_key_name "$model_url")
+  if [ -z "$key" ]; then ok "model_url $model_url needs no cloud key"
+  elif grep -q "^$key=." "$env_file" && ! grep -q "^$key=$placeholder[[:space:]]*\$" "$env_file"; then
+    ok "$key is in $env_file, for the proxy"
+  else no "set $key in $env_file, or export PI_MODEL_URL=http://gateway:8090 for a model server on this Mac"; fi
   if [ "$token" = false ]; then ok "egress $egress: turns get no GitHub token"
   elif grep -q '^GITHUB_TOKEN=.' "$env_file"; then ok "GITHUB_TOKEN is in $env_file"
   else warn "no GITHUB_TOKEN in $env_file: scratch chats only; repo sessions need a fine-grained token (selected repos, Contents read and write)"; fi

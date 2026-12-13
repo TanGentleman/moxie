@@ -7,7 +7,8 @@ pass through (unset: none), PI_PROXY_MODEL_RULE "any" or "private" (unset:
 private). PI_PROXY_MODEL_HOST/PORT (from run.sh's model_url) send
 openrouter.ai requests over plain HTTP to that model server instead, with a
 placeholder key; with "private" model calls go only there, and it must be a
-private IPv4 address."""
+private IPv4 address. The OpenRouter key (OPENROUTER_API_KEY in PI_ENV_FILE)
+is read only when there is no model server: with one, none is needed."""
 from __future__ import annotations
 
 import asyncio
@@ -230,7 +231,8 @@ def upstream_context() -> ssl.SSLContext | None:
 
 
 async def forward_openrouter(host: str, method: str, target: str, headers: list[bytes], body: bytes, writer: asyncio.StreamWriter) -> None:
-    key = openrouter_key()
+    # The real key goes only to openrouter.ai; a model_url server gets the placeholder.
+    key = "sk-or-v1-placeholder" if UPSTREAM_HOST else openrouter_key()
     upstream = UPSTREAM_HOST or host
     if MODEL_RULE != "any" and not local_upstream(upstream):
         raise PermissionError(upstream)
@@ -240,8 +242,7 @@ async def forward_openrouter(host: str, method: str, target: str, headers: list[
     }]
     host_header = upstream if UPSTREAM_PORT == 443 else f"{upstream}:{UPSTREAM_PORT}"
     pairs.append(("Host", host_header))
-    # The real key goes only to openrouter.ai; a model_url server gets the placeholder.
-    pairs.append(("Authorization", "Bearer " + ("sk-or-v1-placeholder" if UPSTREAM_HOST else key)))
+    pairs.append(("Authorization", "Bearer " + key))
     pairs.append(("Content-Length", str(len(body))))
     pairs.append(("Connection", "close"))
     request = (method + " " + target + " HTTP/1.1\r\n").encode()
@@ -498,7 +499,8 @@ def main() -> None:
     clear_addr()
     try:
         check_egress()
-        openrouter_key()
+        if not UPSTREAM_HOST:
+            openrouter_key()
         ensure_certs()
         server_context()
     except Exception as exc:

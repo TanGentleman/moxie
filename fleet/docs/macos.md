@@ -14,7 +14,9 @@ without it, zsh passes a trailing `# comment` to the command.
 ## Before you start
 
 - An Apple silicon Mac on macOS 26, with an admin login.
-- An [OpenRouter](https://openrouter.ai) key.
+- An [OpenRouter](https://openrouter.ai) key, unless turns use only a model
+  on this Mac (`PI_MODEL_URL=http://gateway:8090`,
+  [playbook 4](../../docs/playbooks.md#4-github-with-a-local-model-no-cloud-key)).
 - A GitHub repo for the agents, and a fine-grained token for it (step 4).
 - A [Tailscale](https://tailscale.com) account (free is enough) and the
   Tailscale app on your phone.
@@ -80,12 +82,13 @@ anything a turn runs can use it.
 mkdir -p ~/.pic/config
 printf 'OPENROUTER_API_KEY=\nGITHUB_TOKEN=\nGIT_AUTHOR_NAME=\nGIT_AUTHOR_EMAIL=\n' > ~/.pic/config/env
 chmod 600 ~/.pic/config/env
-open -e ~/.pic/config/env      # fill in the four values, save
+open -e ~/.pic/config/env      # fill in the values, save; OPENROUTER_API_KEY may stay empty with a local model_url
 pic check you/your-repo
 ```
 
 Check: `pic check` passes. It shows Pi has the placeholder key, OpenRouter
-and GitHub answer, and `example.com` and direct connections are blocked.
+(or, with a local `model_url`, the model server) and GitHub answer, and
+`example.com` and direct connections are blocked.
 
 Don't `export OPENROUTER_API_KEY` in your shell; `pic serve` refuses to
 start if it is set.
@@ -236,7 +239,9 @@ logged in as it. And each of these makes `pic serve --check` print a `FAIL`
 line (restore each after): Tailscale logged out, HTTPS certificates off,
 `container system stop`, `chmod 644` on the env file,
 `OPENROUTER_API_KEY=x pic serve --check`. With `GITHUB_TOKEN` removed it
-prints a `warn` line and still passes: scratch chats need no token.
+prints a `warn` line and still passes: scratch chats need no token. With
+`OPENROUTER_API_KEY` removed it fails, and passes again with
+`PI_MODEL_URL=http://gateway:8090 pic serve --check` (`needs no cloud key`).
 
 | Where | Checks | Needs |
 |---|---|---|

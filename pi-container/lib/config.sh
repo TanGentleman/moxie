@@ -15,6 +15,16 @@ pi_config_pick() { # flag-value, env-value, default
   fi
 }
 
+# The env-file key a model_url's calls need, or nothing. openrouter needs
+# OPENROUTER_API_KEY (pi-proxy adds it); an http model_url is a model server
+# that gets a placeholder, so it needs no key. A new cloud route names its key
+# here.
+pi_model_key_name() { # model_url
+  case $1 in
+    openrouter) printf 'OPENROUTER_API_KEY\n' ;;
+  esac
+}
+
 # Refuse an egress/model_url pair that cannot work. A profile whose model_url
 # rule is "private" (offline) sends model calls only to an http model_url on
 # gateway or a private IPv4 address. Prints the reason and returns 1.

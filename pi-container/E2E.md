@@ -127,6 +127,12 @@ Needs `./build.sh min`. The refusal and routing checks need nothing on port
       The run's stderr line shows `image=pi-min:local pack=min ... egress=offline model_url=http://gateway:8090`.
 - [ ] With the model server running, `./run.sh check` passes, and
       `./run.sh pi -p "say hi"` answers from the local model.
+- [ ] With the model server running, `PI_ENV_FILE` pointing at a mode-600 copy
+      of the env file without `OPENROUTER_API_KEY`, and `unset PI_EGRESS`:
+      `./run.sh --image full check "$owner/tan-toolchains-e2e"` passes with
+      `models   model_url only; no cloud key` and GitHub reachable;
+      `private/proxy.env` is empty; `./run.sh --model-url openrouter check`
+      exits 1 naming `OPENROUTER_API_KEY`.
 - [ ] `./run.sh proxy` never shows the real key; offline, the model server
       gets only the placeholder key.
 - [ ] `unset PI_IMAGE PI_EGRESS PI_MODEL_URL`; plain `./run.sh check` recreates

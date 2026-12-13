@@ -16,7 +16,7 @@ starts `pic serve` for a fleet node:
 | --- | --- | --- | --- | --- |
 | image | `--image PACK` | `PI_IMAGE` | `min`, `full`, `zig` ([packs](#image-packs)); the flag also takes `tools` and `editor` for `--manual` | `full` |
 | egress | `--egress PROFILE` | `PI_EGRESS` | `standard`, `offline` ([egress](#egress-profiles)) | `standard` |
-| model_url | `--model-url URL` | `PI_MODEL_URL` | `openrouter`, or `http://HOST:PORT` with no path | `openrouter` |
+| model_url | `--model-url URL` | `PI_MODEL_URL` | `openrouter` (needs `OPENROUTER_API_KEY`), or `http://HOST:PORT` with no path (needs no key) | `openrouter` |
 
 ```sh
 alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic --instance offline'
@@ -42,7 +42,7 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
 | Decision | Default | Why |
 | --- | --- | --- |
 | Image | `full`: Pi, `gh`, enforcer | Zig, zigpeek, Neovim and ZLS are opt-in (`zig`); `min` is the smallest Pi image. |
-| OpenRouter key | Required for normal Pi and `proxy` | The proxy holds the real key; it goes only to openrouter.ai. |
+| OpenRouter key | Required for model_url `openrouter` | The proxy holds the real key; it goes only to openrouter.ai. An http `model_url` needs no key, so the proxy holds none. |
 | GitHub token | Optional | Pi can work on a mounted repo; `min` has no `gh`; `offline` never passes it. |
 | Pi hook | Installed but disabled | `enforcer on` is per instance; no prompt is blocked by surprise. |
 | Agent state | Per instance, in a volume | Sessions and extensions survive restarts and stay isolated. |
@@ -59,11 +59,12 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
 
 The env file stays on the Mac, mode 600 or 400. The default path is
 `$PI_CONFIG_DIR/env`; set `PI_ENV_FILE` to use another file. Normal Pi mode
-requires it for the OpenRouter key; manual mode does not require it.
+requires it, with the OpenRouter key when model_url is `openrouter`; manual
+mode does not require it.
 
 | Key | Used by | Notes |
 | --- | --- | --- |
-| `OPENROUTER_API_KEY` | `pi-proxy`, `--allow-egress` | Required for normal Pi, `proxy`, and `--allow-egress`. Pi receives `sk-or-v1-placeholder` in normal mode; the proxy adds the real key. Egress mode passes the real key in `private/egress.env`. Set a credit limit. |
+| `OPENROUTER_API_KEY` | `pi-proxy`, `--allow-egress` | Required with model_url `openrouter` (normal Pi, `check`, `proxy`, `serve`) and for `--allow-egress`; not read with an http `model_url`. Pi receives `sk-or-v1-placeholder` in normal mode; the proxy adds the real key. Egress mode passes the real key in `private/egress.env`. Set a credit limit. |
 | `GITHUB_TOKEN` | Pi, `check` | Optional. Fine-grained, **Only select repositories**, **Contents: Read and write**, nothing else: not Workflows, not Administration (Metadata: Read is added for you). Add **Pull requests: Read and write** only if Pi should open PRs with `gh`; fleet doesn't. Anything in the VM can use it to push any branch of those repos, so protect your default branch with a ruleset. |
 | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` | Pi | Optional commit identity. |
 | `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` | Pi | Optional; set only when the committer differs from the author. |
@@ -72,7 +73,7 @@ requires it for the OpenRouter key; manual mode does not require it.
 `run.sh` writes filtered copies. Do not edit these; edit the host env file.
 
 - `$PI_CONFIG_DIR/private/proxy.env`: the OpenRouter key only, mounted only into
-  `pi-proxy`.
+  `pi-proxy`; empty with an http `model_url`, so no key stays in the proxy.
 - `$PI_CONFIG_DIR/private/egress.env`: the OpenRouter key plus the `pi.env`
   values, passed only to `--allow-egress`. See [Egress mode](egress.md).
 - `$PI_CONFIG_DIR/pi.env`: the GitHub token and commit identity, passed only to

@@ -6,7 +6,8 @@ linked at the end.
 ## Set up once
 
 An Apple silicon Mac on macOS 26 with the Command Line Tools and Apple
-`container` installed ([Setup](../README.md#setup)), and an OpenRouter key.
+`container` installed ([Setup](../README.md#setup)), and an OpenRouter key
+unless you use only a model on the Mac ([4](#4-github-with-a-local-model-no-cloud-key)).
 The images build every other tool.
 
 ```sh
@@ -18,6 +19,9 @@ mkdir -p ~/.pic/config
 printf 'OPENROUTER_API_KEY=\n# GITHUB_TOKEN=\n# GIT_AUTHOR_NAME=\n# GIT_AUTHOR_EMAIL=\n' > ~/.pic/config/env
 chmod 600 ~/.pic/config/env && open -e ~/.pic/config/env
 ```
+
+Leave `OPENROUTER_API_KEY` empty if every model call goes to a model on this
+Mac; only `model_url` `openrouter` needs it.
 
 Pick the image, egress profile and model route with env vars, best in
 aliases (a flag beats them):
@@ -33,7 +37,7 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
 | --- | --- |
 | `image` | `min` (Pi, git, jq, rg, fd), `full` (min + gh + enforcer; default), `zig` |
 | `egress` | `standard` (GitHub + OpenRouter; default), `offline` (local model only), or your own profile |
-| `model_url` | `openrouter` (default) or `http://gateway:8090` (a model server on this Mac) |
+| `model_url` | `openrouter` (default; needs `OPENROUTER_API_KEY`) or `http://gateway:8090` (a model server on this Mac; no key) |
 
 ## 1. Pi on a repo on this Mac
 
@@ -94,6 +98,25 @@ git fetch ~/.pic/fleet/sessions/<sid>/state/repo.bundle 'refs/heads/*:refs/remot
 ```
 
 For fleet, export the three env vars before `pic serve`.
+
+## 4. GitHub with a local model, no cloud key
+
+Pi clones and pushes through GitHub as in 1, and every model call goes to
+the model on this Mac. The env file needs only `GITHUB_TOKEN` and the commit
+identity; `pi-proxy` holds no model key.
+
+```sh
+echo 'export PI_MODEL_URL=http://gateway:8090' >> ~/.zshrc && source ~/.zshrc
+S=$T/spikes/local-model
+$S/model install                  # once
+$S/model serve --containers       # tab 1: owns the model; Ctrl-C unloads it
+pic check you/your-repo           # tab 2: every line ok; the OpenRouter line is the local model
+cd ~/code/your-repo && pic
+```
+
+`pic config` shows `model_url http://gateway:8090 env` and `models model_url
+only; no cloud key`. For fleet, `pic serve` in that shell uses it too. Adding
+`OPENROUTER_API_KEY` later lets one run use `pic --model-url openrouter`.
 
 ## Your own egress profile
 

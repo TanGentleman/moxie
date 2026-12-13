@@ -1,12 +1,15 @@
 # tan-toolchains
 
 Run Pi agents in Apple `container` VMs on your Mac, each locked to a proxy that
-allows only GitHub and OpenRouter, and start them from your phone.
+allows only GitHub and the model (OpenRouter, or a model server on the Mac),
+and start them from your phone.
 
 ## Setup
 
-You need an Apple silicon Mac on macOS 26 and an OpenRouter key. This table is
-everything the Mac itself needs; the images build every other tool, so there
+You need an Apple silicon Mac on macOS 26, and an OpenRouter key unless every
+model call goes to a model on the Mac
+([local model, no cloud key](docs/playbooks.md#4-github-with-a-local-model-no-cloud-key)).
+This table is everything the Mac itself needs; the images build every other tool, so there
 is no Homebrew, Node, Zig or Go to install for normal use.
 
 | What | Needed for | Install |
@@ -44,8 +47,8 @@ both. The `.pkg` is preferred because it is on every account's `PATH`;
 `/opt/homebrew` can install with it.
 
 Start with the [playbooks](docs/playbooks.md): setup once, then Pi on a
-repo, several chats from your phone on the `min` image, or offline with a
-local model.
+repo, several chats from your phone on the `min` image, offline with a
+local model, or GitHub with a local model and no cloud key.
 
 ## Docs
 
@@ -69,8 +72,8 @@ check`, and fleet turns.
   - `standard` (default): it tunnels GitHub and sends model calls (Pi's
     `openrouter.ai` requests) to openrouter.ai with the real key, or, with an
     http `model_url` such as `http://gateway:8090`, to that server (e.g. a
-    local model on this Mac) with a placeholder key. Every other host is
-    refused.
+    local model on this Mac) with a placeholder key; then no OpenRouter key
+    is needed or held. Every other host is refused.
   - `offline`: it refuses GitHub and openrouter.ai, sends model calls only to
     `model_url` (on `gateway` or a private IPv4 address, required), and Pi
     gets no GitHub token.

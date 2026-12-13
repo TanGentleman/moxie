@@ -116,7 +116,8 @@ explicitly that `run.sh check` and the E2E checklist were not run.
 ## Security invariants
 
 - The host env file stays mode 600 or 400. Filter it into `private/proxy.env`
-  (OpenRouter key only) and `pi.env` (GitHub token and commit identity).
+  (OpenRouter key only; empty with an http `model_url`) and `pi.env` (GitHub
+  token and commit identity).
   `private/egress.env` is the `--allow-egress` exception: key plus `pi.env`.
   Outside egress mode, the real key never enters the agent environment, argv,
   or logs.

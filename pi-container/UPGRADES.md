@@ -22,6 +22,15 @@ binaries run on macOS and do not use its network.
 - The agent image and builder cache are machine-wide, so `nuke all` in one
   profile deletes the active image for every profile.
 
+## Model routes
+
+- `model_url` is `openrouter` or an http model server. A second cloud
+  provider (e.g. OpenAI) needs: its name in `pi_model_url_split` (`lib/validate.sh`)
+  and `pi_model_key_name` (`lib/config.sh`, which then names its key for
+  `require_env`, `proxy.env` and `serve.sh`), a `pi-proxy` route that MITMs
+  that provider's host and adds its key, a Pi provider in `settings.json`, and
+  `check` and E2E lines for it.
+
 ## Enforcer
 
 - The image ships `enforcer` disabled. Run `enforcer on` in a normal container

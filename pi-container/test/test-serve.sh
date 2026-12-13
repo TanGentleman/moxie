@@ -108,6 +108,13 @@ extra="PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090"; serve --check; extra
 eq 0 "$(st)" "offline needs no GitHub token: $(out)"
 contains "egress offline: turns get no GitHub token" "$(out)" "offline token check"
 contains "egress offline, model_url http://gateway:8090" "$(out)" "offline config shown"
+reset; printf 'GITHUB_TOKEN=github_pat_test\n' > "$cfg/env"
+extra="PI_MODEL_URL=http://gateway:8090"; serve --check; extra=""
+eq 0 "$(st)" "a local model_url needs no OpenRouter key: $(out)"
+contains "model_url http://gateway:8090 needs no cloud key" "$(out)" "local model_url key check"
+contains "GITHUB_TOKEN is in $cfg/env" "$(out)" "local model_url keeps the GitHub token"
+reset; printf 'GITHUB_TOKEN=github_pat_test\n' > "$cfg/env"; serve --check
+refuses "no key for openrouter" "set OPENROUTER_API_KEY in $cfg/env, or export PI_MODEL_URL=http://gateway:8090"
 reset; printf 'OPENROUTER_API_KEY=sk-or-v1-placeholder\nGITHUB_TOKEN=x\n' > "$cfg/env"; serve --check
 refuses "placeholder key" "set OPENROUTER_API_KEY in $cfg/env"
 reset; printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' > "$cfg/env"; serve --check

@@ -52,7 +52,8 @@ The UI fills in a title from the prompt and a fresh retry key.
 
 - **The turn is the sandbox.** Pi and every command it runs are inside
   pi-container's VM, on `pi-locked`, whose only way out is `pi-proxy`:
-  GitHub and `openrouter.ai`. Pi has the placeholder key; the proxy adds the
+  GitHub and `openrouter.ai` (or the node's local `model_url`, with no key).
+  Pi has the placeholder key; with OpenRouter the proxy adds the
   real one. `fleetd` never has the real key: `pic serve` refuses to start
   with it in the environment, `fleetd` drops it for the turn anyway, and
   `pi-ctr` refuses a real one.

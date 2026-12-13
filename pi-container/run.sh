@@ -67,7 +67,7 @@ Run options:
   --instance NAME     separate sessions and agent state (default: $PI_INSTANCE or default)
   --image PACK        min, full or zig; tools or editor with --manual
   --egress PROFILE    standard (GitHub and the model route) or offline (model route only)
-  --model-url URL     openrouter, or http://HOST:PORT; HOST may be gateway (this Mac)
+  --model-url URL     openrouter (OPENROUTER_API_KEY), or http://HOST:PORT (no key); HOST may be gateway (this Mac)
   --clone O/R         default: $PI_CLONE
   --scratch           no agent volume: Pi's sessions and installs end with the run;
                       the current folder is still mounted
@@ -191,6 +191,7 @@ fi
 read -r pack pack_source <<<"$(pi_config_pick "$flag_image" "${PI_IMAGE:-}" "$pi_config_default_image")"
 read -r egress_mode egress_source <<<"$(pi_config_pick "$flag_egress" "${PI_EGRESS:-}" "$pi_config_default_egress")"
 read -r model_url model_url_source <<<"$(pi_config_pick "$flag_model_url" "${PI_MODEL_URL:-}" "$pi_config_default_model_url")"
+model_key=$(pi_model_key_name "$model_url")
 image=$(pi_pack_tag "$pack")
 if ! egress_file=$(pi_egress_file "$egress_mode" "$here/egress" "$cfg/egress"); then
   echo "run.sh: egress \"$egress_mode\" is neither built in ($pi_egress_builtin_names) nor $cfg/egress/$egress_mode.json" >&2
@@ -228,7 +229,8 @@ config_summary() {
   printf '  tunnel   %s\n' "${egress_tunnel:-none}"
   if [ -n "$extra_tunnel" ]; then printf '  extra    %s (PI_EXTRA_TUNNEL, %s)\n' "$extra_tunnel" "$extra_source"; fi
   if [ "$egress_model_rule" = private ]; then printf '  models   model_url only, on gateway or a private IPv4 address\n'
-  else printf '  models   openrouter.ai with the key, or model_url\n'; fi
+  elif [ "$model_url" = openrouter ]; then printf '  models   openrouter.ai with OPENROUTER_API_KEY from the env file\n'
+  else printf '  models   model_url only; no cloud key\n'; fi
   if [ "$egress_token" = true ]; then printf '  token    GITHUB_TOKEN from the env file\n'
   else printf '  token    none\n'; fi
 }
@@ -459,14 +461,34 @@ require_env_file() {
   esac
 }
 
+# The env file, and the key model_url needs, if any (pi_model_key_name).
 require_env() {
   require_env_file
-  if ! grep -q '^OPENROUTER_API_KEY=.' "$env_file"; then
-    echo "run.sh: set OPENROUTER_API_KEY in $env_file" >&2
+  local hint=""
+  [ -n "$model_key" ] || return 0
+  # --allow-egress has only the openrouter route.
+  [ "$egress" = 1 ] || hint=", or send model calls to a model server on this Mac with --model-url http://gateway:8090 (or PI_MODEL_URL)"
+  if ! grep -q "^$model_key=." "$env_file"; then
+    echo "run.sh: set $model_key in $env_file$hint" >&2
     exit 1
   fi
-  if grep -q '^OPENROUTER_API_KEY=sk-or-v1-placeholder[[:space:]]*$' "$env_file"; then
-    echo "run.sh: OPENROUTER_API_KEY is still the placeholder" >&2
+  if grep -q "^$model_key=$placeholder[[:space:]]*\$" "$env_file"; then
+    echo "run.sh: $model_key is still the placeholder" >&2
+    exit 1
+  fi
+}
+
+# Write the model key's last env-file line to $1, or remove $1 and exit.
+write_model_key() { # file
+  grep "^$model_key=" "$env_file" | tail -n 1 | tr -d '\r' > "$1" || true
+  if ! grep -q "^$model_key=." "$1"; then
+    rm -f "$1"
+    echo "run.sh: $model_key is empty" >&2
+    exit 1
+  fi
+  if grep -q "^$model_key=$placeholder[[:space:]]*\$" "$1"; then
+    rm -f "$1"
+    echo "run.sh: $model_key is still the placeholder" >&2
     exit 1
   fi
 }
@@ -518,7 +540,8 @@ ensure_network() {
   "$cli" network create --internal "$network_name" --subnet "$locked_subnet"
 }
 
-# A file keeps the key out of `container inspect pi-proxy`.
+# A file keeps the key out of `container inspect pi-proxy`. With a model_url
+# that needs no key the file is empty, so no key lingers in pi-proxy.
 write_proxy_env() {
   local old_umask tmp
   mkdir -p "$cfg/private"
@@ -527,17 +550,7 @@ write_proxy_env() {
   umask 077
   tmp=$(mktemp "${proxy_env}.XXXXXX")
   umask "$old_umask"
-  grep '^OPENROUTER_API_KEY=' "$env_file" | tail -n 1 | tr -d '\r' > "$tmp" || true
-  if ! grep -q '^OPENROUTER_API_KEY=.' "$tmp"; then
-    rm -f "$tmp"
-    echo "run.sh: OPENROUTER_API_KEY is empty" >&2
-    exit 1
-  fi
-  if grep -q '^OPENROUTER_API_KEY=sk-or-v1-placeholder[[:space:]]*$' "$tmp"; then
-    rm -f "$tmp"
-    echo "run.sh: OPENROUTER_API_KEY is still the placeholder" >&2
-    exit 1
-  fi
+  if [ -n "$model_key" ]; then write_model_key "$tmp"; fi
   if [ -f "$proxy_env" ] && cmp -s "$tmp" "$proxy_env"; then
     rm -f "$tmp"
   else
@@ -558,17 +571,7 @@ write_egress_env() {
   umask 077
   tmp=$(mktemp "${egress_env}.XXXXXX")
   umask "$old_umask"
-  grep '^OPENROUTER_API_KEY=' "$env_file" | tail -n 1 | tr -d '\r' > "$tmp" || true
-  if ! grep -q '^OPENROUTER_API_KEY=.' "$tmp"; then
-    rm -f "$tmp"
-    echo "run.sh: OPENROUTER_API_KEY is empty" >&2
-    exit 1
-  fi
-  if grep -q '^OPENROUTER_API_KEY=sk-or-v1-placeholder[[:space:]]*$' "$tmp"; then
-    rm -f "$tmp"
-    echo "run.sh: OPENROUTER_API_KEY is still the placeholder" >&2
-    exit 1
-  fi
+  write_model_key "$tmp"
   if [ -s "$cfg/pi.env" ]; then cat "$cfg/pi.env" >> "$tmp"; fi
   if [ -f "$egress_env" ] && cmp -s "$tmp" "$egress_env"; then
     rm -f "$tmp"
@@ -1065,7 +1068,7 @@ if [ "$1" = check ]; then
   esac
   read -r -d '' script <<'EOF' || true
 s=0
-mode=${2:-standard} token=${3:-true} tunnel=${4:-} rule=${5:-any}
+mode=${2:-standard} token=${3:-true} tunnel=${4:-} rule=${5:-any} url=${6:-openrouter}
 echo "== egress"
 echo "profile $mode: tunnel ${tunnel:-none}, model_url $rule, token $token"
 # Ask pi-proxy itself, so check reports the profile it enforces.
@@ -1089,12 +1092,12 @@ if [ -f /root/.pi/agent/settings.json ]; then
 else
   echo "WARN: settings.json is not mounted"
 fi
-if [ "$rule" = private ]; then echo "== OpenRouter ($mode: pi-proxy sends it to the local upstream only)"
-else echo "== OpenRouter"; fi
+if [ "$url" = openrouter ]; then echo "== OpenRouter"
+else echo "== OpenRouter (pi-proxy sends it to model_url $url)"; fi
 if r=$(curl -fsS -m 20 --cacert /etc/pi-proxy-ca/ca.pem https://openrouter.ai/api/v1/key); then
   printf '%s\n' "$r" | jq '.data | {label: .label, limit: .limit, remaining: .limit_remaining, usage: .usage}' || s=1
   limit=$(printf '%s\n' "$r" | jq -r '.data.limit // "null"' 2>/dev/null || echo null)
-  if [ "$limit" = null ] && [ "$rule" != private ]; then echo "WARN: the OpenRouter key has no credit limit"; fi
+  if [ "$limit" = null ] && [ "$url" = openrouter ]; then echo "WARN: the OpenRouter key has no credit limit"; fi
 else
   echo "FAIL: OpenRouter. See: run.sh proxy"
   s=1
@@ -1170,7 +1173,7 @@ EOF
   script="$script"$'\n'"$(enforcer_check_script)"
   # The lock's own checks (capabilities, DNS) end the script with exit $s.
   script="$script"$'\n'"$(pi_lock_check_script)"
-  set -- bash -c "$script" check "$check_repo" "$egress_mode" "$egress_token" "$egress_tunnel" "$egress_model_rule"
+  set -- bash -c "$script" check "$check_repo" "$egress_mode" "$egress_token" "$egress_tunnel" "$egress_model_rule" "$model_url"
   args+=(-w /tmp)
 elif [ -n "$fleet_state" ]; then
   args+=(-v "$fleet_state:$fleet_state" -e "FLEET_STATE=$fleet_state" -w /work)

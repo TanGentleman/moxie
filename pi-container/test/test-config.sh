@@ -15,6 +15,11 @@ eq "min env" "$(pi_config_pick '' min full)" "env beats default"
 eq "full default" "$(pi_config_pick '' '' full)" "default last"
 eq "full standard openrouter" "$pi_config_default_image $pi_config_default_egress $pi_config_default_model_url" "built-in defaults"
 
+eq OPENROUTER_API_KEY "$(pi_model_key_name openrouter)" "openrouter needs its key"
+for u in http://gateway:8090 http://192.168.64.1:8090 http://models.example:80; do
+  eq "" "$(pi_model_key_name "$u")" "model_url $u needs no key"
+done
+
 rc 0 "standard with openrouter" pi_config_combo_check standard any openrouter
 rc 0 "standard with a public model_url" pi_config_combo_check standard any http://models.example:80
 rc 0 "offline with gateway" pi_config_combo_check offline private http://gateway:8090

@@ -1,8 +1,8 @@
 # Pi in an Apple container
 
-Run [Pi](https://pi.dev) on OpenRouter in an Apple [`container`](https://github.com/apple/container) VM. In normal mode Pi has no internet route; `pi-proxy` is the only way out.
+Run [Pi](https://pi.dev) on OpenRouter, or on a model server on the Mac, in an Apple [`container`](https://github.com/apple/container) VM. In normal mode Pi has no internet route; `pi-proxy` is the only way out.
 
-`pi-proxy` tunnels GitHub, adds your OpenRouter key, and refuses everything else. Pi shares only a host-only `pi-locked` network with it, and the egress lock inside Pi's VM lets it send only to the proxy ([network boundary](../README.md#network-boundary)). The default profile uses one proxy for every instance; a non-default `PI_CONFIG_DIR` is a separate profile with its own proxy, network, and subnet.
+`pi-proxy` tunnels GitHub, adds your OpenRouter key (or sends model calls to the local `model_url`, with no key), and refuses everything else. Pi shares only a host-only `pi-locked` network with it, and the egress lock inside Pi's VM lets it send only to the proxy ([network boundary](../README.md#network-boundary)). The default profile uses one proxy for every instance; a non-default `PI_CONFIG_DIR` is a separate profile with its own proxy, network, and subnet.
 
 Three settings decide a run: the image (`min`, `full`, `zig`), the egress profile (`standard`, `offline`) and the model URL (`openrouter` or a local `http://HOST:PORT`). Set them with `PI_IMAGE`, `PI_EGRESS` and `PI_MODEL_URL`, or per run with `--image`, `--egress` and `--model-url`; see [Configuration](docs/configuration.md#run-settings). Images are aarch64-only and fail early on other architectures.
 
@@ -24,6 +24,7 @@ cd tan-toolchains/pi-container
 
 mkdir -p ~/.pic/config
 cat > ~/.pic/config/env <<'EOF'
+# Needed only for model_url openrouter (the default); leave empty for a local model.
 OPENROUTER_API_KEY=
 
 # Optional: GitHub and commit identity. The min image and offline egress do not use the token.

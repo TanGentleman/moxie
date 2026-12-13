@@ -13,7 +13,8 @@ resolves it. Run everything from the repo root, with `S=spikes/local-model`.
 
 - [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`) and Apple
   `container` (`container system start`); see the [root README's Setup](../../README.md#setup).
-- `pi-container/run.sh check` passes. The eval uses the `min` image:
+- `pi-container/run.sh --model-url http://gateway:8090 check` passes once
+  the model serves (section 3); no OpenRouter key is needed. The eval uses the `min` image:
   `pi-container/build.sh min` builds it if missing.
 
 ## 1. Install
@@ -74,7 +75,9 @@ pi-container/run.sh --egress offline --model-url http://gateway:8090 pi -p "list
 
 Pi still asks for its configured model name; the gateway answers with the
 served model. For a shortcut, use the `opic` alias in
-[docs/playbooks.md](../../docs/playbooks.md).
+[docs/playbooks.md](../../docs/playbooks.md). Without `--egress offline`, Pi
+also reaches GitHub, and the env file still needs no OpenRouter key
+([playbook 4](../../docs/playbooks.md#4-github-with-a-local-model-no-cloud-key)).
 
 ## 4. Evals
 

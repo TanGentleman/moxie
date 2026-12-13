@@ -1470,6 +1470,55 @@ case_offline_check() {
   [ "$(s)" != 0 ] && pass || fail "offline check exits nonzero on failures"
 }
 
+# A local model_url needs no OpenRouter key, under standard egress too.
+case_local_model_no_key() {
+  offline_world localnokey
+  printf 'GITHUB_TOKEN=ghp_test\nGIT_AUTHOR_NAME=Test\nGIT_AUTHOR_EMAIL=test@example.com\n' > "$cfg/env"
+  case_env=""
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 1 "openrouter without a key is refused"
+  contains "set OPENROUTER_API_KEY in $cfg/env, or send model calls to a model server on this Mac with --model-url http://gateway:8090" "$(e)" "missing key names the local route"
+  log_lacks "CALL run" "missing key starts nothing"
+  : > "$logfile"
+  case_env="PI_MODEL_URL=http://gateway:8090"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 0 "local model_url runs with no OpenRouter key"
+  contains 'egress=standard model_url=http://gateway:8090' "$(e)" "keyless run announces the local route"
+  [ -f "$cfg/private/proxy.env" ] && [ ! -s "$cfg/private/proxy.env" ] && pass || fail "keyless proxy.env is not an empty file"
+  eq 600 "$(stat -Lc %a "$cfg/private/proxy.env" 2>/dev/null || stat -Lf %Lp "$cfg/private/proxy.env")" "keyless proxy.env is mode 600"
+  log_has "OPENROUTER_API_KEY=sk-or-v1-placeholder" "keyless Pi gets the placeholder key"
+  contains "GITHUB_TOKEN=ghp_test" "$(cat "$cfg/pi.env")" "keyless standard run keeps the GitHub token"
+  (cd "$t/project" && pi "$run_sh" config)
+  contains 'models   model_url only; no cloud key' "$(o)" "config says the route needs no key"
+  # A key left in the env file does not reach pi-proxy on the local route.
+  printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' >> "$cfg/env"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --model-url openrouter pi)
+  expect_status 0 "openrouter run with the key"
+  contains "OPENROUTER_API_KEY=sk-or-v1-real" "$(cat "$cfg/private/proxy.env")" "openrouter proxy.env has the key"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 0 "back to the local route"
+  [ ! -s "$cfg/private/proxy.env" ] && pass || fail "the key lingered in proxy.env on the local route"
+  log_has "delete --force pi-proxy" "dropping the key recreates the proxy"
+  # check on the local route: no credit warning, header names model_url.
+  sed -i.bak '/^OPENROUTER_API_KEY=/d' "$cfg/env" && rm -f "$cfg/env.bak"
+  fake_vm_curl "$t/vmbin"
+  printf 'standard\n' > "$t/vmbin/egress"
+  mkdir -p "$t/disk"
+  : > "$logfile"
+  (
+    cd "$t/project" || exit 1
+    export FAKE_CONTAINER_EXEC="$t/disk" FAKE_CONTAINER_PATH="$t/vmbin"
+    pi "$run_sh" check
+  )
+  log_has "check '' standard true" "check passes the standard profile"
+  contains '== OpenRouter (pi-proxy sends it to model_url http://gateway:8090)' "$(o)" "check names the local route"
+  contains '"label": "local"' "$(o)" "check reaches the local upstream"
+  not_contains 'no credit limit' "$(o)" "local check does not warn about OpenRouter credit"
+  contains 'Pi has the placeholder' "$(o)" "local check sees the placeholder"
+}
+
 # ------------------------------------------------------------------- drivers
 # ---------------------------------------------------------------- ~/.pic
 case_pic_home() {
@@ -1634,7 +1683,7 @@ for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_c
          case_netlock_modes case_netlock_capability case_proxy_running_no_addr case_model_url \
          case_config_command case_images_command \
          case_min case_enforcer_check_script case_offline_run case_offline_refusals case_offline_check \
-         case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
+         case_local_model_no_key case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
   "$c"
 done
 

@@ -14,7 +14,9 @@ spikes/local-model/eval.sh [TASK.json ...]       # small tasks for Pi, checked o
 ```
 
 `--containers` also listens on the Apple container network's host address,
-so Pi can use it: `pi-container/run.sh --egress offline --model-url http://gateway:8090`.
+so Pi can use it: `pi-container/run.sh --model-url http://gateway:8090` (GitHub
+and the local model, no OpenRouter key needed), or add `--egress offline` for
+the local model alone.
 Guide: [GUIDE.md](GUIDE.md).
 
 Needs [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
