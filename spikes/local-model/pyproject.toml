@@ -23,6 +23,9 @@ dependencies = [
 ]
 
 [tool.uv]
+# The oldest uv this lock was made and tested with; uv refuses to run older.
+# Keep it in step with the root README's Setup table.
+required-version = ">=0.10.4"
 package = false
 environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
 

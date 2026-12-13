@@ -20,7 +20,7 @@ is no Homebrew, Node, Zig or Go to install for normal use.
 | Apple [`container`](https://github.com/apple/container/releases) | every VM | the signed `.pkg` below, once per Mac (admin); `container system start` in each account |
 | `jq` | `run.sh`, `clear.sh`, tests | nothing: macOS 26 has `/usr/bin/jq` |
 | [Tailscale](https://tailscale.com/download/macos) | fleet only | the app ([fleet step 5](fleet/docs/macos.md#5-tailscale)) |
-| [uv](https://docs.astral.sh/uv/) | `spikes/local-model` only | `curl -LsSf https://astral.sh/uv/install.sh \| sh` (per account, no admin) |
+| [uv](https://docs.astral.sh/uv/) 0.10.4 or later | `spikes/local-model` only | `curl -LsSf https://astral.sh/uv/install.sh \| sh` (per account, no admin); `uv self update` for an older one |
 | Zig at the `ZIG_VERSION` pin (0.17.0); Go optional | `mac-e2e.sh ci` only, when changing the repo | [ziglang.org/download](https://ziglang.org/download/), [go.dev/dl](https://go.dev/dl/) |
 
 ```sh
