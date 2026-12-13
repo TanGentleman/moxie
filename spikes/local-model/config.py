@@ -219,9 +219,12 @@ def selected(models_dir, name):
         m = read_json(os.path.join(models_dir, n + ".json"))
         if isinstance(m, dict) and m.get("default") is True:
             defaults.append(n)
-    if len(defaults) != 1:
-        raise ConfigError(f"{len(names)} models in {models_dir} and {len(defaults)} marked "
-                          f'"default": true; mark one, or pick one with LOCAL_MODEL=<name>')
+    if len(defaults) > 1:
+        raise ConfigError(f'{", ".join(n + ".json" for n in defaults)} all say "default": true; '
+                          f'set it in one model file, or pick one with LOCAL_MODEL=<name>')
+    if not defaults:
+        raise ConfigError(f"{len(names)} models in {models_dir} and none says "
+                          f'"default": true; set it in one, or pick one with LOCAL_MODEL=<name>')
     return defaults[0]
 
 

@@ -603,12 +603,12 @@ class Config(unittest.TestCase):
         write(os.path.join(models, "a.json"), "{}")
         self.assertEqual(config.selected(models, ""), "a")
         write(os.path.join(models, "b.json"), "{}")
-        with self.assertRaisesRegex(config.ConfigError, '2 models.*0 marked "default": true.*LOCAL_MODEL=<name>'):
+        with self.assertRaisesRegex(config.ConfigError, '2 models.*none says "default": true.*LOCAL_MODEL=<name>'):
             config.selected(models, "")
         write(os.path.join(models, "b.json"), '{"default": true}')
         self.assertEqual(config.selected(models, ""), "b")
         write(os.path.join(models, "a.json"), '{"default": true}')
-        with self.assertRaisesRegex(config.ConfigError, "2 marked"):
+        with self.assertRaisesRegex(config.ConfigError, r'a\.json, b\.json all say "default": true'):
             config.selected(models, "")
         write(os.path.join(models, "a.json"), '{"default": "yes"}')  # only true counts
         self.assertEqual(config.selected(models, ""), "b")
