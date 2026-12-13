@@ -5,7 +5,8 @@
 #
 # Checks Tailscale (logged in as a user, not a tagged device, HTTPS
 # certificates on), the node's config (run.sh config: PI_IMAGE, PI_EGRESS and
-# PI_MODEL_URL from this shell, else the defaults; every turn uses it), the
+# PI_MODEL_URL from this shell, else $PIC_HOME/machine.env, else the defaults;
+# every turn uses it), the
 # container system, that image (with Pi and the egress lock, as run.sh
 # requires for a turn), the env file (mode 600 or 400 when it exists; needed,
 # with a real OpenRouter key, only when model_url is openrouter), that this
@@ -40,6 +41,7 @@ legacy=$(pi_legacy_message "${PI_BACKUP_DIR:-}")
 cfg="${PI_CONFIG_DIR:-$(pi_default_config_dir)}"
 env_file="${PI_ENV_FILE:-$cfg/env}"
 env_show=$(pi_show "$env_file")
+machine_show=$(pi_show "$(pi_pic_home)/machine.env")
 cli="${CONTAINER_CLI:-container}"
 fleetd="${FLEETD:-$root/fleet/bin/fleetd}"
 port="${FLEET_PORT:-7433}"
@@ -128,7 +130,7 @@ fi
 key=$(pi_model_key_name "$model_url")
 env_ok=1
 if [ ! -e "$env_file" ] && [ ! -L "$env_file" ]; then
-  if [ -n "$key" ]; then no "set $key in $env_show (mode 600), or export PI_MODEL_URL=http://gateway:8090 for a model server on this Mac"
+  if [ -n "$key" ]; then no "set $key in $env_show (mode 600), or PI_MODEL_URL=http://gateway:8090 in $machine_show for a model server on this Mac"
   else ok "no env file at $env_show: model_url $model_url needs no cloud key"; fi
 elif [ ! -r "$env_file" ]; then
   no "cannot read $env_show"; env_ok=0
@@ -140,7 +142,7 @@ else
   if [ -z "$key" ]; then ok "model_url $model_url needs no cloud key"
   elif grep -q "^$key=." "$env_file" && ! grep -q "^$key=$placeholder[[:space:]]*\$" "$env_file"; then
     ok "$key is in $env_show, for the proxy"
-  else no "set $key in $env_show, or export PI_MODEL_URL=http://gateway:8090 for a model server on this Mac"; fi
+  else no "set $key in $env_show, or PI_MODEL_URL=http://gateway:8090 in $machine_show for a model server on this Mac"; fi
 fi
 if [ "$env_ok" = 1 ]; then
   gh_token=$(pi_env_value "$env_file" GITHUB_TOKEN)

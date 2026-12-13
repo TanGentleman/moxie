@@ -118,7 +118,7 @@ contains "model_url http://gateway:8090 needs no cloud key" "$(out)" "local mode
 contains "GITHUB_TOKEN is in \$HOME/.pic/config/env" "$(out)" "local model_url keeps the GitHub token"
 contains "repo sessions clone from GitHub and push to fleet/<sid>" "$(out)" "with a token, repo sessions push"
 reset; printf 'GITHUB_TOKEN=github_pat_test\n' > "$cfg/env"; serve --check
-refuses "no key for openrouter" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env, or export PI_MODEL_URL=http://gateway:8090"
+refuses "no key for openrouter" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env, or PI_MODEL_URL=http://gateway:8090 in \$HOME/.pic/machine.env for a model server on this Mac"
 reset; printf 'OPENROUTER_API_KEY=sk-or-v1-placeholder\nGITHUB_TOKEN=x\n' > "$cfg/env"; serve --check
 refuses "placeholder key" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env"
 reset; printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' > "$cfg/env"; serve --check
@@ -142,11 +142,20 @@ refuses "env file mode 644" "\$HOME/.pic/config/env must be mode 600"
 reset; chmod 400 "$cfg/env"; serve --check
 eq 0 "$(st)" "env file mode 400 passes: $(out)"
 reset; rm "$cfg/env"; serve --check
-refuses "no env file with openrouter" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env (mode 600), or export PI_MODEL_URL=http://gateway:8090"
+refuses "no env file with openrouter" "set OPENROUTER_API_KEY in \$HOME/.pic/config/env (mode 600), or PI_MODEL_URL=http://gateway:8090 in \$HOME/.pic/machine.env for a model server on this Mac"
 reset; rm "$cfg/env"; extra="PI_MODEL_URL=http://gateway:8090"; serve --check; extra=""
 eq 0 "$(st)" "no env file with a local model_url passes: $(out)"
 contains "ok    no env file at \$HOME/.pic/config/env: model_url http://gateway:8090 needs no cloud key" "$(out)" "a missing env file is named"
 contains "no GITHUB_TOKEN in \$HOME/.pic/config/env: turns get none" "$(out)" "no env file: turns get no token"
+# machine.env sets the node's config when the shell does not; only its owner may write it.
+reset; rm "$cfg/env"; printf '# pic machine v1\nPI_MODEL_URL=http://gateway:8090\n' > "$home/.pic/machine.env"
+chmod 644 "$home/.pic/machine.env"; serve --check
+eq 0 "$(st)" "machine.env's model_url needs no env file: $(out)"
+contains "model_url http://gateway:8090" "$(out)" "the config comes from machine.env"
+chmod g+w "$home/.pic/machine.env"; serve --check
+eq 2 "$(st)" "run.sh refuses a group-writable machine.env before serve"
+contains 'run.sh: $HOME/.pic/machine.env is mode 664, so group or others can change where Pi sends prompts; run: chmod go-w $HOME/.pic/machine.env' "$(out)" "the machine.env refusal gives the fix"
+rm "$home/.pic/machine.env"
 reset; extra="OPENROUTER_API_KEY=sk-or-v1-real"; serve --check; extra=""
 refuses "real key in the shell" "OPENROUTER_API_KEY is set in this shell"
 reset; extra="FLEETD=$tmp/missing"; serve --check; extra=""
