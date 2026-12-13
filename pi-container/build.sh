@@ -35,7 +35,8 @@ Other packs (run.sh --manual --image PACK):
   all     build every pack
   stale   rebuild each built pack whose sources (Dockerfile, enforcer,
           zigpeek) changed since it was built, or that records no source
-          hash; run.sh refuses both
+          hash; run.sh refuses both. Any file in enforcer/ or zigpeek/
+          counts, docs and tests included
   fleet   not an image: cross-compile fleetd for macOS arm64 into
           fleet/bin/fleetd, inside a pinned Go image
 

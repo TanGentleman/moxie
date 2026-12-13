@@ -25,6 +25,7 @@ eq "/repo/build.sh min" "$(pi_pack_build_hint min /repo)" "build hint names the 
 rc 0 "build help needs no container" env CONTAINER_CLI=missing-container bash "$root/build.sh" --help
 help=$(CONTAINER_CLI=missing-container bash "$root/build.sh" --help)
 contains "changed since it was built, or that records no source" "$help" "stale help covers an image with no hash"
+contains "docs and tests included" "$help" "stale help says what counts as a source"
 rc 2 "unknown pack rejected" env CONTAINER_CLI=true bash "$root/build.sh" nope
 rc 2 "the removed agent pack is rejected" env CONTAINER_CLI=true bash "$root/build.sh" agent
 rc 2 "build.sh needs a pack" env CONTAINER_CLI=true bash "$root/build.sh"
@@ -144,6 +145,13 @@ h1=$(pi_pack_source_hash full "$src")
 eq "$m0" "$(pi_pack_source_hash min "$src")" "min ignores enforcer"
 mv "$src/enforcer/src/main.zig" "$src/enforcer/src/other.zig"
 [ "$h1" != "$(pi_pack_source_hash full "$src")" ] && pass || fail "a rename does not change the hash"
+# Coarse by design (docs/configuration.md): any file in enforcer/ counts, a
+# doc included, whether Git tracks it or not; files beside the Dockerfile do not.
+h2=$(pi_pack_source_hash full "$src")
+printf 'docs\n' > "$src/enforcer/README.md"
+[ "$h2" != "$(pi_pack_source_hash full "$src")" ] && pass || fail "a doc in enforcer/ does not change full's hash"
+printf 'notes\n' > "$src/pi-container/README.md"
+eq "$m0" "$(pi_pack_source_hash min "$src")" "files beside the Dockerfile do not count"
 printf '# a comment\n' >> "$src/pi-container/Dockerfile"
 [ "$m0" != "$(pi_pack_source_hash min "$src")" ] && pass || fail "a Dockerfile edit does not change min's hash"
 rc 1 "no hash without the sources" pi_pack_source_hash min "$src/nowhere"

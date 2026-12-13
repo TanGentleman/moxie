@@ -205,6 +205,14 @@ enforcer, and `zigpeek/` for `zig`, `tools` and `editor`. A pull that moves a
 pin, the Dockerfile or the enforcer source therefore changes the hash. A
 comment-only edit to the Dockerfile changes it too.
 
+The hash is deliberately coarse: it reads every file in those folders, as the
+Dockerfile's `COPY enforcer` and `COPY zigpeek` do, so it cannot miss a file
+the build reads. Only `.zig-cache`, `zig-out` and `.DS_Store` are left out;
+untracked and gitignored files count (`zigpeek/dist/`, say). So editing a
+README, test or fixture there, or leaving a stray file there, marks the image
+stale even when a rebuild would install the same tools, and two checkouts of
+one commit agree only if those folders hold the same files.
+
 Every command that runs the image (Pi, `check`, `--manual`, fleet turns)
 compares the label with the checkout and refuses with exit 2 when they
 differ (`stale`), or when the image records no hash (`nohash`: built before
@@ -216,8 +224,8 @@ No run builds an image; the refusal names the command:
 ```
 
 `PI_ALLOW_STALE_IMAGE=1` runs a `stale` or `nohash` image as it is, for a
-Mac that cannot rebuild now. Fleet turns never get it, so `pic serve --check`
-fails on either.
+Mac that cannot rebuild now, or after an edit that changes nothing the image
+holds. Fleet turns never get it, so `pic serve --check` fails on either.
 
 | Pack | Tag | Contents | Capabilities |
 | --- | --- | --- | --- |

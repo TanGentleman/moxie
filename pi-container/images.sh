@@ -55,7 +55,11 @@ pi_pack_sources() { # pack
 # .zig-cache, zig-out or .DS_Store): each file's path and contents. build.sh
 # records it in the image's pi-container.source-hash label; run.sh refuses an
 # image whose label differs, so a pull that moves a pin or the enforcer cannot
-# run on an old image. Needs pi_sha256 (names.sh).
+# run on an old image. Deliberately coarse: every file below the pack's
+# sources counts, tracked or not (the Dockerfile COPYs enforcer/ and zigpeek/
+# whole), so it cannot miss a file the build reads; the cost is that a README,
+# test, fixture or stray file edited there also marks the image stale.
+# PI_ALLOW_STALE_IMAGE=1 runs it anyway. Needs pi_sha256 (names.sh).
 pi_pack_source_hash() { # pack, repo root
   local src sums
   src=$(pi_pack_sources "$1") || return 1
