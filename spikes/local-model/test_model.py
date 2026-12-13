@@ -448,15 +448,19 @@ class CLI(unittest.TestCase):
     def test_install_refuses_other_platforms(self):
         self.assertIn("needs Darwin/arm64", self.fails("install"))
 
-    def fake_install_tools(self, hf_fails=False, lock_stale=False):
+    def fake_install_tools(self, hf_fails=False, lock="ok", version="uv 0.11.32 (aarch64-apple-darwin)"):
         """uname says Darwin/arm64; uv and the venv's hf record their arguments.
-        lock_stale: `uv lock --check` fails, as after a pin changes."""
+        lock: "stale" makes `uv lock --check` fail as after a pin changes,
+        "offline" as without a network; version is what `uv --version` prints."""
         bin_dir = os.path.join(self.dir, "install-bin")
         write(os.path.join(bin_dir, "uname"),
               '#!/bin/sh\ncase $1 in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 1 ;; esac\n', 0o755)
+        check = {"ok": "", "stale": "echo 'error: The lockfile at `uv.lock` needs to be updated, but `--check` "
+                                     "was provided.' >&2; exit 1",
+                 "offline": "echo 'error: Failed to fetch: `https://pypi.org/simple/omlx/`' >&2; exit 2"}[lock]
         write(os.path.join(bin_dir, "uv"),
               f'#!/bin/sh\necho "$PWD $*" >> "$LOCAL_MODEL_HOME/uv.calls"\n'
-              + ('if [ "$*" = "lock --check" ]; then exit 1; fi\n' if lock_stale else ''), 0o755)
+              f'case $* in --version) echo "{version}" ;; "lock --check") {check or ":"} ;; esac\n', 0o755)
         write(os.path.join(self.home, "venv", "bin", "hf"), f"""#!{sys.executable}
 import json, os, sys
 a = sys.argv[1:]
@@ -490,7 +494,7 @@ sys.exit({1 if hf_fails else 0})
         with open(os.path.join(d, ".complete")) as f:
             self.assertEqual(f.read().strip(), w["revision"])
         with open(os.path.join(self.home, "uv.calls")) as f:
-            self.assertEqual(f.read().splitlines(), [f"{HERE} lock --check", f"{HERE} sync --locked"] * 2)
+            self.assertEqual(f.read().splitlines()[1:3], [f"{HERE} lock --check", f"{HERE} sync --locked"])
         os.remove(os.path.join(self.home, "hf.argv"))
         code, out = self.answered("y", "install")
         self.assertEqual(code, 0, out)
@@ -498,13 +502,49 @@ sys.exit({1 if hf_fails else 0})
         self.assertFalse(os.path.exists(os.path.join(self.home, "hf.argv")))
 
     def test_install_resolves_a_stale_lock_once(self):
-        self.fake_install_tools(lock_stale=True)
+        self.fake_install_tools(lock="stale")
         code, out = self.answered("y", "install")
         self.assertEqual(code, 0, out)
         self.assertIn("uv.lock does not match pyproject.toml", out)
         with open(os.path.join(self.home, "uv.calls")) as f:
-            self.assertEqual(f.read().splitlines(),
-                             [f"{HERE} lock --check", f"{HERE} lock", f"{HERE} sync --locked"])
+            self.assertEqual(f.read().splitlines()[1:], [f"{HERE} lock --check", f"{HERE} lock", f"{HERE} sync --locked"])
+
+    def test_install_says_why_uv_lock_check_failed(self):
+        self.fake_install_tools(lock="offline")
+        err = self.fails("install")
+        self.assertIn("Failed to fetch", err)
+        self.assertIn("uv lock --check failed (exit 2), and not for a stale uv.lock", err)
+        self.assertNotIn("does not match", err)
+        with open(os.path.join(self.home, "uv.calls")) as f:
+            self.assertEqual(f.read().splitlines(), [f"{os.getcwd()} --version", f"{HERE} lock --check"])
+
+    def test_install_needs_uv_from_pyproject(self):
+        """The minimum is pyproject.toml's required-version, checked before uv
+        refuses it in a way that reads like a stale uv.lock."""
+        with open(os.path.join(HERE, "pyproject.toml")) as f:
+            want = next(l.split('">=')[1].rstrip('"\n') for l in f if l.startswith("required-version"))
+        major, minor, patch = (int(x) for x in want.split("."))
+        older = f"{major}.{minor}.{patch - 1}" if patch else f"{major}.{minor - 1}.99"
+        for version, ok in ((f"uv {older} (61ed2a236 2025-11-04)", False), (f"uv {major}.{minor - 1}.99", False),
+                            (f"uv {want}", True),
+                            (f"uv {major}.{minor + 1}.0", True), (f"uv {major}.{minor}.{patch + 10}", True),
+                            (f"uv {major + 1}.0.0 (x)", True), ("uv-wrapper", None), ("", None)):
+            with self.subTest(version=version):
+                self.fake_install_tools(version=version)
+                code, out = self.answered("n", "install")
+                if ok:
+                    self.assertEqual(code, 0, out)
+                elif ok is False:
+                    self.assertNotEqual(code, 0, out)
+                    self.assertIn(f"uv {version.split()[1]} is older than {want} (required-version in pyproject.toml). "
+                                  "Update it: uv self update, for a uv from its installer", out)
+                else:
+                    self.assertNotEqual(code, 0, out)
+                    self.assertIn("cannot read the version of", out)
+                if not ok:
+                    with open(os.path.join(self.home, "uv.calls")) as f:
+                        self.assertEqual([l.split()[-1] for l in f], ["--version"])  # no lock or sync
+                os.remove(os.path.join(self.home, "uv.calls"))
 
     def test_install_failed_download_is_not_complete(self):
         self.fake_install_tools(hf_fails=True)
@@ -521,7 +561,8 @@ sys.exit({1 if hf_fails else 0})
         write(os.path.join(self.home, ".local-model-spike"), "")
         self.wait_up(self.serve())
         self.assertIn("a server is running on", self.fails("install"))
-        self.assertFalse(os.path.exists(os.path.join(self.home, "uv.calls")))
+        with open(os.path.join(self.home, "uv.calls")) as f:
+            self.assertEqual({l.split()[-1] for l in f}, {"--version"})  # no lock or sync
 
     def test_uninstall_refuses_foreign_homes(self):
         os.remove(os.path.join(self.home, ".local-model-spike"))

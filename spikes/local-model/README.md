@@ -23,7 +23,7 @@ Guide: [GUIDE.md](GUIDE.md); to add a model, or to use weights that are
 already on the Mac, see [section 5](GUIDE.md#5-add-another-model).
 
 Needs [uv](https://docs.astral.sh/uv/) 0.10.4 or later (`curl -LsSf https://astral.sh/uv/install.sh | sh`;
-`required-version` in `pyproject.toml` makes an older uv refuse);
+`model install` refuses an older uv, per `required-version` in `pyproject.toml`);
 `jq` ships with macOS 26. uv installs Python 3.12 itself. Everything goes in
 `~/.local/share/local-model` (`LOCAL_MODEL_HOME`): Python, uv cache, venv,
 Hugging Face cache, weights (`models/<name>/`), logs, evals, and the backend's

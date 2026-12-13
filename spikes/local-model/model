@@ -35,12 +35,34 @@ not_serving() { # what; dies while the gateway or anything on the backend port a
     die "something answers on 127.0.0.1:$backend_port (LOCAL_MODEL_BACKEND_PORT); stop it, then $1"
 }
 need_jq() { command -v jq >/dev/null || die "needs jq"; }
+version_lt() { # a b; true when dotted version a is older than b
+  local IFS=. i x y a b
+  read -ra a <<<"$1"; read -ra b <<<"$2"
+  for i in 0 1 2 3; do
+    x=$((10#${a[i]:-0})) y=$((10#${b[i]:-0}))
+    [ "$x" = "$y" ] || { [ "$x" -lt "$y" ]; return; }
+  done
+  return 1
+}
+# An older uv refuses pyproject.toml's required-version, and install read
+# that refusal as a stale uv.lock; say which uv is here and which it needs.
+need_uv() {
+  local want have
+  command -v uv >/dev/null || die "needs uv: https://docs.astral.sh/uv/getting-started/installation/"
+  want=$(sed -n 's/^required-version = ">=\([0-9][0-9.]*\)"$/\1/p' "$spike_dir/pyproject.toml")
+  [ -n "$want" ] || die "no required-version = \">=X.Y.Z\" in $spike_dir/pyproject.toml"
+  have=$(uv --version 2>/dev/null | sed -n '1s/^uv \([0-9][0-9.]*\).*/\1/p') || true
+  [ -n "$have" ] || die "cannot read the version of $(command -v uv) (uv --version)"
+  if version_lt "$have" "$want"; then
+    die "uv $have is older than $want (required-version in pyproject.toml). Update it: uv self update, for a uv from its installer; else with the tool that installed it, or reinstall: https://docs.astral.sh/uv/getting-started/installation/"
+  fi
+}
 
 cmd_install() {
   [ $# = 0 ] || usage
   need_jq
-  command -v uv >/dev/null || die "needs uv: https://docs.astral.sh/uv/getting-started/installation/"
-  local info plat name dir repo rev free p cmd
+  need_uv
+  local info plat name dir repo rev free p cmd out rc
   info=$(model_info) || exit 1
   plat=$(jq -r .platform <<<"$info")
   [ "$(uname -s)/$(uname -m)" = "$plat" ] || die "backend $(jq -r .backend <<<"$info") needs $plat"
@@ -53,9 +75,14 @@ cmd_install() {
   echo "== 1/2 Python env (uv sync --locked into $venv)"
   # uv.lock pins every package, oMLX's release wheel included, by hash. After
   # a pin changes in pyproject.toml, it is resolved again once, here.
-  if ! (cd "$spike_dir" && uv lock --check >/dev/null 2>&1); then
-    echo "uv.lock does not match pyproject.toml; resolving it again (uv lock)"
-    (cd "$spike_dir" && uv lock)
+  out=$(cd "$spike_dir" && uv lock --check 2>&1) && rc=0 || rc=$?
+  if [ "$rc" != 0 ]; then
+    case $out in
+      *"needs to be updated"*)
+        echo "uv.lock does not match pyproject.toml; resolving it again (uv lock)"
+        (cd "$spike_dir" && uv lock) ;;
+      *) printf '%s\n' "$out" >&2; die "uv lock --check failed (exit $rc), and not for a stale uv.lock; see uv's output above" ;;
+    esac
   fi
   (cd "$spike_dir" && uv sync --locked)
 

@@ -34,7 +34,12 @@ it runs it. The weights repo is public; a Hugging Face token only raises rate
 limits. Run `install` again to upgrade. It keeps the weights.
 
 If `pyproject.toml` no longer matches `uv.lock`, `install` runs `uv lock` once
-first. Commit the new `uv.lock`.
+first. Commit the new `uv.lock`. If `uv lock --check` fails for another
+reason, such as no network, `install` stops and shows uv's output.
+
+`install` first compares `uv --version` with `required-version` in
+`pyproject.toml`. If uv is older, it stops. Update uv with `uv self update`
+if uv came from its installer, else with the tool that installed it.
 
 ## 3. Serve
 
