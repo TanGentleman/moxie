@@ -43,6 +43,13 @@ class Fake(BaseHTTPRequestHandler):
         Fake.seen.append(body)
         Fake.auth = self.headers.get("Authorization")
         tools = bool(body.get("tools"))
+        if body.get("messages") == ["prefill400"]:  # the same refusal, before any reply has started
+            raw = json.dumps({"type": "error", "error": {"message": "prompt too large", "type": "invalid_request_error",
+                                                         "omlx_code": "prefill_memory_aborted"}}).encode()
+            self.send_response(400)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            return self.wfile.write(raw)
         self.send_response(200)
         if not body.get("stream"):
             msg = {"role": "assistant", "content": None if tools else "Hello there",
@@ -69,8 +76,14 @@ class Fake(BaseHTTPRequestHandler):
         def send(obj):
             self.wfile.write(b"data: " + json.dumps(obj).encode() + b"\n\n")
 
+        self.wfile.write(b": keep-alive\n\n")  # oMLX's other keepalive, an SSE comment
         send(keepalive(body["model"]))
         send(chunk({"role": "assistant"}))  # oMLX's first chunk carries only the role
+        if body.get("messages") == ["prefill"]:
+            send({"type": "error", "error": {"message": "prompt too large", "type": "invalid_request_error",
+                                             "omlx_code": "prefill_memory_exceeded"}})
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         if body.get("messages") == ["fail"]:
             send({"error": {"message": "boom", "type": "server_error"}})
             self.wfile.write(b"data: [DONE]\n\n")
@@ -171,7 +184,7 @@ class T(unittest.TestCase):
             with_choices = [c for c in chunks if c["choices"]]
             deltas = [c["choices"][0]["delta"] for c in with_choices]
             self.assertEqual(deltas[0], {"role": "assistant", "reasoning_content": "Need ", "reasoning": "Need "})
-            self.assertEqual(["role" in d for d in deltas].count(True), 1)  # keepalives dropped
+            self.assertEqual(["role" in d for d in deltas].count(True), 1)  # keepalives are not chunks
             self.assertTrue(all(c["model"] == "client/name" for c in chunks))
             self.assertEqual(with_choices[-1]["choices"][0]["finish_reason"], want)
             self.assertEqual(chunks[-1]["usage"], USAGE)
@@ -181,6 +194,26 @@ class T(unittest.TestCase):
             self.assertEqual(text, "" if calls else "Hello there")
             self.assertEqual([c["function"]["name"] for c in calls], ["get_weather"] if body else [])
             self.assertEqual(Fake.seen[-1]["stream_options"], {"include_usage": True})
+
+    def test_keepalives_reach_the_client_as_comments(self):
+        r = self.post("/v1/chat/completions", {"stream": True, "messages": []})
+        lines = [l for l in r.read().split(b"\n\n") if l]
+        # The comment, two empty-delta chunks, and the role-only chunk.
+        self.assertEqual(lines.count(b": keep-alive"), 4)
+        self.assertEqual(lines[0], b": keep-alive")  # before the first token, while the prompt is read
+
+    def test_memory_refusal_reads_as_too_long(self):
+        """Pi compacts on an error saying the prompt is too long, and stops on others."""
+        want = "Prompt is too long for the memory this Mac has left: prompt too large"
+        r = self.post("/v1/chat/completions", {"messages": ["prefill"]})
+        self.assertEqual((r.status, json.loads(r.read())["error"]["message"]), (400, want))
+        r = self.post("/v1/chat/completions", {"messages": ["prefill400"]})
+        self.assertEqual((r.status, json.loads(r.read())["error"]["message"]), (400, want))
+        r = self.post("/v1/chat/completions", {"stream": True, "messages": ["prefill"]})
+        errors = [json.loads(l[6:])["error"] for l in r if l.startswith(b"data: {") and b'"error"' in l]
+        self.assertEqual([e["message"] for e in errors], [want])
+        r = self.post("/v1/chat/completions", {"messages": ["fail"]})
+        self.assertEqual(json.loads(r.read())["error"]["message"], "out of memory")  # other errors as they are
 
     def test_usage_chunk_only_when_asked(self):
         r = self.post("/v1/chat/completions", {"stream": True, "messages": []})
@@ -218,6 +251,13 @@ class T(unittest.TestCase):
             self.assertEqual(r.status, code, p)
             if p.endswith("models"):
                 self.assertEqual(body["data"][0]["id"], "inkling-2-mini")
+                self.assertNotIn("context_length", body["data"][0])  # no limit given
+        self.handler.context = 65536
+        try:
+            c.request("GET", "/api/v1/models")
+            self.assertEqual(json.loads(c.getresponse().read())["data"][0]["context_length"], 65536)
+        finally:
+            self.handler.context = None
 
     def check(self, port):
         out = io.StringIO()

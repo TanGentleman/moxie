@@ -119,8 +119,17 @@ pic check you/your-repo           # tab 2: no FAIL lines; the OpenRouter line is
 cd ~/code/your-repo && pic
 ```
 
-`pic config` shows `model_url http://gateway:8090 env` and `models model_url
-only; no cloud key`. For fleet, `pic serve` in that shell uses it too. Adding
+`pic config` shows `model_url http://gateway:8090 env`, `models model_url
+only; no cloud key`, and the `context` Pi compacts below (65536 tokens, the
+model file's `context`). `serve` keeps the Mac awake while it runs. On a Mac
+with more memory, raise both sides together before `serve` and `pic`, e.g.
+on 128GB:
+
+```sh
+export LOCAL_MODEL_CONTEXT=262144 LOCAL_MODEL_REQUESTS=2 PI_MODEL_CONTEXT=262144
+```
+
+`pic check` fails when the model server takes fewer tokens than Pi expects. For fleet, `pic serve` in that shell uses it too. Adding
 `OPENROUTER_API_KEY` later lets one run use `pic --model-url openrouter`.
 
 ## 5. No GitHub token

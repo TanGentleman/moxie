@@ -30,6 +30,18 @@ binaries run on macOS and do not use its network.
   `require_env`, `proxy.env` and `serve.sh`), a `pi-proxy` route that MITMs
   that provider's host and adds its key, a Pi provider in `settings.json`, and
   `check` and E2E lines for it.
+- `PI_MODEL_CONTEXT` (65536) and the local model's `context`/`requests` are
+  sized from the model's KV layout, not measured. Measure prompt tokens and
+  peak memory over a long run (`requests.jsonl`, oMLX `server.log`) on 32GB
+  and 128GB Macs and adjust the defaults and README sizes.
+- The local model's `serve` does not restart a backend that dies; an
+  unattended run then fails every turn until someone restarts it.
+- `model install` re-downloads weights already on disk. An
+  `install --from DIR` that checks the files against the pinned revision
+  would let a fresh Mac use a copy it already has.
+- Nothing drives Pi unattended over many tasks (e.g. a queue of prompts run
+  one `pi -p` at a time against a `--clone` volume). Fleet runs one turn per
+  request; an overnight loop would sit on top of it or of `pic`.
 
 ## Enforcer
 

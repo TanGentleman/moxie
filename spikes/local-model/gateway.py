@@ -7,6 +7,11 @@ OpenRouter's reasoning.effort to reasoning_effort, and logs one JSON line per
 request (no prompt or reply text). The backend parses the model's markup into
 reasoning_content, content and tool_calls; replies pass through, with
 reasoning_content copied to reasoning for clients that read that name.
+While the backend works on a prompt it sends keepalives; they go on to the
+client as SSE comments, so pi-proxy's idle timeout never cuts a long prefill.
+/v1/models gives the backend's context limit as context_length. A prompt the
+backend's memory guard refuses is reported as too long, the error Pi compacts
+on.
 Each line carries Pi's session id (x-session-id, which Pi sends to OpenRouter)
 so overlapping runs can tell their requests apart. The backend's API key, if
 any, comes from $LOCAL_MODEL_BACKEND_KEY, not argv. Stdlib only."""
@@ -27,6 +32,15 @@ DROP = ("provider", "transforms", "models", "route", "usage", "plugins")
 # The backend's error types, for an error it can send only in a 200 body.
 ERROR_STATUS = {"invalid_request_error": 400, "authentication_error": 401,
                 "not_found_error": 404, "rate_limit_error": 429}
+MEMORY_CODES = {"prefill_memory_exceeded", "prefill_memory_aborted"}
+
+
+def memory_overflow(err):
+    """oMLX's memory guard refuses a prompt that fits the context limit but
+    not the memory left. Pi stops on that error but compacts on one that says
+    the prompt is too long, which is the fix here too."""
+    if isinstance(err, dict) and err.get("omlx_code") in MEMORY_CODES:
+        err["message"] = f"Prompt is too long for the memory this Mac has left: {err.get('message', '')}"
 
 
 def rewrite(body, model):
@@ -75,6 +89,7 @@ def backend_health(upstream):
 class Handler(BaseHTTPRequestHandler):
     upstream = ("127.0.0.1", 8091)
     model_name = None  # the backend's name for the model it serves
+    context = None  # the most prompt tokens the backend takes
     backend_key = ""
     log_file = None
 
@@ -102,8 +117,10 @@ class Handler(BaseHTTPRequestHandler):
             status = backend_health(self.upstream)
             self._json({"ok": 200, "loading": 503, "failed": 500}[status], {"status": status})
         elif path == "/v1/models":
-            self._json(200, {"object": "list", "data": [
-                {"id": self.model_name, "object": "model", "owned_by": "local"}]})
+            model = {"id": self.model_name, "object": "model", "owned_by": "local"}
+            if self.context:
+                model["context_length"] = self.context
+            self._json(200, {"object": "list", "data": [model]})
         elif path == "/v1/key":
             self._json(200, {"data": {"label": "local-" + self.model_name}})
         else:
@@ -138,6 +155,13 @@ class Handler(BaseHTTPRequestHandler):
         rec["status"] = resp.status
         if resp.status != 200:
             data = resp.read()
+            try:
+                err = json.loads(data)
+                if isinstance(err, dict) and isinstance(err.get("error"), dict) and err["error"].get("omlx_code") in MEMORY_CODES:
+                    memory_overflow(err["error"])
+                    data = json.dumps(err).encode()
+            except ValueError:
+                pass
             rec["error"] = data[:500].decode(errors="replace")
             self._record(rec)
             self.send_response(resp.status)
@@ -166,6 +190,7 @@ class Handler(BaseHTTPRequestHandler):
         if "error" in data:
             # Too late for the backend to set the status; set it here.
             err = data["error"]
+            memory_overflow(err)
             status = ERROR_STATUS.get(err.get("type") if isinstance(err, dict) else None, 500)
             rec.update(status=status, error=json.dumps(err)[:500])
             return self._json(status, data)
@@ -192,8 +217,15 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"data: " + json.dumps(obj).encode() + b"\n\n")
             self.wfile.flush()
 
+        def ping():  # an SSE comment: clients skip it, proxies see bytes
+            self.wfile.write(b": keep-alive\n\n")
+            self.wfile.flush()
+
         finish, usage, calls, sent_role = None, None, set(), False
         for line in resp:
+            if line.startswith(b":"):
+                ping()
+                continue
             if not line.startswith(b"data: "):
                 continue
             payload = line[6:].strip()
@@ -201,6 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                 break
             chunk = json.loads(payload)
             if "error" in chunk:
+                memory_overflow(chunk["error"])
                 rec["error"] = json.dumps(chunk["error"])[:500]
                 send(chunk)
                 continue
@@ -221,8 +254,9 @@ class Handler(BaseHTTPRequestHandler):
                 finish = choice.get("finish_reason") or finish
                 useful = useful or bool(reasoning or delta.get("content") or delta.get("tool_calls")
                                         or choice.get("finish_reason"))
-            # The backend's keepalives are empty deltas; clients need none of them.
+            # The backend's keepalives are empty deltas; pass each on as a comment.
             if not useful:
+                ping()
                 continue
             if not sent_role:
                 for choice in chunk.get("choices", []):
@@ -300,6 +334,7 @@ def main():
     ap.add_argument("--listen", action="append", help="HOST:PORT, repeatable (default 127.0.0.1:8090)")
     ap.add_argument("--upstream", default="127.0.0.1:8091", help="the backend, HOST:PORT")
     ap.add_argument("--model-name", required=True, help="the model the backend serves; in /v1/models")
+    ap.add_argument("--context", type=int, help="the backend's context limit; context_length in /v1/models")
     ap.add_argument("--log")
     ap.add_argument("--check", metavar="URL")
     a = ap.parse_args()
@@ -307,6 +342,7 @@ def main():
         return check(a.check, a.model_name)
     uh, up = a.upstream.rsplit(":", 1)
     Handler.upstream, Handler.log_file, Handler.model_name = (uh, int(up)), a.log, a.model_name
+    Handler.context = a.context
     Handler.backend_key = os.environ.get("LOCAL_MODEL_BACKEND_KEY", "")
     first, *rest = [(h, int(p)) for h, p in (x.rsplit(":", 1) for x in a.listen or ["127.0.0.1:8090"])]
     for addr in rest:

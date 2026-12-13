@@ -2,6 +2,8 @@
   "v": 1,
   "backend": "omlx",
   "default": true,
+  "context": 65536,
+  "requests": 1,
   "weights": {
     "repo": "mlx-community/Inkling-2-Mini-4bit",
     "revision": "9c0e2960609ba7cb40daf92c6f7bf8ed56e1dd62",
@@ -11,7 +13,6 @@
     "temperature": 1.0, "top_p": 0.95, "top_k": 20, "max_tokens": 32768
   },
   "server_args": [
-    "--max-concurrent-requests", "2", "--paged-ssd-cache-max-size", "16GB",
-    "--memory-guard", "aggressive"
+    "--paged-ssd-cache-max-size", "16GB", "--memory-guard", "aggressive"
   ]
 }

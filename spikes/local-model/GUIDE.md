@@ -46,6 +46,8 @@ oMLX loads it before `serve` prints "ready". oMLX runs with `--headless` (no
 web UI) and `--no-hf-cache` (it sees only `$LOCAL_MODEL_HOME/models`), with
 HOME and TMPDIR inside `omlx/`. It logs to `omlx/logs/server.log` (`status`
 shows it as `server_log`); `logs/backend.log` has its console output.
+While it serves, `caffeinate -i` keeps the Mac from idle sleep (the display
+may still sleep); a closed lid on battery still sleeps.
 
 Ctrl-C, closing the tab, or `kill` stops the backend and returns only after it
 has exited (KILL after 60 s). Without `--containers` it listens only on
@@ -74,7 +76,9 @@ pi-container/run.sh --egress offline --model-url http://gateway:8090 pi -p "list
 ```
 
 Pi still asks for its configured model name; the gateway answers with the
-served model. For a shortcut, use the `opic` alias in
+served model. With a `--model-url`, run.sh tells Pi the model's context is
+`PI_MODEL_CONTEXT` (65536 unless set), so Pi compacts before the backend
+refuses; `check` fails when the gateway takes fewer tokens than that. For a shortcut, use the `opic` alias in
 [docs/playbooks.md](../../docs/playbooks.md). Without `--egress offline`, Pi
 also reaches GitHub, and the env file still needs no OpenRouter key
 ([playbook 4](../../docs/playbooks.md#4-github-with-a-local-model-no-cloud-key)).
@@ -104,26 +108,35 @@ through a symlink. Checks: `file_equals` (ignores surrounding whitespace),
 `models/<name>.json` says what to serve; `config.py` refuses anything else:
 
 ```json
-{"v": 1, "backend": "omlx", "default": true,
+{"v": 1, "backend": "omlx", "default": true, "context": 65536, "requests": 1,
  "weights": {"repo": "ORG/NAME", "revision": "<40-hex commit>", "exclude": ["GLOB"]},
  "model_settings": {"temperature": 1.0, "top_k": 20},
- "server_args": ["--max-concurrent-requests", "2"]}
+ "server_args": ["--paged-ssd-cache-max-size", "16GB"]}
 ```
 
 - `default`: with more than one model file, the model to serve when
   `LOCAL_MODEL` is unset. Exactly one file sets it to `true`.
+- `context` (32768–1048576) and `requests` (1–64): the most prompt tokens the
+  backend takes, and how many requests it runs at once. Size both for the
+  smallest Mac the file targets, since each running request holds a KV cache
+  that grows with its tokens ([README: Sizes](README.md#sizes)). A bigger Mac
+  sets `LOCAL_MODEL_CONTEXT` and `LOCAL_MODEL_REQUESTS`. Leaving either out
+  uses oMLX's default: no limit below the model's own, and 8 at once. The
+  gateway reports `context` as `context_length` in `/v1/models`. Pi's
+  `PI_MODEL_CONTEXT` must not exceed it.
 - `backend`: `omlx` (Apple silicon). Another backend (llama.cpp, vLLM) is
   another class in `config.py`'s `BACKENDS`.
 - `model_settings`: the model's entry in oMLX's `model_settings.json`
-  (`temperature`, `top_p`, `top_k`, `max_tokens`, `max_context_window`,
-  `chat_template_kwargs`, `mtp_enabled`, ...). `serve` refuses a key oMLX does
-  not know or a value it would refuse. The CLI sets `is_pinned` and
-  `is_default`; `model_alias` is refused, since oMLX names the model by its
+  (`temperature`, `top_p`, `top_k`, `max_tokens`, `chat_template_kwargs`,
+  `mtp_enabled`, ...). `serve` refuses a key oMLX does not know or a value it
+  would refuse. The CLI sets `is_pinned`, `is_default` and, from `context`,
+  `max_context_window`; `model_alias` is refused, since oMLX names the model by its
   folder, `models/<name>/`, and the gateway asks for `<name>` whatever model
   Pi asked for.
 - `server_args` go to `omlx serve` as they are (`omlx serve --help`), after the
   flags the CLI owns (`--model-dir`, `--base-path`, `--host`, `--port`,
-  `--api-key`, `--hf-cache`, `--no-hf-cache`, `--headless`, `--mcp-config`).
+  `--api-key`, `--hf-cache`, `--no-hf-cache`, `--headless`, `--mcp-config`,
+  and, from `requests`, `--max-concurrent-requests`).
 - Edit either here, then restart `serve`; oMLX keeps no settings from an
   earlier start.
 - oMLX parses the model's markup itself (tool calls, reasoning), so the
@@ -147,7 +160,8 @@ since the gateway asks the backend for `<name>` whatever model Pi names.
 Environment: `LOCAL_MODEL` (the model; default the only one in `models/`, else
 the one with `"default": true`),
 `LOCAL_MODEL_HOME` (default `~/.local/share/local-model`),
-`LOCAL_MODEL_PORT` (gateway, 8090), `LOCAL_MODEL_BACKEND_PORT` (loopback, 8091).
+`LOCAL_MODEL_CONTEXT` and `LOCAL_MODEL_REQUESTS` (this Mac's sizes, over the
+model file's), `LOCAL_MODEL_PORT` (gateway, 8090), `LOCAL_MODEL_BACKEND_PORT` (loopback, 8091).
 Pi's `--model-url` must use the same port as `LOCAL_MODEL_PORT`.
 
 ## 6. Uninstall

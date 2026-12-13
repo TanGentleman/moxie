@@ -230,16 +230,47 @@ class CLI(unittest.TestCase):
         self.assertTrue(os.path.isdir(b["tmp"]) and os.path.isdir(b["home"]))
         self.assertEqual(b["argv"], ["serve", "--model-dir", os.path.join(self.home, "models"), "--base-path", base,
                                      "--host", "127.0.0.1", "--port", self.env["LOCAL_MODEL_BACKEND_PORT"],
-                                     "--no-hf-cache", "--headless", *m["server_args"]])
+                                     "--no-hf-cache", "--headless",
+                                     "--max-concurrent-requests", str(m["requests"]), *m["server_args"]])
         self.assertEqual(b["files"]["model_settings.json"], {"version": 3, "models": {
-            NAME: {**m["model_settings"], "is_pinned": True, "is_default": True}}})
+            NAME: {**m["model_settings"], "max_context_window": m["context"], "is_pinned": True, "is_default": True}}})
         self.assertEqual(b["files"]["settings.json"], {
             "version": "1.0", "server": {"server_aliases": ["127.0.0.1", "localhost"]}})
         self.assertEqual(b["mode"], "0o700")  # oMLX saves the API key in it
         g = self.argv("gateway")["argv"]
-        for flag, val in (("--model-name", NAME),
+        for flag, val in (("--model-name", NAME), ("--context", str(m["context"])),
                           ("--listen", f"127.0.0.1:{self.port}")):
             self.assertEqual(g[g.index(flag) + 1], val)
+
+    def test_this_macs_sizes(self):
+        """A bigger Mac sets its own context and request count."""
+        env = dict(LOCAL_MODEL_CONTEXT="262144", LOCAL_MODEL_REQUESTS="4")
+        s = json.loads(self.ok("status", "--json", **env).stdout)
+        self.assertEqual((s["context"], s["requests"]), (262144, 4))
+        self.assertIn("context    262144 tokens, 4 request(s) at a time", self.ok("status", **env).stdout)
+        self.wait_up(self.serve(**env))
+        b, g = self.argv("backend"), self.argv("gateway")["argv"]
+        self.assertEqual(b["argv"][b["argv"].index("--max-concurrent-requests") + 1], "4")
+        self.assertEqual(b["files"]["model_settings.json"]["models"][NAME]["max_context_window"], 262144)
+        self.assertEqual(g[g.index("--context") + 1], "262144")
+        for var, bad in (("LOCAL_MODEL_CONTEXT", "1000"), ("LOCAL_MODEL_CONTEXT", "64k"), ("LOCAL_MODEL_REQUESTS", "0")):
+            with self.subTest(var=var, bad=bad):
+                self.assertIn(f"{var} must be a whole number", self.fails("serve", **{var: bad}))
+
+    def test_serve_keeps_the_mac_awake(self):
+        fakes = os.path.join(self.dir, "caffeinate-bin")
+        write(os.path.join(fakes, "caffeinate"),
+              f'#!/bin/sh\necho "$@" > "{self.home}/caffeinate.args"\n'
+              'while kill -0 "$3" 2>/dev/null; do sleep 0.1; done\n', 0o755)
+        p = self.serve(PATH=f"{fakes}:{self.env['PATH']}")
+        self.wait_up(p)
+        self.assertIn("keeping the Mac awake", p.seen)
+        with open(os.path.join(self.home, "caffeinate.args")) as f:
+            self.assertEqual(f.read().split(), ["-i", "-w", str(p.pid)])
+        p.send_signal(signal.SIGINT)
+        p.communicate(timeout=30)
+        out = subprocess.run(["pgrep", "-f", "caffeinate -i -w"], capture_output=True, text=True).stdout
+        self.assertNotIn(str(p.pid), out)
 
     def test_settings_are_fresh_each_start(self):
         base = os.path.join(self.home, "omlx")
@@ -256,7 +287,8 @@ class CLI(unittest.TestCase):
         self.assertEqual(self.status()["model_url"], f"http://gateway:{self.port}")
         g = self.argv("gateway")["argv"]
         self.assertEqual([g[i + 1] for i, x in enumerate(g) if x == "--listen"], [f"127.0.0.1:{self.port}"] * 2)
-        self.assertIn(f"--egress offline --model-url http://gateway:{self.port}", self.ok("status").stdout)
+        self.assertIn(f"PI_MODEL_CONTEXT=65536 pi-container/run.sh --egress offline --model-url http://gateway:{self.port}",
+                      self.ok("status").stdout)
 
     def test_no_container_network(self):
         self.wait_up(self.serve())
@@ -498,8 +530,8 @@ class Config(unittest.TestCase):
 
     def test_defaults(self):
         m = self.load({"v": 1, "backend": "omlx", "weights": {"repo": "a/b", "revision": "0" * 40}})
-        self.assertEqual((m["server_args"], m["weights"]["exclude"], m["model_settings"], m["default"]),
-                         ([], [], {}, False))
+        self.assertEqual((m["server_args"], m["weights"]["exclude"], m["model_settings"], m["default"],
+                          m["context"], m["requests"]), ([], [], {}, False, None, None))
 
     def test_refused(self):
         w = self.good["weights"]
@@ -516,7 +548,13 @@ class Config(unittest.TestCase):
                          ({"server_args": ["--base", "/x"]}, "must not set --base"),  # argparse prefixes
                          ({"server_args": ["--api=k"]}, "must not set --api"),
                          ({"model_settings": []}, "model_settings must be an object"),
-                         ({"model_settings": {"is_pinned": False}}, "must not set is_pinned")):
+                         ({"model_settings": {"is_pinned": False}}, "must not set is_pinned"),
+                         ({"model_settings": {"max_context_window": 1}}, "must not set max_context_window"),
+                         ({"server_args": ["--max-concurrent-requests", "2"]}, "must not set --max-concurrent-requests"),
+                         ({"context": 1000}, "context must be a whole number from 32768"),
+                         ({"context": True}, "context must be a whole number"),
+                         ({"context": "65536"}, "context must be a number"),
+                         ({"requests": 0}, "requests must be a whole number from 1 to 64")):
             with self.subTest(why), self.assertRaisesRegex(config.ConfigError, why):
                 self.load({**self.good, **bad})
 

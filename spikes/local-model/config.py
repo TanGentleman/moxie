@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Model configs for the local model server. Stdlib only.
 
-models/<name>.json, "v": 1, every key required but "default", "exclude",
-"model_settings" and "server_args":
-  {"v": 1, "backend": "omlx", "default": true,
+models/<name>.json, "v": 1, every key required but "default", "context",
+"requests", "exclude", "model_settings" and "server_args":
+  {"v": 1, "backend": "omlx", "default": true, "context": 65536, "requests": 1,
    "weights": {"repo": "ORG/NAME", "revision": "<40-hex commit>", "exclude": ["GLOB", ...]},
    "model_settings": {"temperature": 1.0, ...},
    "server_args": ["--flag", "value", ...]}
+context is the most prompt tokens the backend takes, and requests how many it
+runs at once; size both for the smallest Mac the file targets.
+LOCAL_MODEL_CONTEXT and LOCAL_MODEL_REQUESTS override them on a bigger one.
 model_settings is the model's entry in the backend's per-model settings;
 server_args go to the backend unchanged, after the flags it owns. Both are
 written fresh on every start, so this file is the only place to change them.
@@ -23,6 +26,8 @@ import re
 import sys
 
 V = 1
+CONTEXT = (32768, 1048576)  # Pi compacts 16384 tokens below its window and keeps 20000
+REQUESTS = (1, 64)
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 REPO = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 REVISION = re.compile(r"^[0-9a-f]{40}$")
@@ -49,11 +54,12 @@ class Omlx:
     in the temp folder, so uninstall finds all of it in one place."""
     platform = "Darwin/arm64"
     owned = ("--model-dir", "--base-path", "--host", "--port", "--api-key",
-             "--hf-cache", "--no-hf-cache", "--headless", "--mcp-config")
+             "--hf-cache", "--no-hf-cache", "--headless", "--mcp-config",
+             "--max-concurrent-requests")
     # The CLI sets is_pinned and is_default: oMLX loads a pinned model at
     # start, and its /health answers 503 until it has. An alias would rename
     # the model the gateway asks for.
-    owned_settings = ("is_pinned", "is_default", "model_alias")
+    owned_settings = ("is_pinned", "is_default", "model_alias", "max_context_window")
 
     @staticmethod
     def base(home):
@@ -95,9 +101,11 @@ class Omlx:
         return {**env, "HOME": os.path.join(base, "home"), "TMPDIR": os.path.join(base, "tmp"), "HF_HUB_OFFLINE": "1"}
 
     @classmethod
-    def prepare(cls, home, name, model_settings):
+    def prepare(cls, home, name, model_settings, context):
         """Fresh settings files, so nothing from an earlier start carries over
-        (oMLX saves its command-line flags into settings.json)."""
+        (oMLX saves its command-line flags into settings.json). A prompt over
+        max_context_window gets "Prompt is too long: N tokens > M maximum
+        context length", an error Pi compacts on."""
         base = cls.base(home)
         for d in ("home", "tmp"):
             os.makedirs(os.path.join(base, d), exist_ok=True)
@@ -107,14 +115,17 @@ class Omlx:
             "version": "1.0", "server": {"server_aliases": ["127.0.0.1", "localhost"]}})
         write_json(os.path.join(base, "model_settings.json"), {
             "version": 3,
-            "models": {name: {**model_settings, "is_pinned": True, "is_default": True}}})
+            "models": {name: {**model_settings, **({"max_context_window": context} if context else {}),
+                              "is_pinned": True, "is_default": True}}})
 
     @classmethod
-    def argv(cls, venv, home, port, server_args):
+    def argv(cls, venv, home, port, server_args, requests):
+        # Requests past the limit wait in oMLX's queue; they are not refused.
+        limit = ["--max-concurrent-requests", str(requests)] if requests else []
         return [os.path.join(venv, "bin", "omlx"), "serve",
                 "--model-dir", os.path.join(home, "models"), "--base-path", cls.base(home),
                 "--host", "127.0.0.1", "--port", str(port), "--no-hf-cache", "--headless",
-                *server_args]
+                *limit, *server_args]
 
 
 # A new backend (llama.cpp, vLLM) is another class with the same attributes.
@@ -139,15 +150,30 @@ def exact_keys(obj, required, optional, where):
         raise ConfigError(f"{where}: unknown keys {sorted(extra)}, missing {sorted(missing)}")
 
 
+def count(value, bounds, where):
+    """value as an int within bounds; bool is not a count."""
+    lo, hi = bounds
+    if isinstance(value, str) and value.isdigit():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+        raise ConfigError(f"{where} must be a whole number from {lo} to {hi}, got {value!r}")
+    return value
+
+
 def load_model(path):
     m = read_json(path)
-    exact_keys(m, {"v", "backend", "weights"}, {"default", "model_settings", "server_args"}, path)
+    exact_keys(m, {"v", "backend", "weights"}, {"default", "context", "requests", "model_settings", "server_args"}, path)
     if m["v"] != V:
         raise ConfigError(f"{path}: v must be {V}, got {m['v']!r}")
     if not isinstance(m.setdefault("default", False), bool):
         raise ConfigError(f"{path}: default must be true or false")
     if m["backend"] not in BACKENDS:
         raise ConfigError(f"{path}: backend must be one of {sorted(BACKENDS)}")
+    for key, bounds in (("context", CONTEXT), ("requests", REQUESTS)):
+        if m.setdefault(key, None) is not None:
+            if isinstance(m[key], str):  # only the environment gives a string
+                raise ConfigError(f"{path}: {key} must be a number")
+            m[key] = count(m[key], bounds, f"{path}: {key}")
     b = BACKENDS[m["backend"]]
     w = m["weights"]
     exact_keys(w, {"repo", "revision"}, {"exclude"}, f"{path}: weights")
@@ -199,7 +225,7 @@ def selected(models_dir, name):
     return defaults[0]
 
 
-def info(here, home, name=""):
+def info(here, home, name="", environ=None):
     models = os.path.join(here, "models")
     name = selected(models, name)
     m = load_model(os.path.join(models, name + ".json"))
@@ -210,7 +236,14 @@ def info(here, home, name=""):
             installed = f.read().strip() == m["weights"]["revision"]
     except OSError:
         installed = False
-    return {"name": name, "default": m["default"], "backend": m["backend"], "weights": m["weights"],
+    # This Mac's own sizes, e.g. a bigger context on 128 GB than the file's.
+    environ = os.environ if environ is None else environ
+    for key, bounds in (("context", CONTEXT), ("requests", REQUESTS)):
+        var = "LOCAL_MODEL_" + key.upper()
+        if environ.get(var):
+            m[key] = count(environ[var], bounds, var)
+    return {"name": name, "default": m["default"], "context": m["context"], "requests": m["requests"],
+            "backend": m["backend"], "weights": m["weights"],
             "model_settings": m["model_settings"], "server_args": m["server_args"],
             "dir": d, "installed": installed, "platform": b.platform, "server_log": b.server_log(home)}
 
@@ -235,8 +268,8 @@ def main():
             b.check_settings(i["model_settings"])
         except ConfigError as e:
             sys.exit(f"model: models/{i['name']}.json: {e}")
-        b.prepare(home, i["name"], i["model_settings"])
-        argv = b.argv(os.path.join(home, "venv"), home, int(sys.argv[2]), i["server_args"])
+        b.prepare(home, i["name"], i["model_settings"], i["context"])
+        argv = b.argv(os.path.join(home, "venv"), home, int(sys.argv[2]), i["server_args"], i["requests"])
         os.execve(argv[0], argv, b.env(home, os.environ))
     else:
         sys.exit(usage)

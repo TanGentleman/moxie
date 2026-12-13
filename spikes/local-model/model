@@ -3,8 +3,8 @@
 # models/<name>.json (default: the one marked "default"; GUIDE.md).
 #   model install                   uv sync, then asks before downloading the weights
 #   model uninstall [--keep-model]  remove what install and serve made
-#   model serve [--containers]      serve in this terminal; Ctrl-C or closing it unloads the model
-#   model status [--json]           state (up, loading, failed or down), model, backend, url, model_url
+#   model serve [--containers]      serve in this terminal, Mac kept awake; Ctrl-C or closing it unloads the model
+#   model status [--json]           state (up, loading, failed or down), model, context, url, model_url
 #   model check                     one tool call and one stream through the gateway
 # --containers also listens on the Apple container network, for
 #   pi-container/run.sh --egress offline --model-url http://gateway:8090
@@ -102,19 +102,22 @@ cmd_uninstall() {
 }
 
 status_json() {
-  local st gw="" model="" backend="" model_url="" server_log="" info
+  local st gw="" model="" backend="" model_url="" server_log="" info context=null requests=null
   st=$(state)
   if [ "$st" != down ] && gw=$( (container_gateway) 2>/dev/null ) && [ "$(probe "$gw")" != down ]; then
     model_url="http://gateway:$port"
   fi
   if info=$(model_info 2>/dev/null); then
     model=$(jq -r .name <<<"$info"); backend=$(jq -r .backend <<<"$info"); server_log=$(jq -r .server_log <<<"$info")
+    context=$(jq .context <<<"$info"); requests=$(jq .requests <<<"$info")
   fi
   jq -n --arg state "$st" --arg model "$model" --arg backend "$backend" --argjson port "$port" \
     --arg model_url "$model_url" --arg home "$home" --arg server_log "$server_log" \
+    --argjson context "$context" --argjson requests "$requests" \
     '{v: 1, state: $state,
       model: (if $model == "" then null else $model end),
       backend: (if $backend == "" then null else $backend end),
+      context: $context, requests: $requests,
       url: "http://127.0.0.1:\($port)/v1",
       model_url: (if $model_url == "" then null else $model_url end),
       home: $home, log: "\($home)/logs/backend.log",
@@ -126,7 +129,8 @@ status_text() {
     "state      \(.state)",
     "model      \(.model // "none (see the error from: \($cli) check)") (\(.backend // "-"))",
     "url        \(.url)",
-    (if .model_url then "model_url  \(.model_url)  (pi-container/run.sh --egress offline --model-url \(.model_url))"
+    (if .model then "context    \(.context // "default") tokens, \(.requests // "default") request(s) at a time (LOCAL_MODEL_CONTEXT, LOCAL_MODEL_REQUESTS)" else empty end),
+    (if .model_url then "model_url  \(.model_url)  (\(if .context then "PI_MODEL_CONTEXT=\(.context) " else "" end)pi-container/run.sh --egress offline --model-url \(.model_url))"
      elif .state != "down" then "model_url  none: not on the container network; restart it with: \($cli) serve --containers"
      else empty end),
     "log        \(.log)",
@@ -172,7 +176,7 @@ stop_children() {
 }
 
 cmd_serve() {
-  local containers info name backend listen slog slog_lines waited=0 ready=0
+  local containers info name backend listen slog slog_lines context waited=0 ready=0
   containers=$(containers_flag "$@")
   need_jq
   [ -x "$venv/bin/python" ] || die "run install first: $cli install"
@@ -196,9 +200,16 @@ cmd_serve() {
   "$venv/bin/python" "$spike_dir/config.py" exec "$backend_port" >>"$home/logs/backend.log" 2>&1 &
   pids+=($!)
   echo "backend $backend pid $! loading $name (log: $home/logs/backend.log)"
+  context=$(jq -r '.context // empty' <<<"$info")
   "$venv/bin/python" "$spike_dir/gateway.py" "${listen[@]}" --upstream "127.0.0.1:$backend_port" \
-    --model-name "$name" --log "$home/logs/requests.jsonl" &
+    --model-name "$name" ${context:+--context "$context"} --log "$home/logs/requests.jsonl" &
   pids+=($!)
+  # An idle Mac sleeps, and a sleeping Mac serves nothing; caffeinate holds
+  # that off until serve exits (a closed laptop lid still sleeps).
+  if command -v caffeinate >/dev/null; then
+    caffeinate -i -w $$ & pids+=($!)
+    echo "keeping the Mac awake while this serves (caffeinate -i)"
+  fi
   # macOS /bin/bash is 3.2, which has no wait -n.
   while pid_alive "${pids[0]}" && pid_alive "${pids[1]}"; do
     if [ "$ready" = 0 ]; then

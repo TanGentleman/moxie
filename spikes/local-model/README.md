@@ -45,11 +45,45 @@ state (`omlx/`: settings, logs, KV cache, and its HOME and TMPDIR), so
 | Runtime | [oMLX](https://github.com/jundot/omlx) v0.8.6rc1, a git dependency pinned to its commit in `uv.lock` | Loads Inkling 2 and parses its markup into `tool_calls` and `reasoning_content` itself, streaming or not; continuous batching and a paged KV cache on disk. A pre-release, not on PyPI; built without its optional custom kernels, so no Xcode is needed. |
 | Weights | [mlx-community/Inkling-2-Mini-4bit](https://huggingface.co/mlx-community/Inkling-2-Mini-4bit), pinned revision | 17.3 GB vs 20.2 GB for the official checkpoint. |
 | `model_settings` | temperature 1.0, top-p 0.95, top-k 20, max 32768 tokens | The model's `generation_config`. `serve` also pins the model, so oMLX loads it at start rather than on the first request. |
-| `server_args` | 2 requests at once; KV cache on disk capped at 16 GB; memory guard `aggressive` | Two Pi VMs at once (oMLX's default is 8). Its default cache cap is sized from the free disk. On a 32 GB Mac with a browser open, the default guard (`balanced`) leaves about 16.5 GB, below the 16.9 GB of weights. |
+| `context`, `requests` | 65536 tokens, 1 request at a time | Sized for a 32 GB Mac; see [Sizes](#sizes). |
+| `server_args` | KV cache on disk capped at 16 GB; memory guard `aggressive` | oMLX's default cache cap is sized from the free disk. On a 32 GB Mac with a browser open, the default guard (`balanced`) leaves about 16.5 GB, below the 16.9 GB of weights. |
+
+## Sizes
+
+`context` is the most prompt tokens oMLX takes (its `max_context_window`):
+past it, oMLX answers "Prompt is too long", which makes Pi compact. `requests`
+is how many requests it runs at once (`--max-concurrent-requests`); more wait
+in its queue. Each running request holds its own KV cache in memory beside
+the weights. Inkling 2 Mini keeps a full KV cache in 8 of the layer visits of
+each token: 4 full-attention layers, 2 of them run 3 times by the loop. That
+comes to about 32 KB per token, or 2 GB for 65536 tokens.
+
+On a 32 GB Mac, the `aggressive` guard leaves about 4.4 GB beside the weights.
+That is enough for one request at 65536 tokens; two would reach the limit, so
+the second waits in the queue. A bigger Mac sets its own sizes in the shell
+that runs `serve`, and Pi must be told the same context:
+
+```sh
+export LOCAL_MODEL_CONTEXT=262144 LOCAL_MODEL_REQUESTS=2 PI_MODEL_CONTEXT=262144   # e.g. 128 GB
+```
+
+`model status` shows both values and the `PI_MODEL_CONTEXT` to use.
+`pi-container/run.sh check` fails when Pi's context is larger than the
+gateway's. These sizes are estimates from the model's config. To see real use,
+read the token counts in `logs/requests.jsonl`, and look for "memory guard" in
+`server_log`. If the guard still refuses a prompt, the gateway reports it as
+too long, so Pi compacts rather than stops.
+
+`serve` keeps the Mac from idle sleep while it runs (`caffeinate -i`); a
+closed laptop lid still sleeps. The gateway forwards oMLX's keepalives while
+a prompt is read, so a long prefill is not cut by `pi-proxy`'s 10-minute idle
+timeout.
 
 If the backend fails to load the weights on a 32 GB Mac, macOS's GPU memory
 limit is too low: `sudo sysctl iogpu.wired_limit_mb=28672` raises it until reboot.
 oMLX's memory guard can also refuse a load or a long prompt. `aggressive`
 keeps 1.5 GB of RAM free and can compress half of other apps' active memory.
-If it still refuses, close apps, or set the flag to `off` in `models/inkling-2-mini.json`.
+If it still refuses, close apps or lower `LOCAL_MODEL_CONTEXT`. Setting the flag
+to `off` in `models/inkling-2-mini.json` risks macOS killing the backend, so
+don't use `off` on an unattended run.
 `$LOCAL_MODEL_HOME/omlx/logs/server.log` says why.
