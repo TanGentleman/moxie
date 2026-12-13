@@ -1782,7 +1782,7 @@ case_stale_image() {
     # shellcheck disable=SC2086
     (cd "$t/project" && pi "$run_sh" $cmd)
     expect_status 2 "stale: $cmd refused"
-    contains "image pi-full:local is stale: its sources (pi-container/Dockerfile enforcer) changed since it was built; rebuild: $root/build.sh stale" "$(e)" "stale: $cmd names the rebuild"
+    contains "image pi-full:local is stale: built from other sources than this checkout (pi-container/Dockerfile enforcer); rebuild: $root/build.sh stale" "$(e)" "stale: $cmd names the rebuild"
     contains "or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" "$(e)" "stale: $cmd names the escape"
     log_lacks "CALL run " "stale: $cmd starts no container"
     log_lacks "CALL build" "stale: $cmd builds nothing"

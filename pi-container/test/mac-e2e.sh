@@ -482,7 +482,9 @@ Still manual (E2E.md, needs the Pi TUI): /model, /quit, /login not needed,
 settings.json hash unchanged after /settings and Ctrl+S saves, a host
 settings.json edit applies, the enforcer warning on a ghp_ prompt in the
 TUI, `pi` in --manual reports no models, `./run.sh proxy` follows logs,
-and fleet's fleet/docs/macos.md step 8.
+and fleet's fleet/docs/macos.md step 8. Also by hand, outside the TUI:
+`nohash` for images built before this branch (before the builds) and the
+`~/.pic/machine.env` mode refusal.
 EOF
   ;;
 esac

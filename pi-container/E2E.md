@@ -51,6 +51,9 @@ prints one line per check and keeps a log for each. Run
 the remaining checks by hand; the script lists them at the end.
 
 ### Build and keys
+- [ ] Before building, with images built before this branch: `./run.sh images`
+      shows `nohash` for them, and `./build.sh stale` says each "records no
+      source hash" and rebuilds it.
 - [ ] `./build.sh full`, `./build.sh min`, `./build.sh zig`, `./build.sh editor`.
       The `min` build log has no `zig` or `enforcer` step.
 - [ ] `./build.sh` alone and `./build.sh agent` print usage / `unknown pack` and exit 2.

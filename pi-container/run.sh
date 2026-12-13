@@ -474,7 +474,7 @@ require_fresh_image() {
   case $(pi_image_freshness "$have" "$want") in
     fresh) return 0 ;;
     nohash) echo "run.sh: image $image records no source hash (built before build.sh recorded one, or not by build.sh); rebuild: $here/build.sh stale" >&2 ;;
-    *) echo "run.sh: image $image is stale: its sources ($(pi_pack_sources "$pack" | tr '\n' ' ' | sed 's/ $//')) changed since it was built; rebuild: $here/build.sh stale" >&2 ;;
+    *) echo "run.sh: image $image is stale: built from other sources than this checkout ($(pi_pack_sources "$pack" | tr '\n' ' ' | sed 's/ $//')); rebuild: $here/build.sh stale" >&2 ;;
   esac
   echo "run.sh: or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" >&2
   exit 2

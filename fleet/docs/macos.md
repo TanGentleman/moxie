@@ -275,8 +275,8 @@ nothing`. With
 cd $T && git pull && cd pi-container && ./build.sh stale && ./build.sh fleet
 ```
 
-`build.sh stale` rebuilds each built pack whose sources the pull changed;
-turns refuse a stale image. Then restart `pic serve`. To upgrade `container` itself, stop `pic serve`
+`build.sh stale` rebuilds each built pack whose sources the pull changed, or
+that records no source hash; turns refuse both. Then restart `pic serve`. To upgrade `container` itself, stop `pic serve`
 and follow the [root README](../../README.md#setup). After a Pi version change, `pic check` warns until
 `~/.pic/config/settings.json` matches: delete it (if you haven't
 edited it) and `pic` writes a new one.
