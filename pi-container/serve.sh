@@ -114,10 +114,12 @@ else
       esac
     done
     # Fleet turns never get PI_ALLOW_STALE_IMAGE, so a stale image fails here.
-    if [ "$(pi_image_freshness "$(printf '%s\n' "$image_json" | pi_image_source_hash_from_json)" \
-          "$(pi_pack_source_hash "$pack_name" "$root" || true)")" != fresh ]; then
-      no "image $image is older than this checkout's sources, so every turn would refuse it; run: $here/build.sh stale"; image_ok=0
-    fi
+    case $(pi_image_freshness "$(printf '%s\n' "$image_json" | pi_image_source_hash_from_json)" \
+          "$(pi_pack_source_hash "$pack_name" "$root" || true)") in
+      fresh) ;;
+      nohash) no "image $image records no source hash (built before build.sh recorded one, or not by build.sh), so every turn would refuse it; run: $here/build.sh stale"; image_ok=0 ;;
+      *) no "image $image is built from other sources than this checkout, so every turn would refuse it; run: $here/build.sh stale"; image_ok=0 ;;
+    esac
     [ "$image_ok" = 0 ] || ok "image $image is built from this checkout, with Pi and the egress lock"
   fi
 fi

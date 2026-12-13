@@ -152,9 +152,13 @@ refuses "real key in the shell" "OPENROUTER_API_KEY is set in this shell"
 reset; extra="FLEETD=$tmp/missing"; serve --check; extra=""
 refuses "no fleetd" "build.sh fleet"
 reset; image zig,zigpeek,enforcer,netlock,pi 0000; serve --check
-refuses "stale image" "image pi-full:local is older than this checkout's sources, so every turn would refuse it; run: $root/build.sh stale"
+refuses "stale image" "image pi-full:local is built from other sources than this checkout, so every turn would refuse it; run: $root/build.sh stale"
 reset; image zig,zigpeek,enforcer,netlock,pi 0000; extra="PI_ALLOW_STALE_IMAGE=1"; serve --check; extra=""
-refuses "stale image even with the escape (turns never get it)" "is older than this checkout's sources"
+refuses "stale image even with the escape (turns never get it)" "is built from other sources than this checkout"
+reset; image zig,zigpeek,enforcer,netlock,pi
+jq -c '.[0].variants[0].config.config.Labels = {}' "$world/images/pi-full_local.json" > "$tmp/nohash.json"
+mv "$tmp/nohash.json" "$world/images/pi-full_local.json"; serve --check
+refuses "image with no source hash" "image pi-full:local records no source hash (built before build.sh recorded one, or not by build.sh), so every turn would refuse it; run: $root/build.sh stale"
 reset; image zig,zigpeek,enforcer,netlock,pi; serve --check
 contains "ok    image pi-full:local is built from this checkout, with Pi and the egress lock" "$(out)" "a current image passes"
 reset; ts '.Self.Tags = ["tag:x"]'; rm "$world/images/pi-full_local.json"; serve --check
