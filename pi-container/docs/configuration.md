@@ -193,7 +193,7 @@ pic pi --model openrouter/<model>:high
 One Dockerfile builds every pack. `./build.sh PACK` builds one from the repo
 root context and tags it; `./build.sh all` builds all five. `run.sh images`
 lists them, marks the effective one, and says which are built and which are
-stale.
+`stale` or `nohash`.
 
 ### Stale images
 
@@ -207,16 +207,17 @@ comment-only edit to the Dockerfile changes it too.
 
 Every command that runs the image (Pi, `check`, `--manual`, fleet turns)
 compares the label with the checkout and refuses with exit 2 when they
-differ, or when the image records no hash (built before this check, or not by
-`build.sh`). No run builds an image; the refusal names the command:
+differ (`stale`), or when the image records no hash (`nohash`: built before
+`build.sh` recorded one, or not by `build.sh`, so not known to be current).
+No run builds an image; the refusal names the command:
 
 ```sh
-./build.sh stale     # rebuild each built pack whose sources changed; unbuilt packs stay unbuilt
+./build.sh stale     # rebuild each built pack that is stale or nohash; unbuilt packs stay unbuilt
 ```
 
-`PI_ALLOW_STALE_IMAGE=1` runs a stale image as it is, for a Mac that cannot
-rebuild now. Fleet turns never get it, so `pic serve --check` fails on a
-stale image.
+`PI_ALLOW_STALE_IMAGE=1` runs a `stale` or `nohash` image as it is, for a
+Mac that cannot rebuild now. Fleet turns never get it, so `pic serve --check`
+fails on either.
 
 | Pack | Tag | Contents | Capabilities |
 | --- | --- | --- | --- |

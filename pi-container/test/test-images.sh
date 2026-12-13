@@ -23,6 +23,8 @@ for p in agent agent-min agent-gh full-zig nope ''; do
 done
 eq "/repo/build.sh min" "$(pi_pack_build_hint min /repo)" "build hint names the pack"
 rc 0 "build help needs no container" env CONTAINER_CLI=missing-container bash "$root/build.sh" --help
+help=$(CONTAINER_CLI=missing-container bash "$root/build.sh" --help)
+contains "changed since it was built, or that records no source" "$help" "stale help covers an image with no hash"
 rc 2 "unknown pack rejected" env CONTAINER_CLI=true bash "$root/build.sh" nope
 rc 2 "the removed agent pack is rejected" env CONTAINER_CLI=true bash "$root/build.sh" agent
 rc 2 "build.sh needs a pack" env CONTAINER_CLI=true bash "$root/build.sh"
@@ -202,6 +204,10 @@ not_contains "--target min " "$built" "a current pack is not rebuilt"
 not_contains "--target full-zig" "$built" "an unbuilt pack stays unbuilt"
 not_contains "--target tools" "$built" "an unbuilt pack stays unbuilt"
 contains "build.sh: rebuilt full editor" "$out" "stale names what it rebuilt"
+contains "build.sh: full is stale: built from other sources than this checkout" "$out" "stale says why a stale pack is rebuilt"
+contains "build.sh: editor records no source hash (built before build.sh recorded one, or not by build.sh)" "$out" "stale says why a pack with no hash is rebuilt"
+not_contains "editor is stale" "$out" "a pack with no hash is not called stale"
+not_contains "build.sh: min " "$out" "a current pack gets no reason"
 label "$(test_source_hash full)" > "$tmp/sw/pi-full.json"; label "$(test_source_hash editor)" > "$tmp/sw/pi-editor.json"
 rm -f "$tmp/log"
 out=$(STALE_WORLD="$tmp/sw" BUILD_LOG="$tmp/log" CONTAINER_CLI="$tmp/stalectr" bash "$root/build.sh" stale 2>&1)

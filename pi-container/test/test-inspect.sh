@@ -71,7 +71,7 @@ eq "" "$(image_json '"Env":["PI_CONTAINER_SOURCE_HASH=abc"]' '' | pi_image_sourc
 eq "" "$(printf 'not json' | pi_image_source_hash_from_json)" "bad JSON has no hash"
 eq fresh "$(pi_image_freshness abc abc)" "same hash is fresh"
 eq stale "$(pi_image_freshness abc def)" "another hash is stale"
-eq unknown "$(pi_image_freshness "" def)" "no hash is unknown, not fresh"
+eq nohash "$(pi_image_freshness "" def)" "no hash is nohash: neither fresh nor stale"
 
 # --- network verdict -------------------------------------------------------
 network_host_only_json='[{"configuration":{"name":"pi-locked","mode":"hostOnly","ipv4Subnet":"172.30.240.0/24","labels":{}},"status":{"ipv4Subnet":"172.30.240.0/24","ipv4Gateway":"172.30.240.1"}}]'

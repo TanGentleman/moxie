@@ -2,7 +2,8 @@
 # Build an image pack from the repo root context.
 #   build.sh PACK|all|stale [container build options...]
 # PACK is one of: min full zig tools editor. stale rebuilds each built pack
-# whose sources changed since its build (run.sh refuses those).
+# whose sources changed since its build, or that records no source hash
+# (run.sh refuses both).
 #   build.sh fleet
 # runs fleet's go vet and tests, then cross-compiles fleetd for macOS
 # (arm64), all in a pinned Go image, so the Mac needs no Go. A failing check
@@ -33,7 +34,8 @@ Other packs (run.sh --manual --image PACK):
   editor  pi-editor:local  tools + Neovim + ZLS
   all     build every pack
   stale   rebuild each built pack whose sources (Dockerfile, enforcer,
-          zigpeek) changed since it was built; run.sh refuses those
+          zigpeek) changed since it was built, or that records no source
+          hash; run.sh refuses both
   fleet   not an image: cross-compile fleetd for macOS arm64 into
           fleet/bin/fleetd, inside a pinned Go image
 
@@ -99,13 +101,17 @@ if [ "$pack" = all ]; then
   done
 elif [ "$pack" = stale ]; then
   # Packs that are not built stay unbuilt; an image with no recorded hash
-  # counts as stale, as run.sh refuses it.
+  # is rebuilt too, as run.sh refuses it.
   "$cli" system status >/dev/null 2>&1 || { echo "build.sh: '$cli' is not answering; run 'container system start'" >&2; exit 1; }
   rebuilt=""
   for p in $pi_pack_names; do
     json=$("$cli" image inspect "$(pi_pack_tag "$p")" 2>/dev/null) || continue
     want=$(pi_pack_source_hash "$p" "$here/..") || { echo "build.sh: cannot hash the sources of $p" >&2; exit 1; }
-    [ "$(printf '%s\n' "$json" | pi_image_source_hash_from_json)" != "$want" ] || continue
+    case $(pi_image_freshness "$(printf '%s\n' "$json" | pi_image_source_hash_from_json)" "$want") in
+      fresh) continue ;;
+      nohash) echo "build.sh: $p records no source hash (built before build.sh recorded one, or not by build.sh)" >&2 ;;
+      *) echo "build.sh: $p is stale: built from other sources than this checkout" >&2 ;;
+    esac
     build_pack "$p" "$@"
     rebuilt="$rebuilt $p"
   done

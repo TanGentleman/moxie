@@ -1060,6 +1060,7 @@ case_option_guards() {
   contains '[COMMAND [ARG...]]' "$(o)" "help documents normal-mode commands"
   contains '--image PACK' "$(o)" "help documents the image flag"
   contains 'PI_IMAGE, PI_EGRESS, PI_MODEL_URL' "$(o)" "help documents the config env vars"
+  contains 'zigpeek), or that records no source hash, is refused' "$(o)" "help names both stale-image refusals"
   log_lacks "network create" "help has no side effects"
 }
 
@@ -1788,7 +1789,9 @@ case_stale_image() {
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 2 "an image with no source hash is refused"
-  contains "image pi-full:local records no source hash (built before run.sh checked it, or not by build.sh); rebuild it: $root/build.sh full" "$(e)" "no hash names build.sh PACK"
+  contains "image pi-full:local records no source hash (built before build.sh recorded one, or not by build.sh); rebuild: $root/build.sh stale" "$(e)" "no hash names build.sh stale"
+  not_contains "is stale" "$(e)" "an image with no hash is not called stale"
+  contains "or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" "$(e)" "no hash names the escape"
   log_lacks "CALL run " "no hash starts no container"
   : > "$logfile"
   case_env="PI_ALLOW_STALE_IMAGE=1"
@@ -1801,16 +1804,27 @@ case_stale_image() {
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 2 "only PI_ALLOW_STALE_IMAGE=1 is the escape"
   case_env=""
-  # images marks it, and names the command.
+  # images tells stale from no hash, and names the command for each.
   image_json "$pi_now" "netlock,pi" > "$world/images/pi-min_local.json"
   (cd "$t/project" && pi "$run_sh" images)
   expect_status 0 "images lists a stale pack"
   contains "* full    pi-full:local    stale" "$(o)" "images marks the stale pack"
   contains "  min     pi-min:local     yes" "$(o)" "images marks a current pack as built"
-  contains "stale: built from older sources; run.sh refuses it. Rebuild: $root/build.sh stale" "$(o)" "images names the rebuild"
+  contains "stale: built from other sources than this checkout; run.sh refuses it. Rebuild: $root/build.sh stale" "$(o)" "images names the rebuild"
+  not_contains "nohash" "$(o)" "no nohash line without such a pack"
+  image_json "$pi_now" "zig,zigpeek,enforcer,netlock,pi,gh,nvim,zls" - > "$world/images/pi-zig_local.json"
+  (cd "$t/project" && pi "$run_sh" images)
+  contains "  zig     pi-zig:local     nohash" "$(o)" "images marks a pack with no hash as nohash, not stale"
+  contains "* full    pi-full:local    stale" "$(o)" "images marks the stale pack next to a nohash one"
+  contains "nohash: records no source hash (built before build.sh recorded one, or not by build.sh); run.sh refuses it. Rebuild: $root/build.sh stale" "$(o)" "images explains nohash and names the rebuild"
   image_json "$pi_now" > "$world/images/pi-full_local.json"
   (cd "$t/project" && pi "$run_sh" images)
+  not_contains "stale:" "$(o)" "no stale line when no pack is stale"
+  contains "nohash: records no source hash" "$(o)" "the nohash line stands alone"
+  rm -f "$world/images/pi-zig_local.json"
+  (cd "$t/project" && pi "$run_sh" images)
   not_contains "stale" "$(o)" "no stale line when every pack is current"
+  not_contains "nohash" "$(o)" "no nohash line when every pack is current"
 }
 
 # machine.env: below the shell and the flags, above the defaults; one
