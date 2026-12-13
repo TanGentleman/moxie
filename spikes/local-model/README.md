@@ -19,8 +19,8 @@ and the local model, no OpenRouter key needed), or add `--egress offline` for
 the local model alone.
 Another model is another `models/<name>.json`; run any command with
 `LOCAL_MODEL=<name>` to use it, one model at a time.
-Guide: [GUIDE.md](GUIDE.md); for a new Mac whose weights are already
-downloaded, [section 1b](GUIDE.md#1b-a-new-mac-with-an-omlx-model-already-downloaded).
+Guide: [GUIDE.md](GUIDE.md); to add a model, or to use weights that are
+already on the Mac, see [section 5](GUIDE.md#5-add-another-model).
 
 Needs [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`);
 `jq` ships with macOS 26. uv installs Python 3.12 itself. Everything goes in
@@ -81,11 +81,8 @@ closed laptop lid still sleeps. The gateway forwards oMLX's keepalives while
 a prompt is read, so a long prefill is not cut by `pi-proxy`'s 10-minute idle
 timeout.
 
-If the backend fails to load the weights on a 32 GB Mac, macOS's GPU memory
-limit is too low: `sudo sysctl iogpu.wired_limit_mb=28672` raises it until reboot.
-oMLX's memory guard can also refuse a load or a long prompt. `aggressive`
-keeps 1.5 GB of RAM free and can compress half of other apps' active memory.
-If it still refuses, close apps or lower `LOCAL_MODEL_CONTEXT`. Setting the flag
-to `off` in `models/inkling-2-mini.json` risks macOS killing the backend, so
-don't use `off` on an unattended run.
-`$LOCAL_MODEL_HOME/omlx/logs/server.log` says why.
+oMLX's memory guard can refuse a load or a long prompt. `aggressive` keeps
+1.5 GB of RAM free and can compress half of other apps' active memory. If it
+still refuses, close apps or lower `LOCAL_MODEL_CONTEXT`. Do not set the guard
+to `off` for an unattended run: macOS can then kill the backend. For the load
+errors and their fixes, see [GUIDE section 6](GUIDE.md#6-if-the-model-does-not-load).
