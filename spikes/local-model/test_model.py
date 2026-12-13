@@ -1,6 +1,7 @@
 """The model CLI and config.py with a fake venv (fake oMLX and gateway), so
 no MLX, oMLX or weights are needed."""
 import dataclasses
+import http.server
 import json
 import os
 import shutil
@@ -199,8 +200,11 @@ class CLI(unittest.TestCase):
         self.wait_up(p)
         s = self.status()
         self.assertEqual((s["url"], s["model_url"]), (f"http://127.0.0.1:{self.port}/v1", None))
-        self.assertIn("a server is running on", self.fails("serve"))
-        self.assertIn("a server is running", self.fails("uninstall"))
+        running_here = f"model serve for {self.home} is running (pid {p.pid}); stop it with Ctrl-C"
+        self.assertIn(running_here, self.fails("serve"))
+        self.assertIn(running_here, self.fails("uninstall"))
+        pids = os.path.join(self.home, "run", "serve.pids")
+        self.assertTrue(os.path.isfile(pids))
         backend = self.backend_pid()
         p.send_signal(signal.SIGINT)
         out, _ = p.communicate(timeout=30)
@@ -210,6 +214,7 @@ class CLI(unittest.TestCase):
         with open(os.path.join(self.home, "backend.exited")) as f:
             self.assertEqual(int(f.read()), backend)  # exited before serve did
         self.assertFalse(running(backend))
+        self.assertFalse(os.path.exists(pids))
         self.assertEqual(self.status(), down)
 
     def test_closing_the_terminal_unloads(self):
@@ -560,7 +565,7 @@ sys.exit({1 if hf_fails else 0})
         self.assertIn("was not made by model install", self.fails("install"))
         write(os.path.join(self.home, ".local-model-spike"), "")
         self.wait_up(self.serve())
-        self.assertIn("a server is running on", self.fails("install"))
+        self.assertIn(f"model serve for {self.home} is running", self.fails("install"))
         with open(os.path.join(self.home, "uv.calls")) as f:
             self.assertEqual({l.split()[-1] for l in f}, {"--version"})  # no lock or sync
 
@@ -633,19 +638,65 @@ sys.exit({1 if hf_fails else 0})
         self.assertIn("holds files install did not make", out)
         self.assertEqual(os.listdir(self.home), ["notes.txt"])
 
-    def test_uninstall_refuses_a_running_backend(self):
-        srv = socket.socket()
-        self.addCleanup(srv.close)
-        srv.bind(("127.0.0.1", int(self.env["LOCAL_MODEL_BACKEND_PORT"])))
-        srv.listen()
-        def answer():
-            c, _ = srv.accept()
-            with c:
-                c.sendall(b"HTTP/1.0 200 OK\r\n\r\n")
-        threading.Thread(target=answer, daemon=True).start()
-        self.assertIn(f"something answers on 127.0.0.1:{self.env['LOCAL_MODEL_BACKEND_PORT']}",
-                      self.fails("uninstall"))
+    def test_other_servers_on_the_ports(self):
+        """Another home's serve, or any program, on the ports stops only serve,
+        which needs them; install and uninstall are about this home."""
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                self.send_response(200); self.end_headers()
+        bport = int(self.env["LOCAL_MODEL_BACKEND_PORT"])
+        servers = [http.server.ThreadingHTTPServer(("127.0.0.1", p), H) for p in (self.port, bport)]
+        for srv in servers:
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+        self.assertIn(f"something else answers on 127.0.0.1:{self.port} (another LOCAL_MODEL_HOME's serve, "
+                      "or another program); stop it or set LOCAL_MODEL_PORT", self.fails("serve"))
+        servers[0].shutdown()
+        self.assertIn(f"something answers on 127.0.0.1:{bport} (LOCAL_MODEL_BACKEND_PORT)", self.fails("serve"))
+        self.fake_install_tools()
+        code, out = self.answered("y", "install")
+        self.assertEqual(code, 0, out)
+        code, out = self.answered("y", "uninstall")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.lexists(os.path.join(self.home, "venv")), out)
+
+    def test_stale_serve_pids(self):
+        """A pid file left by a serve that is gone, or whose pid the OS gave to
+        another process, stops nothing; a live recorded process does."""
+        self.fake_install_tools()
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        def lstart(pid):
+            return " ".join(subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], capture_output=True,
+                                           text=True, check=True).stdout.split())
+        pids = os.path.join(self.home, "run", "serve.pids")
+        write(pids, f"{dead.pid} {lstart(os.getpid())}\n{os.getpid()} Mon Jan  1 00:00:00 2001\nx y\n\n")
+        code, out = self.answered("y", "install")
+        self.assertEqual(code, 0, out)
+        write(pids, f"{dead.pid} {lstart(os.getpid())}\n{os.getpid()} {lstart(os.getpid())}\n")
+        for cmd in ("install", "uninstall", "serve"):
+            with self.subTest(cmd=cmd):
+                self.assertIn(f"model serve for {self.home} is running (pid {os.getpid()})", self.fails(cmd))
         self.assertTrue(os.path.isdir(os.path.join(self.home, "venv")))
+
+    def test_a_killed_serves_backend_still_counts(self):
+        p = self.serve()
+        self.wait_up(p)
+        backend = self.backend_pid()
+        os.kill(p.pid, signal.SIGKILL)  # not its group: the backend and gateway are left running
+        p.wait()
+        self.addCleanup(lambda: running(backend) and os.killpg(p.pid, signal.SIGKILL))
+        self.fake_install_tools()
+        self.assertIn(f"model serve for {self.home} is running (pid {backend})", self.fails("install"))
+        os.killpg(p.pid, signal.SIGKILL)
+        for _ in range(100):
+            if self.status()["state"] == "down" and not running(backend):
+                break
+            time.sleep(0.05)
+        code, out = self.answered("y", "install")
+        self.assertEqual(code, 0, out)
 
 
 class Config(unittest.TestCase):

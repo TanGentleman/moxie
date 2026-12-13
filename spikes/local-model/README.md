@@ -26,7 +26,8 @@ Needs [uv](https://docs.astral.sh/uv/) 0.10.4 or later (`curl -LsSf https://astr
 `model install` refuses an older uv, per `required-version` in `pyproject.toml`);
 `jq` ships with macOS 26. uv installs Python 3.12 itself. Everything goes in
 `~/.local/share/local-model` (`LOCAL_MODEL_HOME`): Python, uv cache, venv,
-Hugging Face cache, weights (`models/<name>/`), logs, evals, and the backend's
+Hugging Face cache, weights (`models/<name>/`), logs, evals, `serve`'s pid file
+(`run/serve.pids`), and the backend's
 state (`omlx/`: settings, logs, KV cache, and its HOME and TMPDIR), so
 `uninstall` removes all of it.
 

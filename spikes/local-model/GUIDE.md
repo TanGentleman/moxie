@@ -51,8 +51,10 @@ $S/model serve --containers    # "ready after Ns"; Ctrl-C unloads the model
 
 `--containers` also listens on the container network. macOS adds that address
 only when a container starts, so the gateway waits for it. While `serve` runs,
-the Mac does not go to idle sleep. A second `serve`, or `install`, refuses
-while the first one runs.
+the Mac does not go to idle sleep. `serve` records its processes in
+`$H/run/serve.pids`. `install`, `uninstall` and a second `serve` refuse while
+they run. A server on port 8090 from another `LOCAL_MODEL_HOME`, or another
+program, stops only `serve`, which needs the port; its error says which.
 
 From another tab:
 
@@ -263,7 +265,8 @@ $S/model uninstall               # --keep-model keeps the weights
 ```
 
 `uninstall` deletes only what `install` and `serve` made. It refuses a folder
-without the `.local-model-spike` marker, and it refuses while a server runs.
+without the `.local-model-spike` marker, and it refuses while this folder's
+`serve` runs.
 Only macOS's own Metal shader cache stays outside `$H`.
 
 ## Security notes

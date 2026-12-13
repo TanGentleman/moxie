@@ -29,8 +29,40 @@ probe() { # host [port]; up, loading, failed or down, from the gateway's (or bac
   esac
 }
 state() { probe 127.0.0.1; }
-not_serving() { # what; dies while the gateway or anything on the backend port answers
-  [ "$(state)" = down ] || die "a server is running on 127.0.0.1:$port; stop it with Ctrl-C in its terminal, then $1"
+
+# serve records its own pid, the backend's and the gateway's in run/serve.pids,
+# each with its start time, so a pid the OS has reused is not taken for one of
+# them. A backend left by a killed serve still counts.
+serve_pids="$home/run/serve.pids"
+pid_start() { # pid; its start time, spaces collapsed
+  local s
+  s=$(ps -p "$1" -o lstart= 2>/dev/null) || return 1
+  [ -n "$s" ] || return 1
+  # Unquoted on purpose: lstart pads with spaces ("Dec  5"); no glob characters.
+  echo $s
+}
+pid_record() { printf '%s %s\n' "$1" "$(pid_start "$1" || true)"; }
+home_serving() { # prints a live pid that this home's serve recorded
+  local pid start
+  [ -f "$serve_pids" ] || return 1
+  while read -r pid start; do
+    case $pid in ''|*[!0-9]*) continue ;; esac
+    if [ -n "$start" ] && pid_alive "$pid" && [ "$(pid_start "$pid" || true)" = "$start" ]; then
+      printf '%s\n' "$pid"; return 0
+    fi
+  done <"$serve_pids"
+  return 1
+}
+not_serving() { # what; dies while this home's serve, or what it started, runs
+  local pid
+  if pid=$(home_serving); then
+    die "model serve for $home is running (pid $pid); stop it with Ctrl-C in its terminal, then $1"
+  fi
+}
+ports_free() { # what; also dies while anything answers on the ports serve takes
+  not_serving "$1"
+  [ "$(state)" = down ] ||
+    die "something else answers on 127.0.0.1:$port (another LOCAL_MODEL_HOME's serve, or another program); stop it or set LOCAL_MODEL_PORT, then $1"
   [ "$(probe 127.0.0.1 "$backend_port")" = down ] ||
     die "something answers on 127.0.0.1:$backend_port (LOCAL_MODEL_BACKEND_PORT); stop it, then $1"
 }
@@ -115,7 +147,7 @@ cmd_uninstall() {
   [ -f "$marker" ] || die "$home has no $(basename "$marker"); not deleting anything"
   need_jq
   not_serving "uninstall"
-  # run/ holds pid files from installs before Nov 2026.
+  # run/ holds serve.pids; not_serving has found none of them running.
   for f in venv python uv-cache hf logs run evals omlx models; do
     if [ "$f" = models ] && [ "$keep" = 1 ]; then continue; fi
     if [ -e "$home/$f" ]; then items+=("$home/$f"); fi
@@ -210,6 +242,8 @@ stop_children() {
     sleep 1; n=$((n - 1))
   done
   for p in ${pids[@]+"${pids[@]}"}; do wait "$p" 2>/dev/null || true; done
+  # Another serve of this home may have written it since; leave that one's.
+  if [ -f "$serve_pids" ] && read -r p _ <"$serve_pids" && [ "$p" = $$ ]; then rm -f "$serve_pids"; fi
   echo "stopped; the model is unloaded"
 }
 
@@ -221,7 +255,7 @@ cmd_serve() {
   info=$(model_info) || exit 1
   name=$(jq -r .name <<<"$info"); backend=$(jq -r .backend <<<"$info")
   [ "$(jq -r .installed <<<"$info")" = true ] || die "weights for $name missing; run: $cli install"
-  not_serving "serve again"
+  ports_free "serve again"
   listen=(--listen "127.0.0.1:$port")
   if [ "$containers" = 1 ]; then listen+=(--listen "$(container_gateway):$port"); fi
   mkdir -p "$home/logs"
@@ -235,13 +269,15 @@ cmd_serve() {
 
   trap stop_children EXIT
   trap 'exit 130' INT TERM HUP
+  mkdir -p "$home/run"
+  pid_record $$ >"$serve_pids"
   "$venv/bin/python" "$spike_dir/config.py" exec "$backend_port" >>"$home/logs/backend.log" 2>&1 &
-  pids+=($!)
+  pids+=($!); pid_record $! >>"$serve_pids"
   echo "backend $backend pid $! loading $name (log: $home/logs/backend.log)"
   context=$(jq -r '.context // empty' <<<"$info")
   "$venv/bin/python" "$spike_dir/gateway.py" "${listen[@]}" --upstream "127.0.0.1:$backend_port" \
     --model-name "$name" ${context:+--context "$context"} --log "$home/logs/requests.jsonl" &
-  pids+=($!)
+  pids+=($!); pid_record $! >>"$serve_pids"
   # An idle Mac sleeps, and a sleeping Mac serves nothing; caffeinate holds
   # that off until serve exits (a closed laptop lid still sleeps).
   if command -v caffeinate >/dev/null; then
