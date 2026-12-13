@@ -73,6 +73,24 @@ pi_image_capabilities_from_json() {
   ' 2>/dev/null
 }
 
+# What an image was built from: its pi-container.source-hash label, which
+# build.sh sets (images.sh pi_pack_source_hash). Empty when the image records
+# none: built before the label, or not by build.sh.
+pi_image_source_hash_from_json() {
+  jq -r '
+    (.[0]?.variants[0]?.config.config.Labels // {})["pi-container.source-hash"]?
+    | select(type == "string") // empty
+  ' 2>/dev/null
+}
+
+# Is an image built from these sources? fresh, stale (another hash) or
+# unknown (no hash recorded).
+pi_image_freshness() { # recorded hash, wanted hash
+  if [ -z "$1" ]; then printf 'unknown\n'
+  elif [ "$1" = "$2" ]; then printf 'fresh\n'
+  else printf 'stale\n'; fi
+}
+
 # Classify a network inspect payload:
 #   ok             configuration.mode is hostOnly
 #   not-host-only  a different mode is present

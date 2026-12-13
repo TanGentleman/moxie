@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build an image pack from the repo root context.
-#   build.sh PACK|all [container build options...]
-# PACK is one of: min full zig tools editor.
+#   build.sh PACK|all|stale [container build options...]
+# PACK is one of: min full zig tools editor. stale rebuilds each built pack
+# whose sources changed since its build (run.sh refuses those).
 #   build.sh fleet
 # runs fleet's go vet and tests, then cross-compiles fleetd for macOS
 # (arm64), all in a pinned Go image, so the Mac needs no Go. A failing check
@@ -9,7 +10,9 @@
 set -euo pipefail
 
 here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+. "$here/names.sh"
 . "$here/images.sh"
+. "$here/lib/inspect.sh"
 cli="${CONTAINER_CLI:-container}"
 # Must be at least fleet/go.mod's go version; GOTOOLCHAIN=local refuses to
 # download a newer one.
@@ -19,7 +22,7 @@ usage() {
   cat <<'EOF'
 Build a pi-container image pack from the repo root context.
 
-  build.sh PACK|all [container build options...]
+  build.sh PACK|all|stale [container build options...]
 
 Pi packs (pick one with PI_IMAGE or run.sh --image):
   min     pi-min:local     Pi, git, jq, ripgrep, fd; no enforcer, gh or Zig stage
@@ -29,6 +32,8 @@ Other packs (run.sh --manual --image PACK):
   tools   pi-tools:local   Zig, zigpeek, enforcer, git, jq, ripgrep, fd; no Pi
   editor  pi-editor:local  tools + Neovim + ZLS
   all     build every pack
+  stale   rebuild each built pack whose sources (Dockerfile, enforcer,
+          zigpeek) changed since it was built; run.sh refuses those
   fleet   not an image: cross-compile fleetd for macOS arm64 into
           fleet/bin/fleetd, inside a pinned Go image
 
@@ -78,18 +83,34 @@ if [ $# -gt 0 ]; then
 fi
 
 build_pack() { # pack, [container build options...]
-  local pack=$1 target tag
+  local pack=$1 target tag hash
   shift
   target=$(pi_pack_target "$pack") || { echo "build.sh: unknown pack '$pack' (try --help)" >&2; exit 2; }
   tag=$(pi_pack_tag "$pack")
+  hash=$(pi_pack_source_hash "$pack" "$here/..") || { echo "build.sh: cannot hash the sources of $pack" >&2; exit 1; }
   printf 'build.sh: %s -> %s (target %s)\n' "$pack" "$tag" "$target" >&2
-  "$cli" build "$@" -t "$tag" --target "$target" -f "$here/Dockerfile" "$here/.."
+  "$cli" build "$@" --build-arg "PI_CONTAINER_SOURCE_HASH=$hash" \
+    -t "$tag" --target "$target" -f "$here/Dockerfile" "$here/.."
 }
 
 if [ "$pack" = all ]; then
   for p in $pi_pack_names; do
     build_pack "$p" "$@"
   done
+elif [ "$pack" = stale ]; then
+  # Packs that are not built stay unbuilt; an image with no recorded hash
+  # counts as stale, as run.sh refuses it.
+  "$cli" system status >/dev/null 2>&1 || { echo "build.sh: '$cli' is not answering; run 'container system start'" >&2; exit 1; }
+  rebuilt=""
+  for p in $pi_pack_names; do
+    json=$("$cli" image inspect "$(pi_pack_tag "$p")" 2>/dev/null) || continue
+    want=$(pi_pack_source_hash "$p" "$here/..") || { echo "build.sh: cannot hash the sources of $p" >&2; exit 1; }
+    [ "$(printf '%s\n' "$json" | pi_image_source_hash_from_json)" != "$want" ] || continue
+    build_pack "$p" "$@"
+    rebuilt="$rebuilt $p"
+  done
+  if [ -n "$rebuilt" ]; then echo "build.sh: rebuilt$rebuilt" >&2
+  else echo "build.sh: every built pack is up to date" >&2; fi
 else
   build_pack "$pack" "$@"
 fi

@@ -62,6 +62,16 @@ eq '' "$(printf '%s' "$(image_json '"Env":["PATH=/usr/bin"]' '')" | pi_image_cap
 eq '' "$(printf '%s' '{"Env":["PI_CONTAINER_CAPABILITIES=pi"]}' | pi_image_capabilities_from_json)" "top-level Env is ignored"
 eq 'enforcer,netlock,pi,gh' "$(pi_image_capabilities_from_json < "$fixtures/image/inspect.json")" "recorded pi-full image capabilities"
 neq "" "$(pi_image_version_from_json < "$fixtures/image/inspect.json")" "recorded pi-full image version"
+# The source hash rides in the same Labels map as pi-container.pi-version
+# (label-version.json); the recorded image predates it.
+eq "" "$(pi_image_source_hash_from_json < "$fixtures/image/inspect.json")" "a recorded image from before the label has no source hash"
+eq abc123 "$(image_json '"Labels":{"pi-container.pi-version":"1.4.0","pi-container.source-hash":"abc123"}' '' | pi_image_source_hash_from_json)" "source hash from the label"
+eq "" "$(image_json '"Labels":{"pi-container.source-hash":7}' '' | pi_image_source_hash_from_json)" "a non-string hash is none"
+eq "" "$(image_json '"Env":["PI_CONTAINER_SOURCE_HASH=abc"]' '' | pi_image_source_hash_from_json)" "the hash is read from the label only"
+eq "" "$(printf 'not json' | pi_image_source_hash_from_json)" "bad JSON has no hash"
+eq fresh "$(pi_image_freshness abc abc)" "same hash is fresh"
+eq stale "$(pi_image_freshness abc def)" "another hash is stale"
+eq unknown "$(pi_image_freshness "" def)" "no hash is unknown, not fresh"
 
 # --- network verdict -------------------------------------------------------
 network_host_only_json='[{"configuration":{"name":"pi-locked","mode":"hostOnly","ipv4Subnet":"172.30.240.0/24","labels":{}},"status":{"ipv4Subnet":"172.30.240.0/24","ipv4Gateway":"172.30.240.1"}}]'

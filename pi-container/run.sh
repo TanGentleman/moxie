@@ -75,6 +75,10 @@ Run options:
   --scratch           no agent volume: Pi's sessions and installs end with the run;
                       the current folder is still mounted
 
+An image built from older sources than this checkout (Dockerfile, enforcer,
+zigpeek) is refused; rebuild with build.sh stale, or run it once as it is with
+PI_ALLOW_STALE_IMAGE=1.
+
 PI_EXTRA_TUNNEL=HOST[,HOST...] (or https://HOST), in the shell or the env file,
 adds hosts to the profile's tunnel for runs behind pi-proxy.
 
@@ -303,7 +307,7 @@ case "${1:-}" in
     ;;
   images)
     [ $# -eq 1 ] || { echo "run.sh: images takes no arguments" >&2; exit 2; }
-    runtime=1
+    runtime=1 stale=0
     command -v "$cli" >/dev/null 2>&1 && "$cli" system status >/dev/null 2>&1 || runtime=0
     printf '  %-7s %-16s %-6s %s\n' PACK TAG BUILT CAPABILITIES
     for p in $pi_pack_names; do
@@ -314,6 +318,8 @@ case "${1:-}" in
         built='?'
       elif json=$("$cli" image inspect "$tag" 2>/dev/null); then
         built=yes
+        if [ "$(pi_image_freshness "$(printf '%s\n' "$json" | pi_image_source_hash_from_json)" \
+              "$(pi_pack_source_hash "$p" "$here/.." || true)")" != fresh ]; then built=stale; stale=1; fi
         c=$(printf '%s\n' "$json" | pi_image_capabilities_from_json)
         [ -z "$c" ] || caps=$c
       fi
@@ -322,6 +328,7 @@ case "${1:-}" in
       printf '%s %-7s %-16s %-6s %s\n' "$mark" "$p" "$tag" "$built" "$caps"
     done
     printf '* the effective image (%s); build one with: %s/build.sh PACK\n' "$pack_source" "$here"
+    [ "$stale" = 0 ] || printf 'stale: built from older sources; run.sh refuses it. Rebuild: %s/build.sh stale\n' "$here"
     [ "$runtime" = 1 ] || echo "run.sh: '$cli' is not answering, so BUILT is unknown; run 'container system start'" >&2
     exit 0
     ;;
@@ -445,6 +452,26 @@ require_agent_image() {
   echo "run.sh: if 'container system start' has not run yet, start it first" >&2
   echo "run.sh: otherwise build it: $(pi_pack_build_hint "$pack" "$here")" >&2
   exit 1
+}
+
+# An image built from other sources than this checkout is refused: after a
+# pull moves a pin, the Dockerfile or the enforcer, it would run what the
+# checkout no longer describes. No run builds an image (a fleet turn must not
+# start a build); the refusal names the command. PI_ALLOW_STALE_IMAGE=1 runs
+# it as it is.
+require_fresh_image() {
+  local json have want
+  [ "${PI_ALLOW_STALE_IMAGE:-}" != 1 ] || return 0
+  json=$("$cli" image inspect "$image" 2>/dev/null) || return 0  # require_agent_image refused already
+  have=$(printf '%s\n' "$json" | pi_image_source_hash_from_json)
+  want=$(pi_pack_source_hash "$pack" "$here/..") || { echo "run.sh: cannot hash the sources of the $pack pack below $here/.." >&2; exit 2; }
+  case $(pi_image_freshness "$have" "$want") in
+    fresh) return 0 ;;
+    unknown) echo "run.sh: image $image records no source hash (built before run.sh checked it, or not by build.sh); rebuild it: $(pi_pack_build_hint "$pack" "$here")" >&2 ;;
+    *) echo "run.sh: image $image is stale: its sources ($(pi_pack_sources "$pack" | tr '\n' ' ' | sed 's/ $//')) changed since it was built; rebuild: $here/build.sh stale" >&2 ;;
+  esac
+  echo "run.sh: or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" >&2
+  exit 2
 }
 
 volume_exists() { "$cli" volume list -q 2>/dev/null | grep -qx "$1"; }
@@ -1012,6 +1039,7 @@ if [ "$manual" = 1 ]; then
   [ -n "$clone" ] || guard_mount
   acquire_host_lock
   require_agent_image
+  require_fresh_image
   ensure_nvim_mounts
   [ $# -gt 0 ] || set -- bash
   args=(run --rm -i --init --network default
@@ -1074,6 +1102,7 @@ require_env
 image_caps=""
 if [ "${1:-}" != proxy ]; then
   require_agent_image
+  require_fresh_image
   image_caps=$(image_capabilities || true)
   require_image_capability "$image_caps" pi
   # The egress lock needs iptables in the image; egress mode has no lock.

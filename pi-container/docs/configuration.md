@@ -192,7 +192,31 @@ pic pi --model openrouter/<model>:high
 
 One Dockerfile builds every pack. `./build.sh PACK` builds one from the repo
 root context and tags it; `./build.sh all` builds all five. `run.sh images`
-lists them, marks the effective one, and says which are built.
+lists them, marks the effective one, and says which are built and which are
+stale.
+
+### Stale images
+
+`build.sh` records what a pack was built from in the image's
+`pi-container.source-hash` label: a hash of each source file's path and
+contents, as the build context sees them. The sources are
+`pi-container/Dockerfile` for every pack, `enforcer/` for every pack with
+enforcer, and `zigpeek/` for `zig`, `tools` and `editor`. A pull that moves a
+pin, the Dockerfile or the enforcer source therefore changes the hash. A
+comment-only edit to the Dockerfile changes it too.
+
+Every command that runs the image (Pi, `check`, `--manual`, fleet turns)
+compares the label with the checkout and refuses with exit 2 when they
+differ, or when the image records no hash (built before this check, or not by
+`build.sh`). No run builds an image; the refusal names the command:
+
+```sh
+./build.sh stale     # rebuild each built pack whose sources changed; unbuilt packs stay unbuilt
+```
+
+`PI_ALLOW_STALE_IMAGE=1` runs a stale image as it is, for a Mac that cannot
+rebuild now. Fleet turns never get it, so `pic serve --check` fails on a
+stale image.
 
 | Pack | Tag | Contents | Capabilities |
 | --- | --- | --- | --- |
@@ -212,7 +236,8 @@ If a check fails, nothing is built. `pic serve` runs that binary.
 
 Pass extra `container build` options after the pack, for example
 `./build.sh min --build-arg PI_VERSION=1.10.0`. Rebuilding replaces the tag
-and reuses the layer cache; `--no-cache` forces a clean build.
+and reuses the layer cache; `--no-cache` forces a clean build. Such an image
+still records the checkout's source hash, so `run.sh` takes it as current.
 
 `run.sh` prints the instance, image, pack, capabilities, egress and model_url
 to stderr before it starts. Images record `PI_CONTAINER_CAPABILITIES`; each
@@ -407,6 +432,7 @@ exit 2 and name `pic migrate`; see
 
 | Variable | Default | Effect |
 | --- | --- | --- |
+| `PI_ALLOW_STALE_IMAGE` | unset | `1` runs an image whose source hash differs from the checkout, or that records none. See [Stale images](#stale-images). |
 | `PI_CPUS` | `4` | CPUs for normal and manual containers. |
 | `PI_MEMORY` | `4G` | Memory for normal and manual containers. |
 | `PI_MODEL_CONTEXT` | `LOCAL_MODEL_CONTEXT`, else `65536` | Context window Pi is told for the model behind an http `model_url`. See [Model context](#model-context). |

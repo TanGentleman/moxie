@@ -113,6 +113,40 @@ for ref in $(sed -n 's/.*COPY --from=\([^ ]*\).*/\1/p' "$root/Dockerfile" | sort
   esac
 done
 
+# Source hashes: what each pack is built from, path and contents.
+. "$root/names.sh"
+eq "pi-container/Dockerfile" "$(pi_pack_sources min)" "min is built from the Dockerfile alone"
+eq "pi-container/Dockerfile enforcer" "$(pi_pack_sources full | tr '\n' ' ' | sed 's/ $//')" "full adds enforcer"
+for p in zig tools editor; do
+  eq "pi-container/Dockerfile enforcer zigpeek" "$(pi_pack_sources "$p" | tr '\n' ' ' | sed 's/ $//')" "$p adds zigpeek"
+done
+rc 1 "no sources for an unknown pack" pi_pack_sources nope
+for p in $pi_pack_names; do
+  case $(pi_pack_source_hash "$p" "$root/..") in
+    [0-9a-f]???????????????????????????????????????????????????????????????) pass ;;
+    *) fail "$p has no source hash" ;;
+  esac
+done
+eq "$(pi_pack_source_hash zig "$root/..")" "$(pi_pack_source_hash editor "$root/..")" "packs with the same sources share a hash"
+src=$(mktemp -d)
+mkdir -p "$src/pi-container" "$src/enforcer/src" "$src/enforcer/.zig-cache" "$src/enforcer/zig-out" "$src/zigpeek"
+printf 'FROM x\n' > "$src/pi-container/Dockerfile"; printf 'a\n' > "$src/enforcer/src/main.zig"
+h0=$(pi_pack_source_hash full "$src")
+m0=$(pi_pack_source_hash min "$src")
+printf 'junk\n' > "$src/enforcer/.zig-cache/o"; printf 'junk\n' > "$src/enforcer/zig-out/bin"; : > "$src/enforcer/.DS_Store"
+eq "$h0" "$(pi_pack_source_hash full "$src")" "build output and .DS_Store do not count"
+eq "$h0" "$(cd / && pi_pack_source_hash full "$src")" "the hash does not depend on the working directory"
+printf 'b\n' > "$src/enforcer/src/main.zig"
+h1=$(pi_pack_source_hash full "$src")
+[ "$h0" != "$h1" ] && pass || fail "an enforcer edit does not change full's hash"
+eq "$m0" "$(pi_pack_source_hash min "$src")" "min ignores enforcer"
+mv "$src/enforcer/src/main.zig" "$src/enforcer/src/other.zig"
+[ "$h1" != "$(pi_pack_source_hash full "$src")" ] && pass || fail "a rename does not change the hash"
+printf '# a comment\n' >> "$src/pi-container/Dockerfile"
+[ "$m0" != "$(pi_pack_source_hash min "$src")" ] && pass || fail "a Dockerfile edit does not change min's hash"
+rc 1 "no hash without the sources" pi_pack_source_hash min "$src/nowhere"
+rm -rf "$src"
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/container" <<'EOF'
@@ -122,7 +156,8 @@ EOF
 chmod +x "$tmp/container"
 BUILD_LOG="$tmp/log" CONTAINER_CLI="$tmp/container" bash "$root/build.sh" min --no-cache >/dev/null 2>&1
 built=$(cat "$tmp/log" 2>/dev/null || true)
-contains 'build --no-cache -t pi-min:local --target min' "$built" "build.sh passes target and tag"
+hash_min=$(test_source_hash min)
+contains "build --no-cache --build-arg PI_CONTAINER_SOURCE_HASH=$hash_min -t pi-min:local --target min" "$built" "build.sh passes the source hash, target and tag"
 contains "-f $root/Dockerfile $root/.." "$built" "build.sh uses the repo root context"
 
 fleet=$(cd "$root/../fleet" && pwd -P)
@@ -138,6 +173,42 @@ contains 'go build -trimpath -ldflags "-X main.commit=$FLEETD_COMMIT" -o /out/fl
 contains "-e FLEETD_COMMIT=$(git -C "$root/.." rev-parse HEAD)" "$built" "fleet build stamps the commit"
 contains "go vet ./... && go test -count=1 ./... &&" "$built" "fleet build runs vet and tests first, and stops if they fail"
 rc 2 "fleet takes no options" env CONTAINER_CLI="$tmp/container" BUILD_LOG="$tmp/log" bash "$root/build.sh" fleet --no-cache
+
+# build.sh stale rebuilds only built packs whose recorded hash differs.
+cat > "$tmp/stalectr" <<'CTR'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "system status") exit 0 ;;
+  "image inspect")
+    f="$STALE_WORLD/${3%%:*}.json"
+    [ -f "$f" ] && cat "$f" || exit 1 ;;
+  build\ *) printf '%s\n' "$*" >> "$BUILD_LOG" ;;
+  *) exit 1 ;;
+esac
+CTR
+chmod +x "$tmp/stalectr"
+mkdir -p "$tmp/sw"
+label() { printf '[{"variants":[{"config":{"config":{"Labels":{"pi-container.source-hash":"%s"}}}}]}]' "$1"; }
+label "$hash_min" > "$tmp/sw/pi-min.json"            # current
+label 0000 > "$tmp/sw/pi-full.json"                  # stale
+printf '[{"variants":[{"config":{"config":{}}}]}]' > "$tmp/sw/pi-editor.json"   # no hash recorded
+rm -f "$tmp/log"
+out=$(STALE_WORLD="$tmp/sw" BUILD_LOG="$tmp/log" CONTAINER_CLI="$tmp/stalectr" bash "$root/build.sh" stale 2>&1)
+eq 0 "$?" "build.sh stale succeeds"
+built=$(cat "$tmp/log" 2>/dev/null || true)
+contains "--target full " "$built" "a stale pack is rebuilt"
+contains "--target editor " "$built" "a pack with no recorded hash is rebuilt"
+not_contains "--target min " "$built" "a current pack is not rebuilt"
+not_contains "--target full-zig" "$built" "an unbuilt pack stays unbuilt"
+not_contains "--target tools" "$built" "an unbuilt pack stays unbuilt"
+contains "build.sh: rebuilt full editor" "$out" "stale names what it rebuilt"
+label "$(test_source_hash full)" > "$tmp/sw/pi-full.json"; label "$(test_source_hash editor)" > "$tmp/sw/pi-editor.json"
+rm -f "$tmp/log"
+out=$(STALE_WORLD="$tmp/sw" BUILD_LOG="$tmp/log" CONTAINER_CLI="$tmp/stalectr" bash "$root/build.sh" stale 2>&1)
+[ ! -s "$tmp/log" ] && pass || fail "build.sh stale built a current pack: $(cat "$tmp/log")"
+contains "every built pack is up to date" "$out" "stale says nothing to do"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/deadctr"; chmod +x "$tmp/deadctr"
+rc 1 "stale needs the container system" env CONTAINER_CLI="$tmp/deadctr" bash "$root/build.sh" stale
 image_go=$(sed -n 's/^fleet_go_image=golang:\([0-9.]*\)-.*/\1/p' "$root/build.sh")
 mod_go=$(sed -n 's/^go //p' "$fleet/go.mod")
 eq "$mod_go" "$(printf '%s\n%s\n' "$mod_go" "$image_go" | sort -V | head -n 1)" "the Go image ($image_go) is at least go.mod's Go ($mod_go)"

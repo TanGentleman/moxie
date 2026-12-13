@@ -113,7 +113,12 @@ else
         *) no "image $image lacks capability '$c' (has: $caps); run: $here/build.sh $pack_name"; image_ok=0 ;;
       esac
     done
-    [ "$image_ok" = 0 ] || ok "image $image is built, with Pi and the egress lock"
+    # Fleet turns never get PI_ALLOW_STALE_IMAGE, so a stale image fails here.
+    if [ "$(pi_image_freshness "$(printf '%s\n' "$image_json" | pi_image_source_hash_from_json)" \
+          "$(pi_pack_source_hash "$pack_name" "$root" || true)")" != fresh ]; then
+      no "image $image is older than this checkout's sources, so every turn would refuse it; run: $here/build.sh stale"; image_ok=0
+    fi
+    [ "$image_ok" = 0 ] || ok "image $image is built from this checkout, with Pi and the egress lock"
   fi
 fi
 

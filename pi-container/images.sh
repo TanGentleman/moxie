@@ -38,3 +38,35 @@ pi_pack_caps() { # pack
 pi_pack_build_hint() { # pack, here
   printf '%s/build.sh %s' "$2" "$1"
 }
+
+# What each pack is built from, below the repo root: the Dockerfile, then
+# enforcer/ for the packs with enforcer, and zigpeek/ for the Zig packs.
+# (full's build stage compiles zigpeek too, but full holds only enforcer.)
+pi_pack_sources() { # pack
+  case ${1:-} in
+    min) printf 'pi-container/Dockerfile\n' ;;
+    full) printf 'pi-container/Dockerfile\nenforcer\n' ;;
+    zig|tools|editor) printf 'pi-container/Dockerfile\nenforcer\nzigpeek\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# A hash of the pack's sources as the build context sees them (no
+# .zig-cache, zig-out or .DS_Store): each file's path and contents. build.sh
+# records it in the image's pi-container.source-hash label; run.sh refuses an
+# image whose label differs, so a pull that moves a pin or the enforcer cannot
+# run on an old image. Needs pi_sha256 (names.sh).
+pi_pack_source_hash() { # pack, repo root
+  local src sums
+  src=$(pi_pack_sources "$1") || return 1
+  sums=$(
+    f="" files=()
+    cd "$2" || exit 1
+    # shellcheck disable=SC2086
+    while IFS= read -r f; do files+=("$f"); done < <(find $src -type f \
+      ! -path '*/.zig-cache/*' ! -path '*/zig-out/*' ! -name .DS_Store 2>/dev/null | LC_ALL=C sort)
+    [ ${#files[@]} -gt 0 ] || exit 1
+    pi_sha256 "${files[@]}"
+  ) || return 1
+  printf '%s\n' "$sums" | pi_sha256 | awk '{print $1}'
+}

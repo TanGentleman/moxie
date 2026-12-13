@@ -145,6 +145,8 @@ COPY --from=zig /usr/local/bin/zigpeek /usr/local/bin/zigpeek
 COPY --from=zig /root/.agents/skills/zigpeek /root/.agents/skills/zigpeek
 RUN ln -s /opt/zig/zig /usr/local/bin/zig
 ENV PI_CONTAINER_CAPABILITIES="zig,zigpeek,enforcer,netlock"
+ARG PI_CONTAINER_SOURCE_HASH=""
+LABEL pi-container.source-hash="${PI_CONTAINER_SOURCE_HASH}"
 CMD ["bash"]
 
 FROM core AS agent
@@ -162,6 +164,10 @@ RUN npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSIO
 ENV PI_CONTAINER_PI_VERSION="${PI_VERSION}" \
     PI_CONTAINER_CAPABILITIES="netlock,pi"
 CMD ["pi"]
+# build.sh records what the pack was built from (pi_pack_source_hash), so
+# run.sh can refuse an image older than the checkout.
+ARG PI_CONTAINER_SOURCE_HASH=""
+LABEL pi-container.source-hash="${PI_CONTAINER_SOURCE_HASH}"
 
 FROM agent AS agent-gh
 RUN apt-get update \
@@ -187,6 +193,8 @@ COPY --from=zls /opt/zls /opt/zls
 RUN ln -s /opt/nvim-linux-arm64/bin/nvim /usr/local/bin/nvim \
     && ln -s /opt/zls/zls /usr/local/bin/zls
 ENV PI_CONTAINER_CAPABILITIES="zig,zigpeek,enforcer,netlock,nvim,zls"
+ARG PI_CONTAINER_SOURCE_HASH=""
+LABEL pi-container.source-hash="${PI_CONTAINER_SOURCE_HASH}"
 
 # Opt-in: full plus the Zig toolchain, zigpeek and its Pi skill, Neovim and ZLS.
 FROM agent-gh AS full-zig
@@ -206,7 +214,11 @@ RUN ln -s /opt/zig/zig /usr/local/bin/zig \
     && ln -s /opt/zls/zls /usr/local/bin/zls
 ENV PI_CONTAINER_CAPABILITIES="zig,zigpeek,enforcer,netlock,pi,gh,nvim,zls"
 CMD ["pi"]
+ARG PI_CONTAINER_SOURCE_HASH=""
+LABEL pi-container.source-hash="${PI_CONTAINER_SOURCE_HASH}"
 
 # The default image, last so a plain `container build` produces it.
 FROM agent-gh AS full
 CMD ["pi"]
+ARG PI_CONTAINER_SOURCE_HASH=""
+LABEL pi-container.source-hash="${PI_CONTAINER_SOURCE_HASH}"

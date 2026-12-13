@@ -115,14 +115,27 @@ vol_json() { # name kind instance config settings [repo] [profile] [managed]
 # Emit image/network/proxy inspect payloads inline. Integration tests must not
 # depend on a recorded fixture's version or subnet: re-recording fixtures must
 # not rewrite expectations.
-image_json() { # version [capabilities, default full's; "" records none]
-  local env caps=${2-enforcer,netlock,pi,gh}
+# A built image as run.sh wants it: the pinned Pi version, and the source
+# hash of the pack its capabilities name (zig: the Zig packs; enforcer: full;
+# else min). A third argument replaces the hash; "-" records none.
+pi_now=$(test_pi_version)
+hash_min=$(test_source_hash min) hash_full=$(test_source_hash full) hash_zig=$(test_source_hash zig)
+image_json() { # version [capabilities, default full's; "" records none] [source hash]
+  local env caps=${2-enforcer,netlock,pi,gh} hash labels
   if [ -n "$caps" ]; then
     env="[\"PI_CONTAINER_PI_VERSION=$1\",\"PI_CONTAINER_CAPABILITIES=$caps\"]"
   else
     env="[\"PI_CONTAINER_PI_VERSION=$1\"]"
   fi
-  printf '[{"id":"sha256:test","configuration":{"descriptor":{"digest":"sha256:test"},"name":"pi-full:local"},"variants":[{"config":{"config":{"Env":%s},"history":[]}}]}]' "$env"
+  case ",$caps," in
+    *,zig,*) hash=$hash_zig ;;
+    *,netlock,pi,|,netlock,pi,gh,) hash=$hash_min ;;
+    *) hash=$hash_full ;;
+  esac
+  hash=${3:-$hash}
+  labels='{}'
+  [ "$hash" = - ] || labels="{\"pi-container.source-hash\":\"$hash\"}"
+  printf '[{"id":"sha256:test","configuration":{"descriptor":{"digest":"sha256:test"},"name":"pi-full:local"},"variants":[{"config":{"config":{"Env":%s,"Labels":%s},"history":[]}}]}]' "$env" "$labels"
 }
 
 network_json() { # subnet [mode]
@@ -150,8 +163,8 @@ pi() { # script, args...
 # ---------------------------------------------------------------- normal run
 case_normal_run() {
   new_case normal
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -174,7 +187,7 @@ case_normal_run() {
   local settings
   settings=$(cat "$cfg/settings.json" 2>/dev/null || true)
   contains 'lastChangelogVersion' "$settings" "settings seeds lastChangelogVersion"
-  contains '1.4.0' "$settings" "settings version comes from image env"
+  contains "\"$pi_now\"" "$settings" "settings version comes from image env"
   contains 'thinkingmachines/inkling-2-small' "$settings" "default model seeded"
   [ -f "$cfg/private/proxy.env" ] && pass || fail "proxy.env was not written"
   [ -f "$cfg/pi.env" ] && pass || fail "pi.env was not written"
@@ -190,7 +203,7 @@ case_normal_run() {
 
 case_no_capabilities() {
   new_case nocaps
-  image_json 1.4.0 "" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" "" > "$world/images/pi-full_local.json"
   (
     cd "$t/project" || exit 1
     pi "$run_sh" pi
@@ -202,8 +215,8 @@ case_no_capabilities() {
 
 case_scratch() {
   new_case scratch
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -236,8 +249,8 @@ case_scratch() {
 # --------------------------------------------------- check includes enforcer
 case_check_enforcer() {
   new_case checkenforcer
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -257,8 +270,8 @@ case_check_enforcer() {
 # ------------------------------------------------------- tokenless agent pack
 case_tokenless_run() {
   new_case tokenless
-  image_json 1.4.0 "netlock,pi" > "$world/images/pi-min_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" "netlock,pi" > "$world/images/pi-min_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -282,8 +295,8 @@ case_tokenless_run() {
 
 case_tokenless_check() {
   new_case tokenlesscheck
-  image_json 1.4.0 "netlock,pi" > "$world/images/pi-min_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" "netlock,pi" > "$world/images/pi-min_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -305,7 +318,7 @@ case_tokenless_check() {
 
 case_pack_missing_pi() {
   new_case packmissing
-  image_json 1.4.0 "zig,zigpeek,enforcer,nvim,zls" > "$world/images/pi-editor_local.json"
+  image_json "$pi_now" "zig,zigpeek,enforcer,nvim,zls" > "$world/images/pi-editor_local.json"
   printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' > "$cfg/env"
   chmod 600 "$cfg/env"
   (
@@ -325,7 +338,7 @@ case_pack_missing_pi() {
 # create a network, build a proxy, or leak the key into argv.
 case_egress_run() {
   new_case egress
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   (
     cd "$t/project" || exit 1
     pi "$run_sh" --allow-egress pi
@@ -353,7 +366,7 @@ case_egress_run() {
 
 case_egress_clone() {
   new_case egressclone
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   (
     cd "$t/project" || exit 1
     pi "$run_sh" --allow-egress --clone owner/repo true
@@ -367,7 +380,7 @@ case_egress_clone() {
 
 case_egress_refusals() {
   new_case egressrefuse
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   for cmd in check proxy proxy-stop; do
     (
       cd "$t/project" || exit 1
@@ -388,7 +401,7 @@ case_egress_refusals() {
 
 case_egress_requires_key() {
   new_case egresskey
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   printf 'GITHUB_TOKEN=ghp_test\n' > "$cfg/env"
   chmod 600 "$cfg/env"
   (
@@ -404,7 +417,7 @@ case_egress_requires_key() {
 # ------------------------------------------------------ network shape guards
 case_network_nat_refused() {
   new_case nat
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   network_json "192.168.64.0/24" nat > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   (
@@ -418,8 +431,8 @@ case_network_nat_refused() {
 
 case_network_escaped_subnet() {
   new_case escaped
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0\/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -436,7 +449,7 @@ case_network_escaped_subnet() {
 # ------------------------------------------------------------- manual + clone
 case_manual_clone() {
   new_case manual
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   rm -f "$cfg/env"
   (
     cd "$t/project" || exit 1
@@ -455,7 +468,7 @@ case_manual_clone() {
 
 case_manual_clone_env() {
   new_case manualenv
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   (
     cd "$t/project" || exit 1
     pi "$run_sh" --manual --clone owner/repo true
@@ -467,7 +480,7 @@ case_manual_clone_env() {
 
 case_manual_clone_env_mode() {
   new_case manualenvmode
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   chmod 644 "$cfg/env"
   (
     cd "$t/project" || exit 1
@@ -481,7 +494,7 @@ case_manual_clone_env_mode() {
 # ------------------------------------------------------------ clear.sh list
 case_clear_list() {
   new_case list
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   printf 'pi-agent-home\npi-agent-work\npi-clone_work_owner-repo-abcdef12\n' > "$world/volumes.list"
   vol_json pi-agent-home agent default "$cfg" "$cfg/settings.json" \
     > "$world/volumes/pi-agent-home.json"
@@ -535,7 +548,7 @@ case_clear_list_unlabelled_profile() {
 # ---------------------------------------------------- clear.sh save + nuke agent
 case_nuke_agent() {
   new_case nukeagent
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   printf 'pi-agent-home\n' > "$world/volumes.list"
   vol_json pi-agent-home agent default "$cfg" "$cfg/settings.json" \
     > "$world/volumes/pi-agent-home.json"
@@ -574,7 +587,7 @@ case_nuke_agent_without_image() {
 # ------------------------------------------------ clear.sh export + import
 case_export_import() {
   new_case exportimport
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   printf 'pi-agent-home\npi-clone_default_owner-repo-abcdef12\nother\n' > "$world/volumes.list"
   vol_json pi-agent-home agent default "$home/.config/pi-container" "$home/.config/pi-container/settings.json" \
     > "$world/volumes/pi-agent-home.json"
@@ -645,7 +658,7 @@ case_clear_list_dead_profile() {
   new_case listdead
   deadcfg="$t/deadcfg"
   id=$(. "$root/names.sh"; pi_profile_id "$deadcfg")
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
   printf 'pi-agent-home\npi-agent-%s-work\n' "$id" > "$world/volumes.list"
   vol_json pi-agent-home agent default "$cfg" "$cfg/settings.json" \
     > "$world/volumes/pi-agent-home.json"
@@ -669,8 +682,8 @@ case_nuke_profile() {
   new_case nukeprofile
   deadcfg="$t/deadcfg"
   id=$(. "$root/names.sh"; pi_profile_id "$deadcfg")
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy-${id}_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy-${id}_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked-$id.json"
   printf 'pi-locked-%s\n' "$id" > "$world/networks.list"
   proxy_running_json | sed "s/pi-proxy/pi-proxy-$id/g" > "$world/containers/pi-proxy-$id.json"
@@ -862,7 +875,7 @@ case_netlock_modes() {
 case_netlock_capability() {
   new_case netlockcap
   fleet_world
-  image_json 1.4.0 "zig,zigpeek,enforcer,pi,gh" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" "zig,zigpeek,enforcer,pi,gh" "$hash_full" > "$world/images/pi-full_local.json"
   local st cmd
   mkdir -p "$home/.pic/fleet/sessions/s1/state"
   st=$(cd "$home/.pic/fleet/sessions/s1/state" && pwd -P)
@@ -884,8 +897,8 @@ case_netlock_capability() {
 
 # -------------------------------------------------------------- fleet state
 fleet_world() {
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -992,8 +1005,8 @@ case_pi_ctr_stop() {
 # --------------------------------------------- proxy container unknown state
 case_proxy_unknown_state() {
   new_case proxyunknown
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -1058,8 +1071,8 @@ case_nuke_all() {
   local work clone
   work=$(. "$root/names.sh"; pi_agent_volume work "$cfg")
   clone=$(. "$root/names.sh"; pi_clone_volume work owner/repo "$cfg")
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -1101,8 +1114,8 @@ default_network_json() {
 
 case_model_url() {
   new_case modelurl
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   default_network_json > "$world/networks/default.json"
   printf 'pi-locked\n' > "$world/networks.list"
@@ -1197,7 +1210,7 @@ case_config_command() {
 
 case_images_command() {
   new_case imagescmd
-  image_json 1.4.0 "netlock,pi" > "$world/images/pi-min_local.json"
+  image_json "$pi_now" "netlock,pi" > "$world/images/pi-min_local.json"
   PI_IMAGE=min pi "$run_sh" images
   expect_status 0 "images"
   local out
@@ -1224,7 +1237,7 @@ case_images_command() {
 case_min() {
   new_case min
   fleet_world
-  image_json 1.4.0 "netlock,pi" > "$world/images/pi-min_local.json"
+  image_json "$pi_now" "netlock,pi" > "$world/images/pi-min_local.json"
   local st cmd
   mkdir -p "$home/.pic/fleet/sessions/s1/state"
   st=$(cd "$home/.pic/fleet/sessions/s1/state" && pwd -P)
@@ -1278,8 +1291,8 @@ exit \$s" 2>&1) || code=$?
 # ----------------------------------------------------------- offline egress
 offline_world() { # name
   new_case "$1"
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   default_network_json > "$world/networks/default.json"
   printf 'pi-locked\n' > "$world/networks.list"
@@ -1553,7 +1566,7 @@ case_tokenless_clone() {
   not_contains 'mirror     ' "$(o)" "check without a repo names no mirror"
   # A token, but the min pack has no gh: no push.
   printf 'GITHUB_TOKEN=ghp_test\n' >> "$cfg/env"
-  image_json 1.4.0 "netlock,pi" > "$world/images/pi-min_local.json"
+  image_json "$pi_now" "netlock,pi" > "$world/images/pi-min_local.json"
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --image min --clone owner/repo pi)
   expect_status 0 "min --clone with a token runs"
@@ -1751,12 +1764,61 @@ case_local_model_no_key() {
   contains 'Pi has the placeholder' "$(o)" "local check sees the placeholder"
 }
 
+# An image built from other sources than this checkout is refused, with the
+# command to rebuild; an image that records no hash too. PI_ALLOW_STALE_IMAGE=1
+# runs it once as it is.
+case_stale_image() {
+  offline_world stale
+  case_env=""
+  printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' >> "$cfg/env"
+  local cmd
+  for cmd in "pi" "check" "--manual true" "--fleet-state $home/.pic/fleet/sessions/s1/state pi"; do
+    mkdir -p "$home/.pic/fleet/sessions/s1/state"
+    image_json "$pi_now" "enforcer,netlock,pi,gh" 0000 > "$world/images/pi-full_local.json"
+    : > "$logfile"
+    # shellcheck disable=SC2086
+    (cd "$t/project" && pi "$run_sh" $cmd)
+    expect_status 2 "stale: $cmd refused"
+    contains "image pi-full:local is stale: its sources (pi-container/Dockerfile enforcer) changed since it was built; rebuild: $root/build.sh stale" "$(e)" "stale: $cmd names the rebuild"
+    contains "or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" "$(e)" "stale: $cmd names the escape"
+    log_lacks "CALL run " "stale: $cmd starts no container"
+    log_lacks "CALL build" "stale: $cmd builds nothing"
+  done
+  image_json "$pi_now" "enforcer,netlock,pi,gh" - > "$world/images/pi-full_local.json"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 2 "an image with no source hash is refused"
+  contains "image pi-full:local records no source hash (built before run.sh checked it, or not by build.sh); rebuild it: $root/build.sh full" "$(e)" "no hash names build.sh PACK"
+  log_lacks "CALL run " "no hash starts no container"
+  : > "$logfile"
+  case_env="PI_ALLOW_STALE_IMAGE=1"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 0 "PI_ALLOW_STALE_IMAGE=1 runs an image with no hash"
+  image_json "$pi_now" "enforcer,netlock,pi,gh" 0000 > "$world/images/pi-full_local.json"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 0 "PI_ALLOW_STALE_IMAGE=1 runs a stale image"
+  case_env="PI_ALLOW_STALE_IMAGE=yes"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 2 "only PI_ALLOW_STALE_IMAGE=1 is the escape"
+  case_env=""
+  # images marks it, and names the command.
+  image_json "$pi_now" "netlock,pi" > "$world/images/pi-min_local.json"
+  (cd "$t/project" && pi "$run_sh" images)
+  expect_status 0 "images lists a stale pack"
+  contains "* full    pi-full:local    stale" "$(o)" "images marks the stale pack"
+  contains "  min     pi-min:local     yes" "$(o)" "images marks a current pack as built"
+  contains "stale: built from older sources; run.sh refuses it. Rebuild: $root/build.sh stale" "$(o)" "images names the rebuild"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  (cd "$t/project" && pi "$run_sh" images)
+  not_contains "stale" "$(o)" "no stale line when every pack is current"
+}
+
 # machine.env: below the shell and the flags, above the defaults; one
 # LOCAL_MODEL_CONTEXT sizes Pi as well as the model server.
 case_machine_env() {
   offline_world machine
   local f
-  image_json 1.4.0 > "$world/images/pi-min_local.json"
+  image_json "$pi_now" "netlock,pi" > "$world/images/pi-min_local.json"
   printf '# pic machine v1, test Mac\nPI_IMAGE=min\nPI_EGRESS=offline\nPI_MODEL_URL=http://gateway:8090\nLOCAL_MODEL_CONTEXT=262144\n' > "$home/.pic/machine.env"
   case_env=""
   (cd "$t/project" && pi "$run_sh" config)
@@ -1960,8 +2022,8 @@ case_migrate() {
 # the shared proxy, and a bad entry starts nothing.
 case_extra_tunnel() {
   new_case extratunnel
-  image_json 1.4.0 > "$world/images/pi-full_local.json"
-  image_json 1.4.0 > "$world/images/pi-proxy_local.json"
+  image_json "$pi_now" > "$world/images/pi-full_local.json"
+  image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -2009,7 +2071,7 @@ for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_c
          case_netlock_modes case_netlock_capability case_proxy_running_no_addr case_model_url \
          case_config_command case_images_command \
          case_min case_enforcer_check_script case_offline_run case_offline_refusals case_offline_check \
-         case_local_model_no_key case_no_env_file case_machine_env case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
+         case_local_model_no_key case_no_env_file case_machine_env case_stale_image case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
   "$c"
 done
 

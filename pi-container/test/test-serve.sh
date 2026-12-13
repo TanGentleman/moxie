@@ -12,10 +12,12 @@ bg=""
 trap '[ -z "$bg" ] || kill "$bg" 2>/dev/null; rm -rf "$tmp"' EXIT
 home=$tmp/home cfg=$tmp/home/.pic/config world=$tmp/world bin=$tmp/bin
 mkdir -p "$cfg" "$world/images" "$bin"
-image() { # capabilities (empty: none recorded)
+hash_full=$(test_source_hash full) hash_min=$(test_source_hash min)
+image() { # capabilities (empty: none recorded) [source hash, default full's]
   local env='[]'
   [ -z "$1" ] || env="[\"PI_CONTAINER_CAPABILITIES=$1\"]"
-  printf '[{"id":"sha256:t","variants":[{"config":{"config":{"Env":%s}}}]}]' "$env" > "$world/images/pi-full_local.json"
+  printf '[{"id":"sha256:t","variants":[{"config":{"config":{"Env":%s,"Labels":{"pi-container.source-hash":"%s"}}}}]}]' \
+    "$env" "${2:-$hash_full}" > "$world/images/pi-full_local.json"
 }
 image zig,zigpeek,enforcer,netlock,pi
 cat > "$bin/tailscale" <<'SH'
@@ -97,7 +99,7 @@ contains "config: image full, egress standard, model_url openrouter" "$(out)" "t
 reset; extra="PI_IMAGE=min"; serve --check; extra=""
 refuses "config image not built" "image pi-min:local is missing; run: $root/build.sh min"
 reset
-printf '[{"id":"sha256:t","variants":[{"config":{"config":{"Env":["PI_CONTAINER_CAPABILITIES=netlock,pi"]}}}]}]' > "$world/images/pi-min_local.json"
+printf '[{"id":"sha256:t","variants":[{"config":{"config":{"Env":["PI_CONTAINER_CAPABILITIES=netlock,pi"],"Labels":{"pi-container.source-hash":"%s"}}}}]}]' "$hash_min" > "$world/images/pi-min_local.json"
 extra="PI_IMAGE=min"; serve --check; extra=""
 eq 0 "$(st)" "PI_IMAGE picks the min image: $(out)"
 contains "image pi-min:local is built" "$(out)" "the config's image is checked"
@@ -125,7 +127,7 @@ contains "ok    no GITHUB_TOKEN in \$HOME/.pic/config/env: turns get none" "$(ou
 contains 'ok    repo sessions push nothing (there is no GITHUB_TOKEN in $HOME/.pic/config/env): they clone $HOME/.pic/config/mirrors/O/R.git if it exists (git clone --mirror), else GitHub (public repos only), and keep commits in repo.bundle' "$(out)" "no GitHub token: repo sessions push nothing"
 not_contains "FAIL" "$(out)" "no GitHub token fails nothing"
 reset; printf 'GITHUB_TOKEN=github_pat_test\n' > "$cfg/env"
-image netlock,pi; cp "$world/images/pi-full_local.json" "$world/images/pi-min_local.json"
+image netlock,pi "$hash_min"; cp "$world/images/pi-full_local.json" "$world/images/pi-min_local.json"
 extra="PI_IMAGE=min PI_MODEL_URL=http://gateway:8090"; serve --check; extra=""
 contains 'repo sessions push nothing (the min pack has no gh, so Pi gets no GitHub token)' "$(out)" "min with a token pushes nothing"
 contains 'ok    GITHUB_TOKEN is in $HOME/.pic/config/env; turns get none: the min pack has no gh' "$(out)" "min with a token: turns get none"
@@ -149,6 +151,12 @@ reset; extra="OPENROUTER_API_KEY=sk-or-v1-real"; serve --check; extra=""
 refuses "real key in the shell" "OPENROUTER_API_KEY is set in this shell"
 reset; extra="FLEETD=$tmp/missing"; serve --check; extra=""
 refuses "no fleetd" "build.sh fleet"
+reset; image zig,zigpeek,enforcer,netlock,pi 0000; serve --check
+refuses "stale image" "image pi-full:local is older than this checkout's sources, so every turn would refuse it; run: $root/build.sh stale"
+reset; image zig,zigpeek,enforcer,netlock,pi 0000; extra="PI_ALLOW_STALE_IMAGE=1"; serve --check; extra=""
+refuses "stale image even with the escape (turns never get it)" "is older than this checkout's sources"
+reset; image zig,zigpeek,enforcer,netlock,pi; serve --check
+contains "ok    image pi-full:local is built from this checkout, with Pi and the egress lock" "$(out)" "a current image passes"
 reset; ts '.Self.Tags = ["tag:x"]'; rm "$world/images/pi-full_local.json"; serve --check
 contains "tagged device" "$(out)" "every failure is listed"
 contains "image pi-full:local is missing" "$(out)" "every failure is listed"

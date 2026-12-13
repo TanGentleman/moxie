@@ -10,6 +10,14 @@ fixtures="$here/fixtures/container"
 # test.
 unset PIC_HOME LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS
 
+# What a fake image must record for run.sh to take it as current: the Pi
+# version the Dockerfile pins and its pack's source hash (images.sh). Read
+# from the checkout, so a pin bump needs no test edit.
+test_pi_version() { sed -n 's/^ARG PI_VERSION=//p' "$root/Dockerfile" | head -n 1; }
+test_source_hash() { # pack
+  ( . "$root/names.sh"; . "$root/images.sh"; pi_pack_source_hash "$1" "$root/.." )
+}
+
 t_pass=0
 t_fail=0
 

@@ -54,6 +54,11 @@ the remaining checks by hand; the script lists them at the end.
 - [ ] `./build.sh full`, `./build.sh min`, `./build.sh zig`, `./build.sh editor`.
       The `min` build log has no `zig` or `enforcer` step.
 - [ ] `./build.sh` alone and `./build.sh agent` print usage / `unknown pack` and exit 2.
+- [ ] `./build.sh stale` right after those builds says every built pack is up
+      to date. Add a comment line to `Dockerfile`: `./run.sh check` exits 2
+      and names `build.sh stale`; `PI_ALLOW_STALE_IMAGE=1 ./run.sh check`
+      runs; `./run.sh images` shows `stale`; `./build.sh stale` rebuilds the
+      built packs. Revert the comment and run `./build.sh stale` again.
 - [ ] `./run.sh images` lists exactly `min full zig tools editor` with tags
       `pi-<pack>:local`, `yes` for the four built, and `*` on `full`.
 - [ ] `./run.sh config` prints `image full (pi-full:local) default`,
