@@ -36,7 +36,8 @@ state() { probe 127.0.0.1; }
 serve_pids="$home/run/serve.pids"
 pid_start() { # pid; its start time, spaces collapsed
   local s
-  s=$(ps -p "$1" -o lstart= 2>/dev/null) || return 1
+  # LC_ALL=C: lstart is in the locale's words, and records are compared as text.
+  s=$(LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null) || return 1
   [ -n "$s" ] || return 1
   # Unquoted on purpose: lstart pads with spaces ("Dec  5"); no glob characters.
   echo $s
@@ -56,7 +57,7 @@ home_serving() { # prints a live pid that this home's serve recorded
 not_serving() { # what; dies while this home's serve, or what it started, runs
   local pid
   if pid=$(home_serving); then
-    die "model serve for $home is running (pid $pid); stop it with Ctrl-C in its terminal, then $1"
+    die "model serve for $home is running (pid $pid); stop it with Ctrl-C in its terminal, or kill $pid if its serve is gone, then $1"
   fi
 }
 ports_free() { # what; also dies while anything answers on the ports serve takes

@@ -670,7 +670,7 @@ sys.exit({1 if hf_fails else 0})
         dead.wait()
         def lstart(pid):
             return " ".join(subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], capture_output=True,
-                                           text=True, check=True).stdout.split())
+                                           text=True, check=True, env={**os.environ, "LC_ALL": "C"}).stdout.split())
         pids = os.path.join(self.home, "run", "serve.pids")
         write(pids, f"{dead.pid} {lstart(os.getpid())}\n{os.getpid()} Mon Jan  1 00:00:00 2001\nx y\n\n")
         code, out = self.answered("y", "install")
@@ -689,7 +689,8 @@ sys.exit({1 if hf_fails else 0})
         p.wait()
         self.addCleanup(lambda: running(backend) and os.killpg(p.pid, signal.SIGKILL))
         self.fake_install_tools()
-        self.assertIn(f"model serve for {self.home} is running (pid {backend})", self.fails("install"))
+        self.assertIn(f"model serve for {self.home} is running (pid {backend}); stop it with Ctrl-C in its terminal, "
+                      f"or kill {backend} if its serve is gone", self.fails("install"))
         os.killpg(p.pid, signal.SIGKILL)
         for _ in range(100):
             if self.status()["state"] == "down" and not running(backend):
