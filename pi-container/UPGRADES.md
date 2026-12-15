@@ -55,6 +55,27 @@ binaries run on macOS and do not use its network.
   one `pi -p` at a time against a `--clone` volume). Fleet runs one turn per
   request; an overnight loop would sit on top of it or of `pic`.
 
+## Harnesses
+
+- Fleet runs Pi only. A Crush turn needs a fleetd adapter that reads
+  `crush run`'s output (plain text, no event stream like Pi's `--mode json`),
+  a place for Crush's session (`crush.db`, SQLite) in `$FLEET_STATE` that
+  fleetd can checkpoint and fork, and `harness` in the node config and
+  `core.TurnConfig`. pi-ctr's clone, commit and push steps are agent-neutral.
+- Crush's model picker writes the choice to its data `crush.json` (in the
+  agent volume), which wins over the mounted config. With an http model_url,
+  a model picked there that is not in the profile's `crush.json` gets the
+  catalog's window, not `PI_MODEL_CONTEXT` (the same gap as Pi's `/model`).
+- `clear.sh export` backs up Pi's `*.jsonl` sessions only, not Crush's
+  `crush.db`; `$cfg/crush-config/` grows like `pi-models/`.
+- enforcer is a Pi extension; Crush has no prompt hook from it. Crush has its
+  own `hooks` config; a port would be a second adapter in `enforcer/`.
+- Crush's update check (`api.github.com/.../releases/latest`) has no switch;
+  it is tunnelled under `standard` and refused offline.
+- The Crush pin is checked by sha256 from `checksums.txt`; the release also
+  signs that file with Sigstore (`checksums.txt.sigstore.json`), which the
+  build does not verify.
+
 ## Enforcer
 
 - The image ships `enforcer` disabled. Run `enforcer on` in a normal container

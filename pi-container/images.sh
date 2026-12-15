@@ -1,6 +1,6 @@
 # Image pack catalog. Sourced by build.sh, run.sh and clear.sh, and
-# documented in docs/configuration.md. min, full and zig run Pi; tools and
-# editor do not. The config file picks one of the Pi packs (default full).
+# documented in docs/configuration.md. min, full and zig run Pi and Crush
+# (the harnesses); tools and editor run neither. The config file picks one of the Pi packs (default full).
 
 pi_pack_names="min full zig tools editor"
 pi_pi_pack_names="min full zig"
@@ -26,9 +26,9 @@ pi_pack_tag() { # pack
 # What the pack's Dockerfile stage records in PI_CONTAINER_CAPABILITIES.
 pi_pack_caps() { # pack
   case ${1:-} in
-    min) printf 'netlock,pi\n' ;;
-    full) printf 'enforcer,netlock,pi,gh\n' ;;
-    zig) printf 'zig,zigpeek,enforcer,netlock,pi,gh,nvim,zls\n' ;;
+    min) printf 'netlock,pi,crush\n' ;;
+    full) printf 'enforcer,netlock,pi,crush,gh\n' ;;
+    zig) printf 'zig,zigpeek,enforcer,netlock,pi,crush,gh,nvim,zls\n' ;;
     tools) printf 'zig,zigpeek,enforcer,netlock\n' ;;
     editor) printf 'zig,zigpeek,enforcer,netlock,nvim,zls\n' ;;
     *) return 1 ;;

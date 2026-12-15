@@ -68,6 +68,69 @@ pi_models_json() { # context
      | from_entries)}}}'
 }
 
+# Crush's config, as run.sh mounts it at /etc/pi-crush/crush.json (the image
+# sets CRUSH_GLOBAL_CONFIG=/etc/pi-crush): the profile's crush.json (stdin,
+# yours to edit) with what the run needs on top.
+#   - Crush's built-in openrouter provider takes $OPENROUTER_API_KEY, Pi's
+#     placeholder behind pi-proxy, so no key in the file reaches the VM. It
+#     always calls https://openrouter.ai/api/v1 (Crush ignores its base_url),
+#     so pi-proxy routes it as it routes Pi: to OpenRouter, or to model_url.
+#   - No provider catalog fetch and no metrics (the image's env says the
+#     same; the file keeps it so for a crush started with env -i).
+#   - models.large defaults to the Pi default, thinkingmachines/inkling-2-small
+#     on openrouter; models.small to models.large.
+#   - With a context (an http model_url), each openrouter model the run may
+#     use (large, small, and each -m/--model/--small-model in the command,
+#     without an openrouter/ prefix) is defined with that context_window and
+#     a quarter of it, at most 32768, for one reply, as for Pi: Crush
+#     summarizes before the model server refuses a prompt.
+#   - Behind pi-proxy, web_search and sourcegraph are off: pi-proxy refuses
+#     their hosts.
+pi_crush_default_model=thinkingmachines/inkling-2-small
+pi_crush_config() { # context or "", proxied (1/0), command args... ; stdin: the profile's crush.json
+  local ctx=$1 proxied=$2 prev="" a ids
+  shift 2
+  ids=$(
+    for a in "$@"; do
+      case $a in --model=*|--small-model=*) printf '%s\n' "${a#*=}" ;; esac
+      case $prev in -m|--model|--small-model) printf '%s\n' "$a" ;; esac
+      prev=$a
+    done
+  )
+  jq --arg ctx "$ctx" --argjson proxied "$proxied" --arg def "$pi_crush_default_model" --arg ids "$ids" '
+    if type != "object" then error("crush.json must be a JSON object") else . end
+    | (.models // {}) as $m
+    | ($m.large // {provider: "openrouter", model: $def}) as $large
+    | ($m.small // $large) as $small
+    | (.options // {}) as $o
+    | (.providers // {}) as $p
+    | . + {
+        models: ($m + {large: $large, small: $small}),
+        options: ($o + {disable_provider_auto_update: true, disable_metrics: true}
+          + (if $proxied == 1 then {disabled_tools: ((($o.disabled_tools // []) + ["web_search", "sourcegraph"]) | unique)} else {} end)),
+        providers: ($p + {openrouter: (($p.openrouter // {}) + {api_key: "$OPENROUTER_API_KEY"}
+          + (if $ctx == "" then {} else
+              ($ctx | tonumber) as $n
+              | {models: ([($large, $small) | select((.provider // "openrouter") == "openrouter") | .model // empty]
+                  + ($ids | split("\n")) | map(select(. != "" and (startswith("-") | not)) | sub("^openrouter/"; "")) | unique
+                  | map({id: ., name: (. + " (model_url)"), context_window: $n,
+                         default_max_tokens: ([($n / 4 | floor), 32768] | min),
+                         pricing: {input: 0, output: 0, cache_create: 0, cache_hit: 0},
+                         reasoning: {thinking: "toggleable",
+                           effort_levels: [{value: "low", display: "Low"}, {value: "medium", display: "Medium"}, {value: "high", display: "High"}],
+                           default_effort_level: "medium"},
+                         capabilities: {vision: false, audio: false}})),
+                 discover_models: false}
+            end))})
+      }'
+}
+
+# The profile's crush.json as run.sh seeds it, once; then it is yours.
+pi_crush_seed() {
+  jq -n --arg def "$pi_crush_default_model" '{"$schema": "https://charm.land/crush.json",
+    models: {large: {provider: "openrouter", model: $def}, small: {provider: "openrouter", model: $def}}}'
+}
+
 # The last NAME=value in an env file, carriage returns removed; nothing when
 # the file or the line is missing.
 pi_env_value() { # file, name

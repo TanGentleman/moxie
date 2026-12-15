@@ -79,6 +79,25 @@ eq false "$(jq '.source | has("model_context")' <<<"$json")" "no context source 
 eq "pi default" "$(jq -r '"\(.harness) \(.source.harness)"' <<<"$json")" "json harness defaults to pi"
 json=$(pi_config_json min env offline flag http://gateway:8090 default pi-min:local /p/offline.json "" private false "" "" 65536 "LOCAL_MODEL_CONTEXT, machine" crush machine)
 eq "crush machine" "$(jq -r '"\(.harness) \(.source.harness)"' <<<"$json")" "json harness and its source"
+# Crush's config: the profile's crush.json with the run's needs on top.
+cj=$(pi_crush_seed | pi_crush_config "" 1)
+eq "openrouter thinkingmachines/inkling-2-small thinkingmachines/inkling-2-small" \
+  "$(jq -r '"\(.models.large.provider) \(.models.large.model) \(.models.small.model)"' <<<"$cj")" "the seed picks Pi's default model"
+eq '$OPENROUTER_API_KEY' "$(jq -r .providers.openrouter.api_key <<<"$cj")" "crush takes the key from the env"
+eq 'true true ["sourcegraph","web_search"]' "$(jq -c '[.options.disable_provider_auto_update, .options.disable_metrics, .options.disabled_tools]' <<<"$cj" | jq -r '"\(.[0]) \(.[1]) \(.[2] | tojson)"')" "options behind the proxy"
+eq null "$(jq -c .providers.openrouter.models <<<"$cj")" "openrouter keeps the catalog without a context"
+eq null "$(printf '{}' | pi_crush_config "" 0 | jq -c .options.disabled_tools)" "unproxied keeps the web tools"
+eq "a/b a/b" "$(printf '{"models":{"large":{"provider":"openrouter","model":"a/b"}}}' | pi_crush_config "" 0 | jq -r '"\(.models.large.model) \(.models.small.model)"')" "small follows large"
+eq '$OPENROUTER_API_KEY' "$(printf '{"providers":{"openrouter":{"api_key":"sk-or-v1-real"},"x":{"base_url":"http://x"}}}' | pi_crush_config "" 1 | jq -r .providers.openrouter.api_key)" "a key in crush.json is replaced"
+eq '["bash","sourcegraph","web_search"]' "$(printf '{"options":{"disabled_tools":["bash"]}}' | pi_crush_config "" 1 | jq -c .options.disabled_tools)" "your disabled tools stay"
+cj=$(printf '{"models":{"large":{"provider":"openrouter","model":"a/b"},"small":{"provider":"other","model":"s"}}}' |
+  pi_crush_config 65536 1 crush run -m openrouter/c/d --model=e/f --small-model g/h -q hi -m)
+eq '[["a/b",65536,16384],["c/d",65536,16384],["e/f",65536,16384],["g/h",65536,16384]]' \
+  "$(jq -c '[.providers.openrouter.models[] | [.id, .context_window, .default_max_tokens]]' <<<"$cj")" "each openrouter model the run may use gets the context; another provider's does not"
+eq "false" "$(jq .providers.openrouter.discover_models <<<"$cj")" "no discovery with a context"
+eq 32768 "$(pi_crush_seed | pi_crush_config 1048576 1 | jq '.providers.openrouter.models[0].default_max_tokens')" "a reply stays at most 32768"
+printf '[1]' | pi_crush_config "" 1 >/dev/null 2>&1 && fail "an array crush.json was accepted" || pass
+printf 'not json' | pi_crush_config "" 1 >/dev/null 2>&1 && fail "a broken crush.json was accepted" || pass
 eq "min machine" "$(pi_config_pick "" min full machine)" "pick names machine.env as the source"
 eq "zig flag" "$(pi_config_pick zig min full machine)" "a flag beats machine.env"
 

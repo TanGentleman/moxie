@@ -52,7 +52,7 @@ for t in tools full-zig; do
   contains "COPY --from=zig /opt/zig" "$(stage_body "$t")" "$t stage has Zig"
   contains "skills/zigpeek" "$(stage_body "$t")" "$t stage has the zigpeek skill"
 done
-contains 'PI_CONTAINER_CAPABILITIES="enforcer,netlock,pi,gh"' "$(stage_body agent-gh)" "full capabilities have no zig"
+contains 'PI_CONTAINER_CAPABILITIES="enforcer,netlock,pi,crush,gh"' "$(stage_body agent-gh)" "full capabilities have no zig"
 eq 5 "$(for p in $pi_pack_names; do pi_pack_tag "$p"; done | sort -u | wc -l | tr -d ' ')" "pack tags are unique"
 
 # A target's stage chain: itself, then each FROM parent that is a stage.
@@ -70,7 +70,16 @@ chain_caps() { chain_body "$1" | sed -n 's/.*PI_CONTAINER_CAPABILITIES="\([^"]*\
 
 eq "min base" "$(stage_chain min | tr '\n' ' ' | sed 's/ $//')" "min is built FROM base only"
 min=$(chain_body min)
-not_contains "COPY --from" "$min" "min copies from no other stage, so it never waits for the zig stage"
+eq "COPY --from=crush /usr/local/bin/crush /usr/local/bin/crush" "$(printf '%s\n' "$min" | grep 'COPY --from')" \
+  "min copies only crush, so it never waits for the zig stage"
+eq "crush base" "$(stage_chain crush | tr '\n' ' ' | sed 's/ $//')" "the crush stage is built FROM base only"
+crush_stage=$(stage_body crush)
+contains 'sha256sum -c' "$crush_stage" "the crush tarball is checked against its pinned checksum"
+contains 'CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1' "$crush_stage" "the crush stage proves the catalog needs no network"
+for t in min agent; do
+  contains 'CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 CRUSH_DISABLE_METRICS=1 DO_NOT_TRACK=1' "$(stage_body "$t")" "$t: crush fetches no catalog and sends no metrics"
+  contains 'CRUSH_GLOBAL_CONFIG=/etc/pi-crush' "$(stage_body "$t")" "$t: crush reads run.sh's config"
+done
 not_contains "enforcer" "$min" "min has no enforcer"
 not_contains " gh" "$min" "min has no gh"
 not_contains "/opt/zig" "$min" "min has no Zig"
@@ -98,7 +107,7 @@ for p in $pi_pack_names; do
   has_cap() { case $caps in *",$1,"*) return 0 ;; esac; return 1; }
   has_body() { printf '%s' "$body" | grep -qF -- "$1"; }
   for pair in "enforcer|/usr/local/bin/enforcer" "pi|pi-coding-agent@" "gh|install -y --no-install-recommends gh" \
-              "zig|/opt/zig /opt/zig" "netlock|iptables" "nvim|/opt/nvim-linux-arm64 /opt/nvim-linux-arm64" "zls|/opt/zls /opt/zls"; do
+              "zig|/opt/zig /opt/zig" "netlock|iptables" "crush|/usr/local/bin/crush /usr/local/bin/crush" "nvim|/opt/nvim-linux-arm64 /opt/nvim-linux-arm64" "zls|/opt/zls /opt/zls"; do
     cap=${pair%%|*} needle=${pair#*|}
     if has_cap "$cap"; then
       has_body "$needle" && pass || fail "$p lists $cap but does not install it"
