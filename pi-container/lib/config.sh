@@ -42,20 +42,30 @@ pi_model_context() { # model_url, PI_MODEL_CONTEXT, LOCAL_MODEL_CONTEXT
   else printf '%s default\n' "$pi_model_context_default"; fi
 }
 
-# The OpenRouter model ids a run's Pi may use, once each: the settings file's
-# defaultModel, then each --model in the command (fleet passes the session's),
-# without an openrouter/ prefix or a :thinking suffix.
-pi_model_ids() { # settings file, command args...
-  local f=$1 prev="" a
-  shift
+# The OpenRouter model ids a run's Pi may use, once each: every openrouter
+# model in Pi's catalog (pi-openrouter-models.txt, which the image build
+# checks against the pinned Pi), so a model picked with /model is covered
+# too; then the settings file's defaultModel and each --model in the command
+# (fleet passes the session's), which may name a model the catalog lacks,
+# without an openrouter/ prefix or a :thinking suffix. Catalog ids stay as
+# Pi lists them (openrouter/auto is a model id). Status 1 when the
+# list is missing or empty.
+pi_model_ids() { # model list file, settings file, command args...
+  local list=$1 f=$2 prev="" a ids def=""
+  shift 2
+  ids=$(cat "$list" 2>/dev/null) && [ -n "$ids" ] || return 1
+  def=$(jq -r 'select((.defaultProvider // "openrouter") == "openrouter") | .defaultModel // empty' "$f" 2>/dev/null || true)
   {
-    jq -r 'select((.defaultProvider // "openrouter") == "openrouter") | .defaultModel // empty' "$f" 2>/dev/null || true
-    for a in "$@"; do
-      case $a in --model=*) printf '%s\n' "${a#--model=}" ;; esac
-      [ "$prev" != --model ] || printf '%s\n' "$a"
-      prev=$a
-    done
-  } | sed -E -e 's#^openrouter/##' -e 's#:(off|minimal|low|medium|high|xhigh|max)$##' | awk 'NF && !/^-/ && !seen[$0]++'
+    printf '%s\n' "$ids"
+    {
+      printf '%s\n' "$def"
+      for a in "$@"; do
+        case $a in --model=*) printf '%s\n' "${a#--model=}" ;; esac
+        [ "$prev" != --model ] || printf '%s\n' "$a"
+        prev=$a
+      done
+    } | sed -E -e 's#^openrouter/##' -e 's#:(off|minimal|low|medium|high|xhigh|max)$##'
+  } | awk 'NF && !/^-/ && !seen[$0]++'
 }
 
 # Pi's models.json for those ids (stdin, one per line): each gets the context

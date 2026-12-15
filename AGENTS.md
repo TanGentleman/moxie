@@ -151,6 +151,9 @@ explicitly that `run.sh check` and the E2E checklist were not run.
 
 Move these together:
 
+- `pi-container/pi-openrouter-models.txt` with `PI_VERSION`: the openrouter
+  ids `pi --list-models openrouter` prints, sorted (the image build prints
+  the diff when they differ).
 - `pi-container/Dockerfile`: base image digest, `PI_VERSION`, `ZIG_VERSION`,
   `NVIM_VERSION` + `NVIM_SHA256`, `ZLS_VERSION` + `ZLS_SHA256`.
 - `pi-container/build.sh`: `fleet_go_image` (Go image tag and digest for

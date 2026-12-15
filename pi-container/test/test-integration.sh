@@ -1658,8 +1658,13 @@ case_model_context() {
   models_mount=$(grep -o -- "-v [^ ]*/pi-models/models-[0-9]*\.json:/root/\.pi/agent/models\.json:ro" "$logfile" | head -n 1)
   [ -n "$models_mount" ] && pass || fail "no read-only models.json mount: $(cat "$logfile")"
   f=${models_mount#-v } f=${f%%:*}
-  eq '{"thinkingmachines/inkling-2-small":{"contextWindow":65536,"maxTokens":16384},"acme/other":{"contextWindow":65536,"maxTokens":16384}}' \
-    "$(jq -c .providers.openrouter.modelOverrides "$f")" "the default model and --model get the default window"
+  # Every model in Pi's list (so /model picks are covered), the default,
+  # and --model; the list's ids as Pi lists them.
+  eq '{"contextWindow":65536,"maxTokens":16384}' "$(jq -c '.providers.openrouter.modelOverrides["thinkingmachines/inkling-2-small"]' "$f")" "the default model gets the default window"
+  eq '{"contextWindow":65536,"maxTokens":16384}' "$(jq -c '.providers.openrouter.modelOverrides["acme/other"]' "$f")" "--model gets the default window"
+  eq '{"contextWindow":65536,"maxTokens":16384}' "$(jq -c '.providers.openrouter.modelOverrides["openrouter/auto"]' "$f")" "a model from Pi's list keeps its id and gets the window"
+  eq "$(( $(grep -c . "$root/pi-openrouter-models.txt") + 1 ))" "$(jq '.providers.openrouter.modelOverrides | length' "$f")" "each model in Pi's list, and --model"
+  eq '[{"contextWindow":65536,"maxTokens":16384}]' "$(jq -c '[.providers.openrouter.modelOverrides[]] | unique' "$f")" "all with the same window"
   (cd "$t/project" && pi "$run_sh" config)
   contains 'context  65536 tokens, Pi compacts below it (default); the model server must take as many' "$(o)" "config shows the context"
   (cd "$t/project" && pi "$run_sh" config --json)
@@ -1669,8 +1674,8 @@ case_model_context() {
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 0 "a local run with a bigger context"
   f=$(grep -o -- "-v [^ ]*/pi-models/models-[0-9]*\.json:" "$logfile" | head -n 1) f=${f#-v } f=${f%:}
-  eq '{"thinkingmachines/inkling-2-small":{"contextWindow":262144,"maxTokens":32768}}' \
-    "$(jq -c .providers.openrouter.modelOverrides "$f")" "PI_MODEL_CONTEXT sets the window; a reply stays at most 32768"
+  eq '[{"contextWindow":262144,"maxTokens":32768}]' \
+    "$(jq -c '[.providers.openrouter.modelOverrides[]] | unique' "$f")" "PI_MODEL_CONTEXT sets the window; a reply stays at most 32768"
   (cd "$t/project" && pi "$run_sh" config)
   contains '(PI_MODEL_CONTEXT, env)' "$(o)" "config names the env source"
   for bad in 1000 0131072 64k 2000000; do
@@ -1716,6 +1721,29 @@ case_model_context() {
     contains "$want" "$(o)" "check with a server context of $have"
     [ "$have" = 32768 ] || not_contains 'FAIL: the model server' "$(o)" "check with a server context of $have fails nothing"
   done
+  # check reads each openrouter model's window from Pi's own list.
+  printf 'openrouter\n' > "$t/vmbin/models"
+  printf '%s\n' '#!/bin/sh' '[ "$PI_OFFLINE" = 1 ] && [ "$1 $2" = "--list-models openrouter" ] || exit 9' \
+    'printf "provider    model  context  max-out  thinking  images\n"' 'cat "$(dirname "$0")/pi-list"' > "$t/vmbin/pi"
+  chmod +x "$t/vmbin/pi"
+  for have in ok big none; do
+    case $have in
+      ok) printf 'openrouter  a/b  65.5K  16.4K  yes  no\nopenrouter  openrouter/auto  65.5K  16.4K  yes  no\n' > "$t/vmbin/pi-list"
+          want='Pi compacts each openrouter model it offers below 65536 tokens' ;;
+      big) printf 'openrouter  a/b  65.5K  16.4K  yes  no\nopenrouter  c/d  1M  128K  yes  no\nopenrouter  e/f  200K  32K  no  no\n' > "$t/vmbin/pi-list"
+           want='FAIL: Pi offers openrouter models without the 65536-token window: c/d (1M) e/f (200K)' ;;
+      none) : > "$t/vmbin/pi-list"
+            want='FAIL: Pi offers openrouter models without the 65536-token window: none listed' ;;
+    esac
+    : > "$logfile"
+    (
+      cd "$t/project" || exit 1
+      export FAKE_CONTAINER_EXEC="$t/disk" FAKE_CONTAINER_PATH="$t/vmbin" PI_MODEL_URL=http://gateway:8090
+      pi "$run_sh" check
+    )
+    contains "$want" "$(o)" "check with Pi's list $have"
+  done
+  rm -f "$t/vmbin/pi" "$t/vmbin/pi-list"
 }
 
 # A local model_url needs no OpenRouter key, under standard egress too.
@@ -1784,7 +1812,7 @@ case_stale_image() {
     # shellcheck disable=SC2086
     (cd "$t/project" && pi "$run_sh" $cmd)
     expect_status 2 "stale: $cmd refused"
-    contains "image pi-full:local is stale: built from other sources than this checkout (pi-container/Dockerfile enforcer); rebuild: $root/build.sh stale" "$(e)" "stale: $cmd names the rebuild"
+    contains "image pi-full:local is stale: built from other sources than this checkout (pi-container/Dockerfile pi-container/pi-openrouter-models.txt enforcer); rebuild: $root/build.sh stale" "$(e)" "stale: $cmd names the rebuild"
     contains "or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" "$(e)" "stale: $cmd names the escape"
     log_lacks "CALL run " "stale: $cmd starts no container"
     log_lacks "CALL build" "stale: $cmd builds nothing"

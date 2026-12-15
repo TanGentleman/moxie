@@ -55,11 +55,19 @@ eq "65536 default" "$(pi_model_context http://gateway:8090 "")" "an http model_u
 eq "131072 PI_MODEL_CONTEXT" "$(pi_model_context http://gateway:8090 131072 262144)" "PI_MODEL_CONTEXT wins"
 eq "262144 LOCAL_MODEL_CONTEXT" "$(pi_model_context http://gateway:8090 "" 262144)" "LOCAL_MODEL_CONTEXT sizes Pi too"
 eq "" "$(pi_model_context openrouter "" 262144)" "openrouter ignores LOCAL_MODEL_CONTEXT"
+printf 'k/one\nopenrouter/auto\na/b\n' > "$tmp/list"
 printf '{"defaultProvider":"openrouter","defaultModel":"a/b"}\n' > "$tmp/settings.json"
-eq "$(printf 'a/b\nc/d\ne/f')" "$(pi_model_ids "$tmp/settings.json" pi --model openrouter/c/d:high --model=e/f -p "--model" --model a/b)" "ids: default, --model, once each"
-eq "x/y:free" "$(pi_model_ids /nonexistent --model x/y:free)" "an OpenRouter variant suffix stays; no settings file is fine"
+eq "$(printf 'k/one\nopenrouter/auto\na/b\nc/d\ne/f')" "$(pi_model_ids "$tmp/list" "$tmp/settings.json" pi --model openrouter/c/d:high --model=e/f -p "--model" --model a/b)" "ids: Pi's list, default, --model, once each"
+eq "$(printf 'k/one\nopenrouter/auto\na/b\nx/y:free')" "$(pi_model_ids "$tmp/list" /nonexistent --model x/y:free)" "an OpenRouter variant suffix stays; no settings file is fine"
+eq "$(printf 'k/one\nopenrouter/auto\na/b\nauto')" "$(pi_model_ids "$tmp/list" /nonexistent --model openrouter/auto)" "the list's ids keep their openrouter/; --model drops it"
 printf '{"defaultProvider":"anthropic","defaultModel":"claude"}\n' > "$tmp/settings.json"
-eq "" "$(pi_model_ids "$tmp/settings.json")" "another provider's default model is not an OpenRouter id"
+eq "$(printf 'k/one\nopenrouter/auto\na/b')" "$(pi_model_ids "$tmp/list" "$tmp/settings.json")" "another provider's default model is not an OpenRouter id"
+rc 1 "no model list, no ids" pi_model_ids "$tmp/nolist" /nonexistent
+: > "$tmp/empty"
+rc 1 "an empty model list, no ids" pi_model_ids "$tmp/empty" /nonexistent
+ids=$(pi_model_ids "$root/pi-openrouter-models.txt" /nonexistent)
+contains "thinkingmachines/inkling-2-small" "$ids" "the shipped list has the default model"
+eq "$(LC_ALL=C sort -u "$root/pi-openrouter-models.txt")" "$(cat "$root/pi-openrouter-models.txt")" "the shipped list is sorted and unique, as the image build writes it"
 eq '{"providers":{"openrouter":{"modelOverrides":{"a/b":{"contextWindow":65536,"maxTokens":16384}}}}}' \
   "$(printf 'a/b\n' | pi_models_json 65536 | jq -c .)" "models.json"
 eq '{"providers":{"openrouter":{"modelOverrides":{}}}}' "$(printf '' | pi_models_json 65536 | jq -c .)" "models.json without ids"

@@ -152,8 +152,11 @@ Needs `./build.sh min`. The refusal and routing checks need nothing on port
 - [ ] `./run.sh sh -c 'env | grep -c GITHUB_TOKEN; curl -sS -m 10 -o /dev/null -w "%{http_connect}\n" https://github.com/'`
       prints `0` and `403`, and `./run.sh proxy` shows `deny github.com`.
       The run's stderr line shows `image=pi-min:local pack=min ... egress=offline model_url=http://gateway:8090`.
-- [ ] With the model server running, `./run.sh check` passes, and
+- [ ] With the model server running, `./run.sh check` passes (with
+      `Pi compacts each openrouter model it offers below N tokens`), and
       `./run.sh pi -p "say hi"` answers from the local model.
+- [ ] `./run.sh pi --list-models openrouter` shows one context for every
+      model (`65.5K` at the default), the list `/model` picks from.
 - [ ] With the model server running, `PI_ENV_FILE` pointing at a mode-600 copy
       of the env file without `OPENROUTER_API_KEY`, and `unset PI_EGRESS`:
       `./run.sh --image full check "$owner/tan-toolchains-e2e"` passes with

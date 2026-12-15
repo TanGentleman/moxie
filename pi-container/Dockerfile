@@ -152,6 +152,16 @@ CMD ["bash"]
 FROM core AS agent
 ARG PI_VERSION
 RUN npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}"
+# run.sh gives each of these the model server's window with an http model_url
+# (docs/configuration.md#model_url); the file must match the pinned Pi.
+COPY pi-container/pi-openrouter-models.txt /usr/local/share/pi-container/pi-openrouter-models.txt
+RUN home=$(mktemp -d) \
+    && HOME="$home" PI_OFFLINE=1 OPENROUTER_API_KEY=sk-or-v1-placeholder pi --list-models openrouter \
+       | awk 'NR > 1 && $1 == "openrouter" { print $2 }' | LC_ALL=C sort -u > "$home/ids" \
+    && if ! diff -u /usr/local/share/pi-container/pi-openrouter-models.txt "$home/ids"; then \
+         echo "pi-container/pi-openrouter-models.txt is not Pi ${PI_VERSION}'s openrouter model list; apply the diff above (+ is Pi's)" >&2; exit 1; \
+       fi \
+    && rm -rf "$home"
 ENV PI_CONTAINER_PI_VERSION="${PI_VERSION}" \
     PI_CONTAINER_CAPABILITIES="enforcer,netlock,pi"
 CMD ["pi"]
@@ -161,6 +171,16 @@ CMD ["pi"]
 FROM base AS min
 ARG PI_VERSION
 RUN npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}"
+# run.sh gives each of these the model server's window with an http model_url
+# (docs/configuration.md#model_url); the file must match the pinned Pi.
+COPY pi-container/pi-openrouter-models.txt /usr/local/share/pi-container/pi-openrouter-models.txt
+RUN home=$(mktemp -d) \
+    && HOME="$home" PI_OFFLINE=1 OPENROUTER_API_KEY=sk-or-v1-placeholder pi --list-models openrouter \
+       | awk 'NR > 1 && $1 == "openrouter" { print $2 }' | LC_ALL=C sort -u > "$home/ids" \
+    && if ! diff -u /usr/local/share/pi-container/pi-openrouter-models.txt "$home/ids"; then \
+         echo "pi-container/pi-openrouter-models.txt is not Pi ${PI_VERSION}'s openrouter model list; apply the diff above (+ is Pi's)" >&2; exit 1; \
+       fi \
+    && rm -rf "$home"
 ENV PI_CONTAINER_PI_VERSION="${PI_VERSION}" \
     PI_CONTAINER_CAPABILITIES="netlock,pi"
 CMD ["pi"]

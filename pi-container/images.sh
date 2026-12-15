@@ -39,14 +39,15 @@ pi_pack_build_hint() { # pack, here
   printf '%s/build.sh %s' "$2" "$1"
 }
 
-# What each pack is built from, below the repo root: the Dockerfile, then
+# What each pack is built from, below the repo root: the Dockerfile and Pi's
+# model list (it changes only with PI_VERSION, so every pack lists it), then
 # enforcer/ for the packs with enforcer, and zigpeek/ for the Zig packs.
 # (full's build stage compiles zigpeek too, but full holds only enforcer.)
 pi_pack_sources() { # pack
   case ${1:-} in
-    min) printf 'pi-container/Dockerfile\n' ;;
-    full) printf 'pi-container/Dockerfile\nenforcer\n' ;;
-    zig|tools|editor) printf 'pi-container/Dockerfile\nenforcer\nzigpeek\n' ;;
+    min) printf 'pi-container/Dockerfile\npi-container/pi-openrouter-models.txt\n' ;;
+    full) printf 'pi-container/Dockerfile\npi-container/pi-openrouter-models.txt\nenforcer\n' ;;
+    zig|tools|editor) printf 'pi-container/Dockerfile\npi-container/pi-openrouter-models.txt\nenforcer\nzigpeek\n' ;;
     *) return 1 ;;
   esac
 }

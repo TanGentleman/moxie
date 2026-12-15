@@ -85,6 +85,12 @@ for p in $pi_pack_names; do
 done
 for p in $pi_pi_pack_names; do
   contains ",pi," ",$(pi_pack_caps "$p")," "$p runs Pi"
+  # The stage that installs Pi checks its openrouter list against the file
+  # run.sh reads (offline, so pi.dev cannot change the list).
+  body=$(chain_body "$(pi_pack_target "$p")")
+  contains "COPY pi-container/pi-openrouter-models.txt " "$body" "$p copies Pi's model list"
+  contains 'PI_OFFLINE=1 OPENROUTER_API_KEY=sk-or-v1-placeholder pi --list-models openrouter' "$body" "$p lists Pi's openrouter models offline"
+  contains 'diff -u /usr/local/share/pi-container/pi-openrouter-models.txt' "$body" "$p fails when the list differs"
 done
 for p in tools editor; do
   not_contains ",pi," ",$(pi_pack_caps "$p")," "$p has no Pi"
@@ -118,10 +124,10 @@ done
 
 # Source hashes: what each pack is built from, path and contents.
 . "$root/names.sh"
-eq "pi-container/Dockerfile" "$(pi_pack_sources min)" "min is built from the Dockerfile alone"
-eq "pi-container/Dockerfile enforcer" "$(pi_pack_sources full | tr '\n' ' ' | sed 's/ $//')" "full adds enforcer"
+eq "pi-container/Dockerfile pi-container/pi-openrouter-models.txt" "$(pi_pack_sources min | tr '\n' ' ' | sed 's/ $//')" "min is built from the Dockerfile and Pi's model list"
+eq "pi-container/Dockerfile pi-container/pi-openrouter-models.txt enforcer" "$(pi_pack_sources full | tr '\n' ' ' | sed 's/ $//')" "full adds enforcer"
 for p in zig tools editor; do
-  eq "pi-container/Dockerfile enforcer zigpeek" "$(pi_pack_sources "$p" | tr '\n' ' ' | sed 's/ $//')" "$p adds zigpeek"
+  eq "pi-container/Dockerfile pi-container/pi-openrouter-models.txt enforcer zigpeek" "$(pi_pack_sources "$p" | tr '\n' ' ' | sed 's/ $//')" "$p adds zigpeek"
 done
 rc 1 "no sources for an unknown pack" pi_pack_sources nope
 for p in $pi_pack_names; do
@@ -154,6 +160,12 @@ printf 'notes\n' > "$src/pi-container/README.md"
 eq "$m0" "$(pi_pack_source_hash min "$src")" "files beside the Dockerfile do not count"
 printf '# a comment\n' >> "$src/pi-container/Dockerfile"
 [ "$m0" != "$(pi_pack_source_hash min "$src")" ] && pass || fail "a Dockerfile edit does not change min's hash"
+m1=$(pi_pack_source_hash min "$src")
+printf 'a/b\n' > "$src/pi-container/pi-openrouter-models.txt"
+[ "$m1" != "$(pi_pack_source_hash min "$src")" ] && pass || fail "adding Pi's model list does not change min's hash"
+m1=$(pi_pack_source_hash min "$src")
+printf 'a/c\n' > "$src/pi-container/pi-openrouter-models.txt"
+[ "$m1" != "$(pi_pack_source_hash min "$src")" ] && pass || fail "a model list edit does not change min's hash"
 rc 1 "no hash without the sources" pi_pack_source_hash min "$src/nowhere"
 rm -rf "$src"
 

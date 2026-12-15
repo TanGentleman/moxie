@@ -791,14 +791,16 @@ EOF
   )
 }
 
-# With an http model_url, Pi's models.json gives the model it may name the
+# With an http model_url, Pi's models.json gives every openrouter model Pi
+# may name (pi_model_ids: its catalog, the default and each --model) the
 # context window of the model server (pi_model_context), so Pi compacts in
-# time. Each content gets its own file, never rewritten, so a run starting
-# with another PI_MODEL_CONTEXT cannot change the file under a running one.
+# time whichever model /model picks. Each content gets its own file,
+# never rewritten, so a run starting with another PI_MODEL_CONTEXT cannot
+# change the file under a running one.
 write_models_json() { # command args
   local json file
-  json=$(pi_model_ids "$settings_file" "$@" | pi_models_json "$model_context") ||
-    { echo "run.sh: cannot write Pi's models.json" >&2; exit 1; }
+  json=$(pi_model_ids "$here/pi-openrouter-models.txt" "$settings_file" "$@" | pi_models_json "$model_context") ||
+    { pi_show "run.sh: cannot write Pi's models.json from $here/pi-openrouter-models.txt and $settings_file" >&2; exit 1; }
   mkdir -p "$cfg/pi-models"
   file="$cfg/pi-models/models-$(printf '%s\n' "$json" | cksum | cut -d' ' -f1).json"
   if [ ! -f "$file" ]; then
@@ -1251,6 +1253,24 @@ if [ -n "$ctx" ]; then
       elif [ "$have" -gt "$ctx" ]; then echo "the model server takes $have tokens; Pi compacts below PI_MODEL_CONTEXT=$ctx"
       else echo "the model server and Pi both use $ctx tokens"; fi ;;
   esac
+  # Each openrouter model Pi offers (/model) must have the window, one only a
+  # pi.dev catalog refresh cached in the agent volume included. Pi's list
+  # shows the window as its formatTokenCount does: 65536 is 65.5K, 1000000
+  # 1M; toFixed rounds an exact tie (n/1000 ending in .x25 or .x75) up.
+  if command -v pi >/dev/null 2>&1; then
+    miss=$(PI_OFFLINE=1 pi --list-models openrouter 2>/dev/null | awk -v n="$ctx" '
+      function fmt(c,  q, u) {
+        if (c >= 1000000) { q = 1000000; u = "M" } else if (c >= 1000) { q = 1000; u = "K" } else return c ""
+        if (c % q == 0) return sprintf("%d%s", c / q, u)
+        if ((c % q) * 4 == q || (c % q) * 4 == 3 * q) return sprintf("%.1f%s", c / q + 0.05, u)
+        return sprintf("%.1f%s", c / q, u)
+      }
+      NR > 1 && $1 == "openrouter" { seen++; if ($3 != fmt(n)) print $2 " (" $3 ")" }
+      END { if (!seen) print "none listed" }' || true)
+    if [ -n "$miss" ]; then
+      echo "FAIL: Pi offers openrouter models without the $ctx-token window: $(printf '%s\n' "$miss" | head -n 3 | tr '\n' ' ')"; s=1
+    else echo "Pi compacts each openrouter model it offers below $ctx tokens"; fi
+  fi
 fi
 echo "== GitHub"
 if [ "$gets" != 1 ]; then

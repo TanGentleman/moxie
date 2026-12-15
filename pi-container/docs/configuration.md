@@ -98,11 +98,14 @@ that point the server refuses the prompt, and Pi stops.
 
 So with an http `model_url`, `run.sh` mounts a `models.json` read-only at
 `/root/.pi/agent/models.json`. It sets `contextWindow` to `PI_MODEL_CONTEXT`
-for the settings file's `defaultModel` and for each `--model` in the command
-(fleet passes a session's model that way). It also caps one reply at
-`maxTokens`, a quarter of the window and at most 32768. Pi then compacts
-below the window, and its summary request fits too. With `openrouter`, no
-file is mounted, so Pi keeps its catalog's window.
+for every openrouter model Pi offers, so a model picked with `/model` gets it
+too: each id in `pi-container/pi-openrouter-models.txt` (Pi's catalog for
+`PI_VERSION`; the image build fails if they differ), the settings file's
+`defaultModel`, and each `--model` in the command (fleet passes a session's
+model that way). It also caps one reply at `maxTokens`, a quarter of the
+window and at most 32768. Pi then compacts below the window, and its summary
+request fits too. With `openrouter`, no file is mounted, so Pi keeps its
+catalog's window.
 
 | Variable | Default | Values |
 | --- | --- | --- |
