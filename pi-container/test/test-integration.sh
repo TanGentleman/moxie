@@ -2141,6 +2141,8 @@ case_crush() {
   eq '[["acme/big",131072,32768],["acme/other",131072,32768]]' \
     "$(jq -c '[.providers.openrouter.models[] | [.id, .context_window, .default_max_tokens]]' "$f")" "the large model and -m get the context"
   eq false "$(jq .providers.openrouter.discover_models "$f")" "no model discovery"
+  eq 'true completions https://openrouter.ai/api/v1' \
+    "$(jq -r '"\(.options.disable_default_providers) \(.providers.openrouter.type) \(.providers.openrouter.base_url)"' "$f")" "only the run's models, on openrouter.ai"
   (cd "$t/project" && pi "$run_sh" --harness crush config)
   contains 'context  131072 tokens, Crush summarizes below it (PI_MODEL_CONTEXT, env)' "$(o)" "config names the harness that summarizes"
   # Pi runs on the pack get Crush's config too; fleet turns do not.

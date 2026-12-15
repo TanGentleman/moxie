@@ -232,7 +232,8 @@ reads Pi's JSON events.
 
 Crush calls `https://openrouter.ai/api/v1` through `pi-proxy`, as Pi does, so
 model_url sends its calls to OpenRouter or to the model server on the Mac with
-no other setting. Its built-in `openrouter` provider ignores `base_url`, so
+no other setting. Its built-in `openrouter` provider ignores `base_url`; with
+an http model_url the run sets the provider's `base_url` itself (below), so
 the route cannot be changed in its config.
 
 `run.sh` creates `$PI_CONFIG_DIR/crush.json` (mode 600) if missing, with
@@ -250,14 +251,15 @@ read-only at `/etc/pi-crush/crush.json` (the image sets
 | `models.large` / `models.small` | yours, else the default above; `small` defaults to `large` | |
 | `options.disabled_tools` | yours plus `web_search`, `sourcegraph` | `pi-proxy` refuses their hosts. Not with `--allow-egress`. |
 | `providers.openrouter.models` | with an http model_url only: each openrouter model the run may use (`large`, `small`, each `-m`/`--model`/`--small-model` in the command) with `context_window` = `PI_MODEL_CONTEXT` and `default_max_tokens` a quarter of it, at most 32768; `discover_models: false` | Crush summarizes when the window is nearly full, so it summarizes before the model server refuses a prompt, as Pi compacts. Any model id works, since the model server serves its own model whatever the name. |
+| `options.disable_default_providers`; `providers.openrouter.type`, `base_url` | with an http model_url only: `true`; `completions`, `https://openrouter.ai/api/v1` | Crush's catalog providers are off, so its model picker (`ctrl+l`) offers only the models above, each with `PI_MODEL_CONTEXT`. The model server answers every one. |
 
 Crush keeps its state in the instance's agent volume, beside Pi's:
 `CRUSH_GLOBAL_DATA=/root/.pi/agent/crush`, and per project (sessions in
 `crush.db`, logs) `CRUSH_DATA_DIR=/root/.pi/agent/crush/projects/KEY`, KEY a
 hash of the project's path, or of `O/R` for `--clone`. A model picked in
 Crush's model picker (`ctrl+l`) is saved there, per instance, and wins over
-`crush.json`; with an http model_url it then has the catalog's context
-window, not `PI_MODEL_CONTEXT`, unless `crush.json` names it too.
+`crush.json`; with an http model_url, a saved model the run does not
+define gives way to `models.large`.
 
 Nothing is written to the project's own `.crush/`, and `--scratch` keeps no Crush state. Crush still reads a project's
 `crush.json`, `.crush.json`, `crushrc` and `AGENTS.md`, and skills in

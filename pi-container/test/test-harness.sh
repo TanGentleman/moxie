@@ -47,6 +47,10 @@ cj=$(printf '{"models":{"large":{"provider":"openrouter","model":"a/b"},"small":
 eq '[["a/b",65536,16384],["c/d",65536,16384],["e/f",65536,16384],["g/h",65536,16384]]' \
   "$(jq -c '[.providers.openrouter.models[] | [.id, .context_window, .default_max_tokens]]' <<<"$cj")" "each openrouter model the run may use gets the context; another provider's does not"
 eq "false" "$(jq .providers.openrouter.discover_models <<<"$cj")" "no discovery with a context"
+eq "true" "$(jq .options.disable_default_providers <<<"$cj")" "no catalog providers with a context"
+eq "completions https://openrouter.ai/api/v1 OpenRouter" "$(jq -r '.providers.openrouter | "\(.type) \(.base_url) \(.name)"' <<<"$cj")" "openrouter is OpenAI-compatible on openrouter.ai with a context"
+eq "https://openrouter.ai/api/v1" "$(printf '{"providers":{"openrouter":{"base_url":"http://elsewhere"}}}' | pi_crush_config 4096 1 | jq -r .providers.openrouter.base_url)" "a base_url in crush.json is replaced with a context"
+eq "null null" "$(pi_crush_seed | pi_crush_config "" 1 | jq -r '"\(.options.disable_default_providers) \(.providers.openrouter.type)"')" "catalog providers stay without a context"
 eq 32768 "$(pi_crush_seed | pi_crush_config 1048576 1 | jq '.providers.openrouter.models[0].default_max_tokens')" "a reply stays at most 32768"
 printf '[1]' | pi_crush_config "" 1 >/dev/null 2>&1 && fail "an array crush.json was accepted" || pass
 printf 'not json' | pi_crush_config "" 1 >/dev/null 2>&1 && fail "a broken crush.json was accepted" || pass

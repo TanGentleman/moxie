@@ -60,7 +60,10 @@ pi_models_json() { # context
 #     use (large, small, and each -m/--model/--small-model in the command,
 #     without an openrouter/ prefix) is defined with that context_window and
 #     a quarter of it, at most 32768, for one reply, as for Pi: Crush
-#     summarizes before the model server refuses a prompt.
+#     summarizes before the model server refuses a prompt. Crush's catalog
+#     providers are off, and openrouter is an OpenAI-compatible provider on
+#     https://openrouter.ai/api/v1, so the model picker offers only those
+#     models, all of which the model server answers.
 #   - Behind pi-proxy, web_search and sourcegraph are off: pi-proxy refuses
 #     their hosts.
 pi_crush_default_model=thinkingmachines/inkling-2-small
@@ -85,7 +88,7 @@ pi_crush_config() { # context or "", proxied (1/0), command args... ; stdin: the
         models: ($m + {large: $large, small: $small}),
         options: ($o + {disable_provider_auto_update: true, disable_metrics: true}
           + (if $proxied == 1 then {disabled_tools: ((($o.disabled_tools // []) + ["web_search", "sourcegraph"]) | unique)} else {} end)
-),
+          + (if $ctx == "" then {} else {disable_default_providers: true} end)),
         providers: ($p + {openrouter: (($p.openrouter // {}) + {api_key: "$OPENROUTER_API_KEY"}
           + (if $ctx == "" then {} else
               ($ctx | tonumber) as $n
@@ -98,7 +101,8 @@ pi_crush_config() { # context or "", proxied (1/0), command args... ; stdin: the
                            effort_levels: [{value: "low", display: "Low"}, {value: "medium", display: "Medium"}, {value: "high", display: "High"}],
                            default_effort_level: "medium"},
                          capabilities: {vision: false, audio: false}})),
-                 discover_models: false}
+                 type: "completions", base_url: "https://openrouter.ai/api/v1",
+                 name: ($p.openrouter.name // "OpenRouter"), discover_models: false}
             end))})
       }'
 }

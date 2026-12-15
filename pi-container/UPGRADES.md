@@ -62,10 +62,6 @@ binaries run on macOS and do not use its network.
   a place for Crush's session (`crush.db`, SQLite) in `$FLEET_STATE` that
   fleetd can checkpoint and fork, and `harness` in the node config and
   `core.TurnConfig`. pi-ctr's clone, commit and push steps are agent-neutral.
-- Crush's model picker writes the choice to its data `crush.json` (in the
-  agent volume), which wins over the mounted config. With an http model_url,
-  a model picked there that is not in the profile's `crush.json` gets the
-  catalog's window, not `PI_MODEL_CONTEXT` (the same gap as Pi's `/model`).
 - `clear.sh export` backs up Pi's `*.jsonl` sessions only, not Crush's
   `crush.db`; `$cfg/crush-config/` grows like `pi-models/`.
 - enforcer is a Pi extension; Crush has no prompt hook from it. Crush has its
