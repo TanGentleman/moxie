@@ -1059,7 +1059,7 @@ case_option_guards() {
   contains 'Run Pi inside' "$(o)" "help text shown"
   contains '[COMMAND [ARG...]]' "$(o)" "help documents normal-mode commands"
   contains '--image PACK' "$(o)" "help documents the image flag"
-  contains 'PI_IMAGE, PI_EGRESS, PI_MODEL_URL, PI_HARNESS' "$(o)" "help documents the config env vars"
+  contains 'PI_IMAGE, PI_EGRESS, PI_MODEL_URL' "$(o)" "help documents the config env vars"
   contains 'zigpeek), or that records no source hash, is refused' "$(o)" "help names both stale-image refusals"
   contains 'machine.env, for this Mac, must be yours and not
 writable by group or others' "$(o)" "help documents who may write machine.env"
@@ -1187,18 +1187,12 @@ case_config_command() {
   eq "zig pi-zig:local flag" "$(jq -r '"\(.image) \(.tag) \(.source.image)"' <<<"$json")" "flag image in json"
   eq "offline env http://gateway:8090 env" "$(jq -r '"\(.egress) \(.source.egress) \(.model_url) \(.source.model_url)"' <<<"$json")" "env egress and model_url in json"
   eq "false" "$(jq 'has("config")' <<<"$json")" "json names no file"
-  eq "pi default" "$(jq -r '"\(.harness) \(.source.harness)"' <<<"$json")" "json harness defaults to pi"
-  run_it env HOME="$home" CONTAINER_CLI=/nonexistent PI_HARNESS=crush bash "$run_sh" config
-  expect_status 0 "config with PI_HARNESS"
-  contains "harness    crush" "$(o)" "env harness shown"
-  run_it env HOME="$home" CONTAINER_CLI=/nonexistent PI_HARNESS=crush bash "$run_sh" --harness pi config --json
-  eq "pi flag" "$(jq -r '"\(.harness) \(.source.harness)"' <<<"$(o)")" "a --harness flag beats PI_HARNESS"
   run_it env HOME="$home" bash "$run_sh" config --yaml
   expect_status 2 "config refuses other arguments"
   run_it env HOME="$home" bash "$run_sh" --manual config
   expect_status 2 "config refuses run modes"
   local bad
-  for bad in PI_IMAGE=agent PI_EGRESS=normal PI_MODEL_URL=https://gateway:8090 PI_HARNESS=claude PI_EGRESS=offline; do
+  for bad in PI_IMAGE=agent PI_EGRESS=normal PI_MODEL_URL=https://gateway:8090 PI_EGRESS=offline; do
     run_it env HOME="$home" "$bad" CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" FAKE_CONTAINER_LOG="$logfile" bash "$run_sh" config
     expect_status 2 "config refuses [$bad]"
     contains "run.sh: " "$(e)" "config refusal is named [$bad]"
@@ -1208,7 +1202,7 @@ case_config_command() {
     log_lacks "CALL" "a bad config [$bad] touches no container"
   done
   contains "openrouter is refused offline" "$(e)" "offline with the default model_url names why"
-  for bad in "--image agent" "--image agent-min" "--egress normal" "--model-url https://gateway:8090" "--model-url http://gateway" "--harness claude"; do
+  for bad in "--image agent" "--image agent-min" "--egress normal" "--model-url https://gateway:8090" "--model-url http://gateway"; do
     # shellcheck disable=SC2086
     run_it env HOME="$home" bash "$run_sh" $bad config
     expect_status 2 "flag refused [$bad]"
@@ -1225,8 +1219,8 @@ case_images_command() {
   local out
   out=$(o)
   contains "* min     pi-min:local     yes    netlock,pi" "$out" "min is built and effective"
-  contains "  full    pi-full:local    no     enforcer,netlock,pi,crush,gh" "$out" "full is not built"
-  contains "  zig     pi-zig:local     no     zig,zigpeek,enforcer,netlock,pi,crush,gh,nvim,zls" "$out" "zig listed"
+  contains "  full    pi-full:local    no     enforcer,netlock,pi,gh" "$out" "full is not built"
+  contains "  zig     pi-zig:local     no     zig,zigpeek,enforcer,netlock,pi,gh,nvim,zls" "$out" "zig listed"
   contains "  tools   pi-tools:local" "$out" "tools listed"
   contains "  editor  pi-editor:local" "$out" "editor listed"
   not_contains "agent" "$out" "no agent pack"
@@ -1523,7 +1517,7 @@ case_tokenless_clone() {
   contains 'token    none: no GITHUB_TOKEN in the env file' "$(o)" "config says the env file has no token"
   contains 'clone    --clone O/R from $HOME/.pic/config/mirrors/O/R.git if it exists, else GitHub (public repos only); nothing is pushed: there is no GITHUB_TOKEN in $HOME/.pic/config/env' "$(o)" "config says where --clone clones from"
   (cd "$t/project" && pi "$run_sh" config --json)
-  eq '["egress","egress_profile","harness","image","model_context","model_url","source","tag","v"]' "$(o | jq -c 'keys')" "config --json keeps its keys"
+  eq '["egress","egress_profile","image","model_context","model_url","source","tag","v"]' "$(o | jq -c 'keys')" "config --json keeps its keys"
   # check and the proxy commands clone nothing, whatever PI_CLONE says.
   rm -rf "$cfg/mirrors"
   fake_vm_curl "$t/vmbin"
@@ -2094,139 +2088,6 @@ case_extra_tunnel() {
   log_has 'PI_PROXY_TUNNEL=github.com\,api.github.com\,codeload.github.com\,objects.githubusercontent.com\,raw.githubusercontent.com\,uploads.github.com\,a.convex.site -e' "the proxy gets the merged tunnel"
 }
 
-# ------------------------------------------------------------ crush harness
-# Every Pi pack carries Crush. --harness crush starts it by default; any run
-# on a pack with crush (but a fleet turn) gets its generated config.
-crush_caps=enforcer,netlock,pi,crush,gh
-crush_mount() { grep -o -- "-v [^ ]*/crush-config/crush-[0-9]*\.json:/etc/pi-crush/crush\.json:ro" "$logfile" | head -n 1; }
-crush_file() { local m; m=$(crush_mount); m=${m#-v }; printf '%s\n' "${m%%:*}"; }
-case_crush() {
-  new_case crush
-  fleet_world
-  image_json "$pi_now" "$crush_caps" > "$world/images/pi-full_local.json"
-  local f
-  (cd "$t/project" && pi "$run_sh" --harness crush)
-  expect_status 0 "--harness crush runs"
-  contains "capabilities=$crush_caps" "$(e)" "the run announces crush"
-  grep '^CALL run ' "$logfile" | tail -n 1 | grep -q " pi-full:local bash -c .* crush\$" && pass || fail "crush is the default command: $(grep '^CALL run ' "$logfile" | tail -n 1)"
-  log_has "--network pi-locked" "crush runs on the locked network"
-  log_has "OPENROUTER_API_KEY=sk-or-v1-placeholder" "crush gets the placeholder"
-  log_has "SSL_CERT_FILE=/etc/pi-proxy-ca/ca.pem" "crush trusts pi-proxy's CA"
-  log_has "-e CRUSH_GLOBAL_DATA=/root/.pi/agent/crush" "crush's data is in the agent dir"
-  log_has "-e CRUSH_DATA_DIR=/root/.pi/agent/crush/projects/" "crush's project data is in the agent dir, not the project"
-  [ -n "$(crush_mount)" ] && pass || fail "no read-only crush.json mount: $(cat "$logfile")"
-  [ -f "$cfg/crush.json" ] && pass || fail "the profile's crush.json was not seeded"
-  eq 600 "$(stat -Lc %a "$cfg/crush.json" 2>/dev/null || stat -Lf %Lp "$cfg/crush.json")" "crush.json is seeded private"
-  eq "openrouter thinkingmachines/inkling-2-small" "$(jq -r '"\(.models.large.provider) \(.models.large.model)"' "$cfg/crush.json")" "the seed picks Pi's default model"
-  f=$(crush_file)
-  eq '$OPENROUTER_API_KEY' "$(jq -r .providers.openrouter.api_key "$f")" "crush takes the key from the env"
-  eq "true true" "$(jq -r '"\(.options.disable_provider_auto_update) \(.options.disable_metrics)"' "$f")" "no catalog fetch or metrics"
-  eq '["sourcegraph","web_search"]' "$(jq -c .options.disabled_tools "$f")" "pi-proxy refuses web_search and sourcegraph, so they are off"
-  eq null "$(jq -c .providers.openrouter.models "$f")" "openrouter keeps Crush's catalog"
-  # A key in the profile's file never reaches the VM; your other settings do.
-  printf '{"providers":{"openrouter":{"api_key":"sk-or-v1-real"}},"models":{"large":{"provider":"openrouter","model":"acme/big"}},"options":{"debug":true}}\n' > "$cfg/crush.json"
-  : > "$logfile"
-  (cd "$t/project" && pi "$run_sh" --harness crush)
-  f=$(crush_file)
-  eq '$OPENROUTER_API_KEY' "$(jq -r .providers.openrouter.api_key "$f")" "a key in crush.json is replaced"
-  eq "acme/big acme/big true" "$(jq -r '"\(.models.large.model) \(.models.small.model) \(.options.debug)"' "$f")" "your model and options stay; small follows large"
-  log_lacks "sk-or-v1-real" "the real key is in no argument"
-  # With an http model_url Crush is told the context, for each model it may use.
-  : > "$logfile"
-  default_network_json > "$world/networks/default.json"
-  case_env="PI_MODEL_URL=http://gateway:8090 PI_MODEL_CONTEXT=131072"
-  (cd "$t/project" && pi "$run_sh" --harness crush crush run -m openrouter/acme/other hi)
-  expect_status 0 "crush with a local model_url"
-  f=$(crush_file)
-  eq '[["acme/big",131072,32768],["acme/other",131072,32768]]' \
-    "$(jq -c '[.providers.openrouter.models[] | [.id, .context_window, .default_max_tokens]]' "$f")" "the large model and -m get the context"
-  eq false "$(jq .providers.openrouter.discover_models "$f")" "no model discovery"
-  eq 'true completions https://openrouter.ai/api/v1' \
-    "$(jq -r '"\(.options.disable_default_providers) \(.providers.openrouter.type) \(.providers.openrouter.base_url)"' "$f")" "only the run's models, on openrouter.ai"
-  (cd "$t/project" && pi "$run_sh" --harness crush config)
-  contains 'context  131072 tokens, Crush summarizes below it (PI_MODEL_CONTEXT, env)' "$(o)" "config names the harness that summarizes"
-  # Pi runs on the pack get Crush's config too; fleet turns do not.
-  : > "$logfile"
-  case_env=""
-  (cd "$t/project" && pi "$run_sh" bash)
-  expect_status 0 "a bash run on a pack with crush"
-  [ -n "$(crush_mount)" ] && pass || fail "pic bash gets no crush.json"
-  local st
-  mkdir -p "$home/.pic/fleet/sessions/s1/state"
-  st=$(cd "$home/.pic/fleet/sessions/s1/state" && pwd -P)
-  : > "$logfile"
-  pi "$run_sh" --fleet-state "$st" --clone owner/repo pi --mode json
-  expect_status 0 "a fleet turn on a pack with crush"
-  log_lacks "pi-crush" "a fleet turn mounts no crush config"
-  # --allow-egress: Crush has the real key from egress.env, and its web tools.
-  : > "$logfile"
-  (cd "$t/project" && pi "$run_sh" --allow-egress --harness crush)
-  expect_status 0 "crush with --allow-egress"
-  f=$(crush_file)
-  eq null "$(jq -c .options.disabled_tools "$f")" "--allow-egress keeps the web tools"
-  # Refusals.
-  printf '[1]\n' > "$cfg/crush.json"
-  : > "$logfile"
-  (cd "$t/project" && pi "$run_sh" --harness crush)
-  expect_status 1 "a crush.json that is not an object is refused"
-  contains "crush.json is not a JSON object Crush can use" "$(e)" "the refusal names crush.json"
-  log_lacks "CALL run --rm" "nothing starts"
-  : > "$logfile"
-  (cd "$t/project" && pi "$run_sh" pi)
-  expect_status 0 "a broken crush.json does not stop Pi"
-  contains "no Crush config this run; fix" "$(e)" "a Pi run says Crush has no config"
-  log_lacks "pi-crush" "a Pi run mounts no broken crush config"
-  # Clones: the project key is the repo, not /work/NAME.
-  printf '{}\n' > "$cfg/crush.json"
-  local ka kb
-  : > "$logfile"
-  (cd "$t/project" && pi "$run_sh" --harness crush --clone a/x)
-  ka=$(grep -o 'CRUSH_DATA_DIR=[^ ]*' "$logfile" | head -n 1)
-  : > "$logfile"
-  (cd "$t/project" && pi "$run_sh" --harness crush --clone b/x)
-  kb=$(grep -o 'CRUSH_DATA_DIR=[^ ]*' "$logfile" | head -n 1)
-  [ -n "$ka" ] && [ "$ka" != "$kb" ] && pass || fail "a/x and b/x share Crush's project state ($ka, $kb)"
-  rm -f "$cfg/crush.json"
-  image_json "$pi_now" > "$world/images/pi-full_local.json"
-  : > "$logfile"
-  (cd "$t/project" && pi "$run_sh" --harness crush)
-  expect_status 1 "a pack without crush is refused for --harness crush"
-  contains "lacks capability 'crush'" "$(e)" "the refusal names crush"
-  : > "$logfile"
-  (cd "$t/project" && pi "$run_sh" pi)
-  expect_status 0 "Pi runs on a pack without crush"
-  log_lacks "pi-crush" "a pack without crush mounts no crush config"
-  : > "$logfile"
-  (cd "$t/project" && PI_HARNESS=crush pi "$run_sh" check)
-  expect_status 1 "check with PI_HARNESS=crush on a pack without crush is refused"
-}
-
-# check's harness section, run here. FAKE_CONTAINER_EXEC sets no image env,
-# so the VM lists no capabilities: check must fail a harness the pack lacks.
-case_crush_check() {
-  new_case crushcheck
-  fleet_world
-  image_json "$pi_now" "$crush_caps" > "$world/images/pi-full_local.json"
-  fake_vm_curl "$t/vmbin"
-  printf 'standard\n' > "$t/vmbin/egress"
-  printf '200' > "$t/vmbin/connect"
-  printf '#!/bin/sh\necho "crush version v1.0.0"\n' > "$t/vmbin/crush"
-  printf '#!/bin/sh\necho 1.10.0\n' > "$t/vmbin/pi"
-  chmod +x "$t/vmbin/crush" "$t/vmbin/pi"
-  mkdir -p "$t/disk"
-  (
-    cd "$t/project" || exit 1
-    export FAKE_CONTAINER_EXEC="$t/disk" FAKE_CONTAINER_PATH="$t/vmbin"
-    pi "$run_sh" --harness crush check
-  )
-  contains "== harness" "$(o)" "check has a harness section"
-  contains "harness crush; pi 1.10.0" "$(o)" "check names the harness"
-  contains "FAIL: this pack has no crush" "$(o)" "check fails a harness the VM lacks"
-  contains "harness    crush" "$(o)" "check's summary names the harness"
-  log_has "check '' standard" "check runs"
-  log_has "' crush" "check passes the harness to the VM"
-}
-
 for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_check case_pack_missing_pi \
          case_egress_run case_egress_clone case_egress_refusals case_egress_requires_key \
          case_network_nat_refused case_network_escaped_subnet \
@@ -2239,7 +2100,7 @@ for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_c
          case_netlock_modes case_netlock_capability case_proxy_running_no_addr case_model_url \
          case_config_command case_images_command \
          case_min case_enforcer_check_script case_offline_run case_offline_refusals case_offline_check \
-         case_local_model_no_key case_no_env_file case_machine_env case_stale_image case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities case_crush case_crush_check; do
+         case_local_model_no_key case_no_env_file case_machine_env case_stale_image case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
   "$c"
 done
 

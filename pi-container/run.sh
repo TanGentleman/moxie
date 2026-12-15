@@ -10,7 +10,6 @@ here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib/inspect.sh"
 . "$here/lib/validate.sh"
 . "$here/lib/config.sh"
-. "$here/lib/harness.sh"
 . "$here/lib/egress.sh"
 . "$here/lib/lock.sh"
 . "$here/lib/netlock.sh"
@@ -55,9 +54,9 @@ Run Pi inside Apple's container, on a host-only network.
                                              names the container; a leftover
                                              container of that name is removed first
   run.sh [RUN OPTIONS] check [O/R]        config, keys, GitHub, the network lock, enforcer
-  run.sh [--image P --egress E --model-url U --harness H] config [--json]
-                                             effective image, egress, model_url and
-                                             harness, and where each came from
+  run.sh [--image P --egress E --model-url U] config [--json]
+                                             effective image, egress and model_url,
+                                             and where each came from
   run.sh images                           packs, their tags, which are built, capabilities
   run.sh serve [--check] [FLEETD FLAGS]   run fleetd (harness pi-ctr) behind tailscale serve
   run.sh migrate                          move v7 files into ~/.pic, once (migrate.sh --help)
@@ -70,8 +69,6 @@ Run options:
   --image PACK        min, full or zig; tools or editor with --manual
   --egress PROFILE    standard (GitHub and the model route) or offline (model route only)
   --model-url URL     openrouter (OPENROUTER_API_KEY), or http://HOST:PORT (no key); HOST may be gateway (this Mac)
-  --harness NAME      the coding agent a run starts: pi (default) or crush. Both
-                      use the same proxy, key, egress and model_url
   --clone O/R         default: $PI_CLONE. When Pi cannot push (no GitHub token,
                       or a pack without gh), from $PI_CONFIG_DIR/mirrors/O/R.git
                       if it exists, else GitHub (public repos only); see config
@@ -86,14 +83,13 @@ PI_EXTRA_TUNNEL=HOST[,HOST...] (or https://HOST), in the shell or the env file,
 adds hosts to the profile's tunnel for runs behind pi-proxy.
 
 PI_MODEL_CONTEXT=TOKENS (default LOCAL_MODEL_CONTEXT, else 65536): with an
-http model_url, the context window the harness is told, so it compacts before
-the model server refuses a prompt. spikes/local-model takes LOCAL_MODEL_CONTEXT too, so
+http model_url, the context window Pi is told, so it compacts before the model
+server refuses a prompt. spikes/local-model takes LOCAL_MODEL_CONTEXT too, so
 set that alone for it.
 
-Image, egress, model_url and harness: a flag, then
-PI_IMAGE, PI_EGRESS, PI_MODEL_URL, PI_HARNESS in the shell, then
-$PIC_HOME/machine.env (default ~/.pic), then full, standard, openrouter, pi.
-machine.env, for this Mac, must be yours and not
+Image, egress and model_url: a flag, then PI_IMAGE, PI_EGRESS, PI_MODEL_URL
+in the shell, then $PIC_HOME/machine.env (default ~/.pic), then full,
+standard, openrouter. machine.env, for this Mac, must be yours and not
 writable by group or others (docs/configuration.md):
   # pic machine v1
   PI_IMAGE=min
@@ -109,7 +105,7 @@ clone="${PI_CLONE:-}"
 fleet_state=""
 fleet_name=""
 scratch=0
-flag_image="" flag_egress="" flag_model_url="" flag_harness=""
+flag_image="" flag_egress="" flag_model_url=""
 flag_value() { # option, remaining argument count
   [ "$2" -ge 2 ] || { echo "run.sh: $1 needs a value" >&2; exit 2; }
 }
@@ -121,8 +117,6 @@ while [ $# -gt 0 ]; do
     --egress=*) flag_egress=${1#*=}; shift ;;
     --model-url) flag_value "$1" $#; flag_model_url=$2; shift 2 ;;
     --model-url=*) flag_model_url=${1#*=}; shift ;;
-    --harness) flag_value "$1" $#; flag_harness=$2; shift 2 ;;
-    --harness=*) flag_harness=${1#*=}; shift ;;
     --fleet-state)
       [ $# -ge 2 ] || { echo "run.sh: --fleet-state needs a directory" >&2; exit 2; }
       fleet_state=$2
@@ -174,7 +168,7 @@ case "${1:-}" in
   --help|-h|help) usage; exit 0 ;;
   -*) echo "run.sh: unknown option '$1' (try --help)" >&2; exit 2 ;;
   serve)
-    if [ "$manual$egress$scratch" != 000 ] || [ -n "$clone$fleet_state$flag_image$flag_egress$flag_model_url$flag_harness" ] || [ "$instance" != "${PI_INSTANCE:-$pi_default_instance}" ]; then
+    if [ "$manual$egress$scratch" != 000 ] || [ -n "$clone$fleet_state$flag_image$flag_egress$flag_model_url" ] || [ "$instance" != "${PI_INSTANCE:-$pi_default_instance}" ]; then
       echo "run.sh: serve takes no run options; set PI_IMAGE, PI_EGRESS and PI_MODEL_URL in this shell" >&2
       exit 2
     fi
@@ -196,10 +190,6 @@ if [ -n "$flag_model_url" ] && ! pi_model_url_split "$flag_model_url" >/dev/null
   echo "run.sh: --model-url must be openrouter or http://HOST:PORT" >&2
   exit 2
 fi
-if [ -n "$flag_harness" ] && ! pi_harness_valid "$flag_harness"; then
-  echo "run.sh: --harness must be one of: $pi_harness_names" >&2
-  exit 2
-fi
 command -v jq >/dev/null 2>&1 || { echo "run.sh: jq not found; macOS 26 ships /usr/bin/jq, so check PATH (Linux: apt-get install jq)" >&2; exit 1; }
 legacy=$(pi_legacy_message "${PI_BACKUP_DIR:-}")
 if [ -n "$legacy" ]; then
@@ -219,9 +209,6 @@ fi
 if [ -n "${PI_MODEL_URL:-}" ] && ! pi_model_url_split "$PI_MODEL_URL" >/dev/null; then
   echo "run.sh: PI_MODEL_URL$(from_machine PI_MODEL_URL) must be openrouter or http://HOST:PORT" >&2; exit 2
 fi
-if [ -n "${PI_HARNESS:-}" ] && ! pi_harness_valid "$PI_HARNESS"; then
-  echo "run.sh: PI_HARNESS$(from_machine PI_HARNESS) must be one of: $pi_harness_names" >&2; exit 2
-fi
 for ctx_var in PI_MODEL_CONTEXT LOCAL_MODEL_CONTEXT; do
   if [ -n "${!ctx_var:-}" ] && ! pi_model_context_valid "${!ctx_var}"; then
     echo "run.sh: $ctx_var$(from_machine "$ctx_var") must be a whole number of tokens from 32768 to 1048576" >&2; exit 2
@@ -230,7 +217,6 @@ done
 read -r pack pack_source <<<"$(pi_config_pick "$flag_image" "${PI_IMAGE:-}" "$pi_config_default_image" "$(pi_machine_source PI_IMAGE)")"
 read -r egress_mode egress_source <<<"$(pi_config_pick "$flag_egress" "${PI_EGRESS:-}" "$pi_config_default_egress" "$(pi_machine_source PI_EGRESS)")"
 read -r model_url model_url_source <<<"$(pi_config_pick "$flag_model_url" "${PI_MODEL_URL:-}" "$pi_config_default_model_url" "$(pi_machine_source PI_MODEL_URL)")"
-read -r harness harness_source <<<"$(pi_config_pick "$flag_harness" "${PI_HARNESS:-}" "$pi_config_default_harness" "$(pi_machine_source PI_HARNESS)")"
 model_key=$(pi_model_key_name "$model_url")
 model_context="" model_context_source=""
 read -r model_context model_context_source <<<"$(pi_model_context "$model_url" "${PI_MODEL_CONTEXT:-}" "${LOCAL_MODEL_CONTEXT:-}")" || true
@@ -276,11 +262,9 @@ clone_mode=$(pi_clone_mode "$egress_tunnel" "$egress_token" "$gh_token_set" "$pa
 clone_why=$(pi_clone_nopush_why "$egress_tunnel" "$egress_token" "$gh_token_set" "$pack_caps" "$egress_mode" "$pack" "$env_file")
 
 config_summary() {
-  local h
   printf 'image      %-26s %s\n' "$pack ($image)" "$pack_source"
   printf 'egress     %-26s %s\n' "$egress_mode" "$egress_source"
   printf 'model_url  %-26s %s\n' "$model_url" "$model_url_source"
-  printf 'harness    %-26s %s\n' "$harness" "$harness_source"
   printf '  profile  %s\n' "$egress_file"
   printf '  tunnel   %s\n' "${egress_tunnel:-none}"
   if [ -n "$extra_tunnel" ]; then printf '  extra    %s (PI_EXTRA_TUNNEL, %s)\n' "$extra_tunnel" "$extra_source"; fi
@@ -288,8 +272,7 @@ config_summary() {
   elif [ "$model_url" = openrouter ]; then printf '  models   openrouter.ai with OPENROUTER_API_KEY from the env file\n'
   else printf '  models   model_url only; no cloud key\n'; fi
   if [ -n "$model_context" ]; then
-    case $harness in crush) h="Crush summarizes" ;; *) h="Pi compacts" ;; esac
-    printf '  context  %s tokens, %s below it (%s); the model server must take as many\n' "$model_context" "$h" "$model_context_source"
+    printf '  context  %s tokens, Pi compacts below it (%s); the model server must take as many\n' "$model_context" "$model_context_source"
   fi
   if [ "$egress_token" != true ]; then printf '  token    none\n'
   elif ! pi_egress_tunnels "$pack_caps" gh; then printf '  token    none: the %s pack has no gh\n' "$pack"
@@ -305,7 +288,7 @@ config_summary() {
 case "${1:-}" in
   config|images)
     if [ "$manual$egress$scratch" != 000 ] || [ -n "$fleet_state" ]; then
-      echo "run.sh: $1 takes only --image, --egress, --model-url and --harness" >&2
+      echo "run.sh: $1 takes only --image, --egress and --model-url" >&2
       exit 2
     fi
     ;;
@@ -318,7 +301,7 @@ case "${1:-}" in
       --json) [ $# -eq 2 ] || { echo "run.sh: config takes only --json" >&2; exit 2; }
           pi_config_json "$pack" "$pack_source" "$egress_mode" "$egress_source" \
             "$model_url" "$model_url_source" "$image" "$egress_file" "$egress_tunnel" "$egress_model_rule" "$egress_token" \
-            "$extra_tunnel" "$extra_source" "$model_context" "$model_context_source" "$harness" "$harness_source" ;;
+            "$extra_tunnel" "$extra_source" "$model_context" "$model_context_source" ;;
       *) echo "run.sh: config takes only --json" >&2; exit 2 ;;
     esac
     exit 0
@@ -825,38 +808,6 @@ write_models_json() { # command args
   printf '%s\n' "$file"
 }
 
-# Crush reads $cfg/crush.json, seeded once and then yours, through the file
-# pi_crush_config writes from it: the key placeholder, no catalog fetch or
-# metrics, and with an http model_url the context window, so Crush
-# summarizes in time. As with models.json, each content gets its own file.
-crush_json="$cfg/crush.json"
-write_crush_config() { # proxied (1/0), command args
-  local json file
-  if [ ! -e "$crush_json" ] && [ ! -L "$crush_json" ]; then
-    mkdir -p "$(dirname "$crush_json")"
-    (umask 077; pi_crush_seed > "$crush_json") || { echo "run.sh: cannot write $crush_json" >&2; exit 1; }
-  fi
-  json=$(pi_crush_config "$model_context" "$@" < "$crush_json" 2>&1) ||
-    { pi_show "run.sh: $crush_json is not a JSON object Crush can use: $json" >&2; exit 1; }
-  mkdir -p "$cfg/crush-config"
-  file="$cfg/crush-config/crush-$(printf '%s\n' "$json" | cksum | cut -d' ' -f1).json"
-  if [ ! -f "$file" ]; then
-    printf '%s\n' "$json" > "$file.$$" && mv -f "$file.$$" "$file" ||
-      { echo "run.sh: cannot write $file" >&2; exit 1; }
-  fi
-  printf '%s\n' "$file"
-}
-
-# Crush keeps its state in the agent dir, as Pi does: global data in
-# crush/, and each project's sessions (crush.db) and logs in
-# crush/projects/KEY rather than in the project's own .crush/.
-add_crush_args() { # project: its path, or clone:O/R
-  local key
-  key=$(printf '%s' "$1" | pi_sha256 | cut -c1-16)
-  args+=(-e CRUSH_GLOBAL_DATA=/root/.pi/agent/crush
-    -e "CRUSH_DATA_DIR=/root/.pi/agent/crush/projects/$key")
-}
-
 # Refuse project mounts that expose secrets.
 guard_mount() {
   local pwd_phys home_phys secret
@@ -1159,8 +1110,7 @@ if [ "${1:-}" != proxy ]; then
   require_agent_image
   require_fresh_image
   image_caps=$(image_capabilities || true)
-  # The harness (pi or crush) must be in the pack, for check too.
-  require_image_capability "$image_caps" "$harness"
+  require_image_capability "$image_caps" pi
   # The egress lock needs iptables in the image; egress mode has no lock.
   [ "$egress" = 1 ] || require_image_capability "$image_caps" netlock
 fi
@@ -1225,23 +1175,6 @@ fi
 [ -n "$fleet_state" ] || [ "$scratch" = 1 ] || args+=(-v "$agent_volume:/root/.pi/agent")
 args+=(-v "$settings_file:/root/.pi/agent/settings.json:ro")
 if [ -n "$model_context" ]; then args+=(-v "$(write_models_json "$@"):/root/.pi/agent/models.json:ro"); fi
-# Every Pi pack has Crush, so every run there but a fleet turn (always Pi)
-# gets its config, whatever the harness: `pic bash` can start crush too. A
-# crush.json Crush cannot use refuses a crush run; any other run goes on
-# without Crush's config.
-if [ -z "$fleet_state" ] && pi_egress_tunnels "$image_caps" crush; then
-  crush_proxied=1
-  [ "$egress" != 1 ] || crush_proxied=0
-  if crush_file=$(write_crush_config "$crush_proxied" "$@"); then
-    args+=(-v "$crush_file:/etc/pi-crush/crush.json:ro")
-    # Two clones of one repo name (a/x, b/x) share /work/x but not state.
-    if [ -n "$clone" ]; then add_crush_args "clone:$clone"; else add_crush_args "$PWD"; fi
-  elif [ "$harness" = crush ]; then
-    exit 1
-  else
-    pi_show "run.sh: no Crush config this run; fix $crush_json before --harness crush" >&2
-  fi
-fi
 if [ "$egress" != 1 ] && [ -s "$cfg/pi.env" ]; then args+=(--env-file "$cfg/pi.env"); fi
 if [ -n "$clone" ]; then
   add_zig_cache_args "/work/${clone#*/}"
@@ -1252,7 +1185,7 @@ if [ -n "${TZ:-}" ]; then args+=(-e "TZ=$TZ"); fi
 if [ -n "${COLORTERM:-}" ]; then args+=(-e "COLORTERM=$COLORTERM"); fi
 if [ -z "$fleet_state" ] && [ -t 0 ] && [ -t 1 ]; then args+=(-t); fi
 
-[ $# -gt 0 ] || set -- "$harness"
+[ $# -gt 0 ] || set -- pi
 
 if [ "$1" = check ]; then
   config_summary
@@ -1269,7 +1202,7 @@ if [ "$1" = check ]; then
   fi
   read -r -d '' script <<'EOF' || true
 s=0
-mode=${2:-standard} token=${3:-true} tunnel=${4:-} rule=${5:-any} url=${6:-openrouter} gets=${7:-1} ctx=${8:-} harness=${9:-pi}
+mode=${2:-standard} token=${3:-true} tunnel=${4:-} rule=${5:-any} url=${6:-openrouter} gets=${7:-1} ctx=${8:-}
 echo "== egress"
 echo "profile $mode: tunnel ${tunnel:-none}, model_url $rule, token $token"
 # Ask pi-proxy itself, so check reports the profile it enforces.
@@ -1347,32 +1280,6 @@ fi
 if ! git var GIT_AUTHOR_IDENT >/dev/null 2>&1; then
   echo "WARN: git author identity is unset; add GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL to the env file"
 fi
-echo "== harness"
-echo "harness $harness; pi $(pi --version 2>/dev/null || echo missing)"
-# A Crush problem fails check only when Crush is the harness.
-crush_bad() { if [ "$harness" = crush ]; then echo "FAIL: $*"; s=1; else echo "WARN: $*"; fi; }
-case ",${PI_CONTAINER_CAPABILITIES:-}," in
-  *,crush,*)
-    c=/etc/pi-crush/crush.json
-    if ! command -v crush >/dev/null 2>&1; then crush_bad "crush is missing from the image"
-    elif [ ! -f "$c" ]; then crush_bad "$c is not mounted"
-    elif [ "$(jq -r '.providers.openrouter.api_key' "$c" 2>/dev/null)" != '$OPENROUTER_API_KEY' ]; then
-      crush_bad "$c does not take the key from OPENROUTER_API_KEY"
-    else
-      m=$(jq -r '.models.large.model // empty' "$c")
-      echo "$(crush --version 2>&1 | head -n 1); model $m"
-      # Crush's embedded catalog, or the model_url definition, must have it;
-      # otherwise Crush falls back to its own default model.
-      if crush models "$m" 2>/dev/null | grep -qxF "openrouter/$m"; then echo "crush resolves openrouter/$m"
-      else crush_bad "crush does not know openrouter/$m; set models.large in the profile's crush.json"; fi
-      if [ -n "$ctx" ]; then
-        have=$(jq -r --arg m "$m" '.providers.openrouter.models[]? | select(.id == $m) | .context_window' "$c")
-        if [ "$have" = "$ctx" ]; then echo "crush summarizes below $ctx tokens"
-        else crush_bad "crush's context_window for $m is ${have:-unset}, not $ctx"; fi
-      fi
-    fi ;;
-  *) [ "$harness" = pi ] || { echo "FAIL: this pack has no $harness"; s=1; } ;;
-esac
 echo "== Zig toolchain"
 # Only packs that list zig carry it.
 case ",${PI_CONTAINER_CAPABILITIES:-}," in
@@ -1418,7 +1325,7 @@ EOF
   script="$script"$'\n'"$(enforcer_check_script)"
   # The lock's own checks (capabilities, DNS) end the script with exit $s.
   script="$script"$'\n'"$(pi_lock_check_script)"
-  set -- bash -c "$script" check "$check_repo" "$egress_mode" "$egress_token" "$egress_tunnel" "$egress_model_rule" "$model_url" "$pi_gets_token" "$model_context" "$harness"
+  set -- bash -c "$script" check "$check_repo" "$egress_mode" "$egress_token" "$egress_tunnel" "$egress_model_rule" "$model_url" "$pi_gets_token" "$model_context"
   args+=(-w /tmp)
 elif [ -n "$fleet_state" ]; then
   args+=(-v "$fleet_state:$fleet_state" -e "FLEET_STATE=$fleet_state" -w /work)

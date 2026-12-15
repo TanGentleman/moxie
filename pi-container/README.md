@@ -4,7 +4,7 @@ Run [Pi](https://pi.dev) on OpenRouter, or on a model server on the Mac, in an A
 
 `pi-proxy` tunnels GitHub, adds your OpenRouter key (or sends model calls to the local `model_url`, with no key), and refuses everything else. Pi shares only a host-only `pi-locked` network with it, and the egress lock inside Pi's VM lets it send only to the proxy ([network boundary](../README.md#network-boundary)). The default profile uses one proxy for every instance; a non-default `PI_CONFIG_DIR` is a separate profile with its own proxy, network, and subnet.
 
-Four settings decide a run: the image (`min`, `full`, `zig`), the egress profile (`standard`, `offline`), the model URL (`openrouter` or a local `http://HOST:PORT`) and the harness (`pi`, or [`crush`](docs/configuration.md#crush)). Set them with `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL` and `PI_HARNESS`, or per run with `--image`, `--egress`, `--model-url` and `--harness`; see [Configuration](docs/configuration.md#run-settings). Images are aarch64-only and fail early on other architectures.
+Three settings decide a run: the image (`min`, `full`, `zig`), the egress profile (`standard`, `offline`) and the model URL (`openrouter` or a local `http://HOST:PORT`). Set them with `PI_IMAGE`, `PI_EGRESS` and `PI_MODEL_URL`, or per run with `--image`, `--egress` and `--model-url`; see [Configuration](docs/configuration.md#run-settings). Images are aarch64-only and fail early on other architectures.
 
 ## Setup
 
@@ -58,7 +58,7 @@ PI_IMAGE=min ./run.sh config   # image min, from env
 ./run.sh images          # every pack, its tag, built or not
 ```
 
-`min` has Pi, Crush, git, jq, ripgrep and fd; no `gh` or enforcer, and its build
+`min` has Pi, git, jq, ripgrep and fd; no `gh` or enforcer, and its build
 skips Zig. `check` reports enforcer as not in the pack; without a token it
 only checks that GitHub answers. `zig` adds Zig, zigpeek, Neovim and ZLS.
 
@@ -117,8 +117,6 @@ capabilities, egress and model_url before Pi starts.
 | Pi with Zig, zigpeek, Neovim and ZLS | `pic --image zig --clone you/your-repo` |
 | Smallest Pi image: no `gh`, enforcer or Zig build | `pic --image min --clone you/your-repo` |
 | A local model on this Mac, no internet | `pic --egress offline --model-url http://gateway:8090` |
-| Crush instead of Pi, same proxy and model route | `pic --harness crush` |
-| Crush on a local model, no internet | `pic --harness crush --egress offline --model-url http://gateway:8090` |
 | Neovim and ZLS only | `pic --manual --image editor` |
 | Separate state for a project | `pic --instance work --clone you/your-repo` |
 | What a run would use, and why | `pic config` |

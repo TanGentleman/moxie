@@ -10,18 +10,8 @@ Read `README.md`, `pi-container/README.md` and the docs under
   no bundled docs; it reads the installed compiler's `lib/` and `doc/`.
 - `enforcer/`: pure-Zig Pi prompt hook. Pi is the only supported agent; Claude
   is detection-only and points at the upstream project.
-- `pi-container/`: bash driver, Dockerfiles, and proxy that run a coding agent
-  (the harness: Pi, or Crush) in an Apple `container` VM. A harness is a
-  binary in every Pi pack, an image capability, and a value of `--harness`;
-  it gets the same proxy, placeholder key and egress lock as Pi, and its
-  config is made by `run.sh` on the host and mounted read-only.
-  Adding a harness: its name in `lib/validate.sh`; its binary, pinned and
-  checked, in the Pi packs with its network switches off in the image env
-  (`Dockerfile`, `images.sh` capabilities); its adapter in `lib/harness.sh`
-  (calls go to `https://openrouter.ai/api/v1` through `HTTPS_PROXY` with the
-  placeholder key, and the http model_url's context window); its state below
-  `/root/.pi/agent`; a `check` section; tests in `test/test-harness.sh` and
-  `test/test-integration.sh`; and `docs/configuration.md#harnesses`.
+- `pi-container/`: bash driver, Dockerfiles, and proxy that run Pi in an Apple
+  `container` VM.
 - `fleet/`: Go daemon (`fleetd`, standard library only) that runs Pi
   sessions on one Mac, one `pi-ctr` turn at a time in pi-container's VM, for
   owners on the tailnet. Protocol rules live in `fleet/core` as pure
@@ -133,9 +123,7 @@ explicitly that `run.sh check` and the E2E checklist were not run.
   Outside egress mode, the real key never enters the agent environment, argv,
   or logs.
 - In normal Pi mode, Pi gets `sk-or-v1-placeholder`; the proxy adds the real
-  key. `--allow-egress` is the documented exception. The same holds for every
-  harness: Crush's generated config always takes `$OPENROUTER_API_KEY`, so a
-  key written in the profile's `crush.json` never reaches the VM.
+  key. `--allow-egress` is the documented exception.
 - `settings.json` is mounted read-only so Pi cannot persist settings or installs.
 - The mount guard fails closed: refuse `/`, `$HOME`, ancestors of `$HOME`,
   secrets directories, and anything overlapping config, env, or settings paths.
@@ -164,9 +152,7 @@ explicitly that `run.sh check` and the E2E checklist were not run.
 Move these together:
 
 - `pi-container/Dockerfile`: base image digest, `PI_VERSION`, `ZIG_VERSION`,
-  `NVIM_VERSION` + `NVIM_SHA256`, `ZLS_VERSION` + `ZLS_SHA256`,
-  `CRUSH_VERSION` + `CRUSH_SHA256` (the linux arm64 tarball's line in the
-  release's `checksums.txt`).
+  `NVIM_VERSION` + `NVIM_SHA256`, `ZLS_VERSION` + `ZLS_SHA256`.
 - `pi-container/build.sh`: `fleet_go_image` (Go image tag and digest for
   `build.sh fleet`), at least `fleet/go.mod`'s `go` version.
 - `.github/workflows/test.yml`: `ZIG_VERSION`.
@@ -204,8 +190,7 @@ Move these together:
   shell options or call `exit`; return a status and let the caller decide.
 - Keep parsing in `lib/inspect.sh`, naming in `names.sh`, validation in
   `lib/validate.sh`, run-setting precedence and the `overrides.env` and
-  `machine.env` reader (`pi_kv_read`) in `lib/config.sh`, each harness's
-  adapter (what `run.sh` writes and mounts for it) in `lib/harness.sh`, the pack catalog in `images.sh`, path/security logic in
+  `machine.env` reader (`pi_kv_read`) in `lib/config.sh`, the pack catalog in `images.sh`, path/security logic in
   `lib/paths.sh`, and the v7 move in `migrate.sh`. Host paths derive from
   `PIC_HOME` in `names.sh`; don't add another root.
 - Zig targets the pinned version and uses the standard library only. Keep

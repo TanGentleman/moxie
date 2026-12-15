@@ -44,14 +44,6 @@ for p in '' agent agent-min tools editor Full; do
   rc 1 "pack [$p] should be invalid" pi_pi_pack_valid "$p"
 done
 
-# Harnesses: run.sh --harness and PI_HARNESS.
-for h in pi crush; do
-  rc 0 "harness [$h] should be valid" pi_harness_valid "$h"
-done
-for h in '' Pi 'pi ' 'pi crush' claude pi-ctr; do
-  rc 1 "harness [$h] should be invalid" pi_harness_valid "$h"
-done
-
 # model_url: openrouter or http://HOST:PORT.
 eq "" "$(pi_model_url_split openrouter)" "openrouter has no host"
 rc 0 "openrouter is a model_url" pi_model_url_split openrouter

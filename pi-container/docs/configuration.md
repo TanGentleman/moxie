@@ -7,8 +7,8 @@ in the same change. Commands run from `pi-container/`.
 
 ## Run settings
 
-Four settings decide what a run is: the image, the egress profile, where
-model calls go, and the harness (the coding agent). Each comes from a flag, then an env var in the shell, then
+Three settings decide what a run is: the image, the egress profile, and where
+model calls go. Each comes from a flag, then an env var in the shell, then
 [`machine.env`](#machine-file), then the default. Set them for one Mac in
 `machine.env`, or for one kind of run in an alias:
 
@@ -17,7 +17,6 @@ model calls go, and the harness (the coding agent). Each comes from a flag, then
 | image | `--image PACK` | `PI_IMAGE` | `min`, `full`, `zig` ([packs](#image-packs)); the flag also takes `tools` and `editor` for `--manual` | `full` |
 | egress | `--egress PROFILE` | `PI_EGRESS` | `standard`, `offline` ([egress](#egress-profiles)) | `standard` |
 | model_url | `--model-url URL` | `PI_MODEL_URL` | `openrouter` (needs `OPENROUTER_API_KEY`), or `http://HOST:PORT` with no path (needs no key) | `openrouter` |
-| harness | `--harness NAME` | `PI_HARNESS` | `pi`, `crush` ([harnesses](#harnesses)) | `pi` |
 
 ```sh
 alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic --instance offline'
@@ -35,7 +34,7 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
 - Secrets never go here; they stay in the [env file](#host-env-file).
 - `run.sh config` prints the effective values and the source of each (`flag`,
   `env`, `machine`, `default`); `run.sh config --json` prints
-  `{"v":1,"image","tag","egress","model_url","harness","model_context","source":{...}}`
+  `{"v":1,"image","tag","egress","model_url","model_context","source":{...}}`
   (`model_context` is null with `openrouter`; `source.model_context` names
   the variable and where it came from, e.g. `LOCAL_MODEL_CONTEXT, machine`).
   `run.sh check` starts with the same summary.
@@ -69,7 +68,7 @@ LOCAL_MODEL_REQUESTS=2
 - Line 1 starts `# pic machine v1`; text after a comma is a note. Then blank
   lines, `#` comments and `NAME=value` lines. A value is the rest of the line:
   no quotes, no `export`, no expansion. An empty value sets nothing.
-- Names: `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL`, `PI_HARNESS`, `PI_MODEL_CONTEXT`,
+- Names: `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL`, `PI_MODEL_CONTEXT`,
   `LOCAL_MODEL`, `LOCAL_MODEL_CONTEXT`, `LOCAL_MODEL_REQUESTS`,
   `LOCAL_MODEL_SERVER_ARGS`, each once.
   Every command refuses another name, a second line for a name, another
@@ -125,7 +124,6 @@ needed.
 | Image | `full`: Pi, `gh`, enforcer | Zig, zigpeek, Neovim and ZLS are opt-in (`zig`); `min` is the smallest Pi image. |
 | OpenRouter key | Required for model_url `openrouter` | The proxy holds the real key; it goes only to openrouter.ai. An http `model_url` needs no key, so the proxy holds none. |
 | GitHub token | Optional | Pi can work on a mounted repo; without a token `--clone` takes a local mirror the Mac's own git credentials made, else a public repo, and pushes nothing. `min` has no `gh`, so it gets no token; `offline` never passes it. |
-| Harness | `pi`; `crush` in every Pi pack | Both run behind the same proxy and lock. Fleet runs Pi only. |
 | Pi hook | Installed but disabled | `enforcer on` is per instance; no prompt is blocked by surprise. |
 | Agent state | Per instance, in a volume | Sessions and extensions survive restarts and stay isolated. |
 | Settings | Shared per profile, read-only | Pi cannot persist preference or install changes. |
@@ -165,9 +163,6 @@ that reads it, even when no key is needed.
   [models.json](#model-context) for a run with an http `model_url`, mounted
   read-only. One file per content, never rewritten; deleting the folder is
   safe when no run is starting.
-- `$PI_CONFIG_DIR/crush-config/crush-<checksum>.json`: Crush's config, made
-  from `$PI_CONFIG_DIR/crush.json` ([Crush](#crush)), mounted read-only. One
-  file per content, like `pi-models/`.
 - `$PI_CONFIG_DIR/pi.env`: the GitHub token and commit identity, passed only to
   Pi. With egress `offline`, or a pack without `gh` (`min`), it holds the
   commit identity only. It is created only when at least one value is present; removing a token
@@ -210,74 +205,6 @@ ones:
 pic pi --model openrouter/<model>:high
 ```
 
-## Harnesses
-
-The harness is the coding agent a run starts: `pi` (default) or `crush`
-([Crush](https://github.com/charmbracelet/crush), pinned by `CRUSH_VERSION`).
-Every Pi pack (`min`, `full`, `zig`) has both. The harness is the command a
-run starts when none is given, and the capability the run needs.
-Everything else is shared: the proxy, the placeholder key, the egress
-profile, model_url, the egress lock, the clone and the mounts.
-
-```sh
-pic --harness crush                          # Crush's TUI on the current folder
-pic --harness crush crush run "fix the tests"   # one prompt, no TUI
-PI_HARNESS=crush pic --clone you/your-repo   # or PI_HARNESS=crush in machine.env
-```
-
-Fleet turns always run Pi: `pi-ctr` passes `--harness pi`, because fleetd
-reads Pi's JSON events.
-
-### Crush
-
-Crush calls `https://openrouter.ai/api/v1` through `pi-proxy`, as Pi does, so
-model_url sends its calls to OpenRouter or to the model server on the Mac with
-no other setting. Its built-in `openrouter` provider ignores `base_url`; with
-an http model_url the run sets the provider's `base_url` itself (below), so
-the route cannot be changed in its config.
-
-`run.sh` creates `$PI_CONFIG_DIR/crush.json` (mode 600) if missing, with
-`thinkingmachines/inkling-2-small` on `openrouter` as `models.large` and
-`models.small`. Edit it on the Mac; it is Crush's usual
-[config](https://github.com/charmbracelet/crush) and applies on the next run.
-Every run on a pack with Crush (but a fleet turn) mounts a file made from it
-read-only at `/etc/pi-crush/crush.json` (the image sets
-`CRUSH_GLOBAL_CONFIG=/etc/pi-crush`), with these set on top:
-
-| Key | Value | Why |
-| --- | --- | --- |
-| `providers.openrouter.api_key` | `$OPENROUTER_API_KEY` | Pi's placeholder behind `pi-proxy`; a key written in `crush.json` never reaches the VM. |
-| `options.disable_provider_auto_update`, `disable_metrics` | `true` | No fetch from `catwalk.charm.land`; Crush uses the catalog in its binary. No metrics. The image's env sets the same. |
-| `models.large` / `models.small` | yours, else the default above; `small` defaults to `large` | |
-| `options.disabled_tools` | yours plus `web_search`, `sourcegraph` | `pi-proxy` refuses their hosts. Not with `--allow-egress`. |
-| `providers.openrouter.models` | with an http model_url only: each openrouter model the run may use (`large`, `small`, each `-m`/`--model`/`--small-model` in the command) with `context_window` = `PI_MODEL_CONTEXT` and `default_max_tokens` a quarter of it, at most 32768; `discover_models: false` | Crush summarizes when the window is nearly full, so it summarizes before the model server refuses a prompt, as Pi compacts. Any model id works, since the model server serves its own model whatever the name. |
-| `options.disable_default_providers`; `providers.openrouter.type`, `base_url` | with an http model_url only: `true`; `completions`, `https://openrouter.ai/api/v1` | Crush's catalog providers are off, so its model picker (`ctrl+l`) offers only the models above, each with `PI_MODEL_CONTEXT`. The model server answers every one. |
-
-Crush keeps its state in the instance's agent volume, beside Pi's:
-`CRUSH_GLOBAL_DATA=/root/.pi/agent/crush`, and per project (sessions in
-`crush.db`, logs) `CRUSH_DATA_DIR=/root/.pi/agent/crush/projects/KEY`, KEY a
-hash of the project's path, or of `O/R` for `--clone`. A model picked in
-Crush's model picker (`ctrl+l`) is saved there, per instance, and wins over
-`crush.json`; with an http model_url, a saved model the run does not
-define gives way to `models.large`.
-
-Nothing is written to the project's own `.crush/`, and `--scratch` keeps no Crush state. Crush still reads a project's
-`crush.json`, `.crush.json`, `crushrc` and `AGENTS.md`, and skills in
-`~/.agents/skills` (zigpeek's, in `zig`).
-
-Crush checks GitHub for a newer release at start; that call has no switch.
-Under `standard` it goes through the GitHub tunnel; under `offline`
-`pi-proxy` refuses it and Crush goes on.
-
-If `crush.json` is not a JSON object, a `--harness crush` run is refused;
-any other run goes on without Crush's config and says so.
-
-`run.sh check` checks, on a pack with Crush, that the config is mounted,
-takes the key from `OPENROUTER_API_KEY`, that Crush resolves
-`openrouter/MODEL` for `models.large`, and with an http model_url that its
-`context_window` is `PI_MODEL_CONTEXT`. A problem there fails `check` with
-`--harness crush` and is a warning otherwise.
-
 ## Image packs
 
 One Dockerfile builds every pack. `./build.sh PACK` builds one from the repo
@@ -319,9 +246,9 @@ holds. Fleet turns never get it, so `pic serve --check` fails on either.
 
 | Pack | Tag | Contents | Capabilities |
 | --- | --- | --- | --- |
-| `min` | `pi-min:local` | Pi, Crush, git, jq, ripgrep, fd; no enforcer, `gh` or Zig build stage | `netlock,pi,crush` |
-| `full` | `pi-full:local` | min + `gh` + enforcer; the default | `enforcer,netlock,pi,crush,gh` |
-| `zig` | `pi-zig:local` | full + Zig, zigpeek and its skill, Neovim, ZLS | `zig,zigpeek,enforcer,netlock,pi,crush,gh,nvim,zls` |
+| `min` | `pi-min:local` | Pi, git, jq, ripgrep, fd; no enforcer, `gh` or Zig build stage | `netlock,pi` |
+| `full` | `pi-full:local` | min + `gh` + enforcer; the default | `enforcer,netlock,pi,gh` |
+| `zig` | `pi-zig:local` | full + Zig, zigpeek and its Pi skill, Neovim, ZLS | `zig,zigpeek,enforcer,netlock,pi,gh,nvim,zls` |
 | `tools` | `pi-tools:local` | Zig, zigpeek, enforcer, git, jq, ripgrep, fd; no Pi | `zig,zigpeek,enforcer,netlock` |
 | `editor` | `pi-editor:local` | tools + Neovim + ZLS; no Pi | `zig,zigpeek,enforcer,netlock,nvim,zls` |
 
@@ -344,9 +271,8 @@ mode refuses an image that lacks what it needs:
 
 | Mode | Needs |
 | --- | --- |
-| normal mode | the harness (`pi` or `crush`), `netlock` (iptables for the egress lock) |
-| `--fleet-state` | `pi`, `netlock` |
-| `check` | the harness, `netlock` |
+| normal Pi, `--fleet-state` | `pi`, `netlock` (iptables for the egress lock) |
+| `check` | `pi`, `netlock` |
 | `pic serve --check` | `pi`, `netlock`, and capability metadata |
 
 `check` tests Zig and zigpeek only in an image that lists `zig`, and enforcer
@@ -360,15 +286,15 @@ image has it, and always with its own GitHub token patterns.
 
 | Flag or command | Effect |
 | --- | --- |
-| `--image PACK`, `--egress PROFILE`, `--model-url URL`, `--harness NAME` | Override `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL`, `PI_HARNESS` for this run. See [Run settings](#run-settings). |
+| `--image PACK`, `--egress PROFILE`, `--model-url URL` | Override `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL` for this run. See [Run settings](#run-settings). |
 | `--instance NAME` | Isolate sessions and the agent volume. Defaults to `PI_INSTANCE` or `default`. |
 | `--scratch` | Mount no agent volume: Pi's agent dir is the container's own disk, so sessions and installs end with the run, as in a fleet turn. The current folder (or `--clone` volume) is still mounted. Normal mode only. |
 | `--clone O/R` | Use a clone kept in a volume instead of the current folder. Defaults to `PI_CLONE`. Refused offline. |
 | `--manual [CMD]` | Open a shell without Pi or the proxy. See [Manual mode](manual.md). |
 | `--allow-egress` | Run Pi or `COMMAND` on the default network with the real OpenRouter key. Needs model_url `openrouter` and egress `standard`. See [Egress mode](egress.md). |
-| `COMMAND [ARG...]` | Run inside the normal Pi container instead of the harness; for example, `run.sh bash`. |
-| `check [O/R]` | Print the config summary (and, when Pi cannot push, `O/R`'s mirror or the command to make it), then check the egress profile, keys, the proxy, the model server's `context_length` against `PI_MODEL_CONTEXT` (http `model_url`), GitHub (with a usable token, `gh auth status`; without one, that `pi-proxy` opens the tunnel; offline, that it is refused and the token absent), the egress lock, the harness (for `crush`: its config, model and context), and enforcer when the image lists it. |
-| `config [--json]` | Print the effective image, egress, model_url and harness and their sources. Needs no container. |
+| `COMMAND [ARG...]` | Run inside the normal Pi container instead of `pi`; for example, `run.sh bash`. |
+| `check [O/R]` | Print the config summary (and, when Pi cannot push, `O/R`'s mirror or the command to make it), then check the egress profile, keys, the proxy, the model server's `context_length` against `PI_MODEL_CONTEXT` (http `model_url`), GitHub (with a usable token, `gh auth status`; without one, that `pi-proxy` opens the tunnel; offline, that it is refused and the token absent), the egress lock, and enforcer when the image lists it. |
+| `config [--json]` | Print the effective image, egress and model_url and their sources. Needs no container. |
 | `images` | List the packs: tag, built or not, capabilities. |
 | `proxy` / `proxy-stop` | Follow / stop the profile's proxy. |
 | `--help` | Print usage. |
@@ -573,8 +499,6 @@ Pass these to `./build.sh PACK --build-arg ...`; defaults are in `Dockerfile`.
 | `NVIM_SHA256` | Pinned | Neovim tarball checksum. |
 | `ZLS_VERSION` | `0.17.0` | ZLS release. Must equal `ZIG_VERSION`. |
 | `ZLS_SHA256` | Pinned | ZLS tarball checksum. |
-| `CRUSH_VERSION` | `1.0.0` | Crush release, in every Pi pack. |
-| `CRUSH_SHA256` | Pinned | The `crush_VERSION_Linux_arm64.tar.gz` line of the release's `checksums.txt`. |
 
-Update the matching checksum when changing Neovim, ZLS or Crush. Base image digests are
+Update the matching checksum when changing Neovim or ZLS. Base image digests are
 pinned directly in `Dockerfile` and `Dockerfile.proxy`.

@@ -1,14 +1,12 @@
-# The settings that decide what a run is: the image pack, the egress
-# profile, where model calls go, and the harness (the coding agent). Each
-# comes from a flag, then an env var (PI_IMAGE, PI_EGRESS, PI_MODEL_URL,
-# PI_HARNESS), then machine.env, then the default. Sourced, never
+# The three settings that decide what a run is: the image pack, the egress
+# profile, and where model calls go. Each comes from a flag, then an env var
+# (PI_IMAGE, PI_EGRESS, PI_MODEL_URL), then machine.env, then the default. Sourced, never
 # executed; needs jq, lib/validate.sh and lib/egress.sh. Secrets stay in the
 # env file.
 
 pi_config_default_image=full
 pi_config_default_egress=standard
 pi_config_default_model_url=openrouter
-pi_config_default_harness=pi
 
 # The effective value and where it came from. Prints "VALUE SOURCE".
 pi_config_pick() { # flag-value, env-value, default, [env-value source: env]
@@ -42,6 +40,30 @@ pi_model_context() { # model_url, PI_MODEL_CONTEXT, LOCAL_MODEL_CONTEXT
   if [ -n "${2:-}" ]; then printf '%s PI_MODEL_CONTEXT\n' "$2"
   elif [ -n "${3:-}" ]; then printf '%s LOCAL_MODEL_CONTEXT\n' "$3"
   else printf '%s default\n' "$pi_model_context_default"; fi
+}
+
+# The OpenRouter model ids a run's Pi may use, once each: the settings file's
+# defaultModel, then each --model in the command (fleet passes the session's),
+# without an openrouter/ prefix or a :thinking suffix.
+pi_model_ids() { # settings file, command args...
+  local f=$1 prev="" a
+  shift
+  {
+    jq -r 'select((.defaultProvider // "openrouter") == "openrouter") | .defaultModel // empty' "$f" 2>/dev/null || true
+    for a in "$@"; do
+      case $a in --model=*) printf '%s\n' "${a#--model=}" ;; esac
+      [ "$prev" != --model ] || printf '%s\n' "$a"
+      prev=$a
+    done
+  } | sed -E -e 's#^openrouter/##' -e 's#:(off|minimal|low|medium|high|xhigh|max)$##' | awk 'NF && !/^-/ && !seen[$0]++'
+}
+
+# Pi's models.json for those ids (stdin, one per line): each gets the context
+# window, and a quarter of it, at most 32768, for one reply.
+pi_models_json() { # context
+  jq -Rn --argjson n "$1" '{providers: {openrouter: {modelOverrides:
+    ([inputs | select(. != "") | {key: ., value: {contextWindow: $n, maxTokens: ([($n / 4 | floor), 32768] | min)}}]
+     | from_entries)}}}'
 }
 
 # The last NAME=value in an env file, carriage returns removed; nothing when
@@ -100,14 +122,13 @@ pi_config_combo_check() { # egress name, its model_url rule, model_url
 }
 
 # run.sh config --json.
-pi_config_json() { # image, image-source, egress, egress-source, model_url, model_url-source, tag, profile file, tunnel csv, model_url rule, github_token, extra tunnel, extra-source, model context, model context source, harness, harness source
+pi_config_json() { # image, image-source, egress, egress-source, model_url, model_url-source, tag, profile file, tunnel csv, model_url rule, github_token, extra tunnel, extra-source, model context, model context source
   jq -cn --arg image "$1" --arg is "$2" --arg egress "$3" --arg es "$4" \
     --arg url "$5" --arg us "$6" --arg tag "$7" --arg pf "$8" --arg tunnel "$9" --arg rule "${10}" --arg token "${11}" \
     --arg extra "${12:-}" --arg xs "${13:-}" --arg ctx "${14:-}" --arg cs "${15:-}" \
-    --arg harness "${16:-$pi_config_default_harness}" --arg hs "${17:-default}" \
-    '{v: 1, image: $image, tag: $tag, egress: $egress, model_url: $url, harness: $harness,
+    '{v: 1, image: $image, tag: $tag, egress: $egress, model_url: $url,
       model_context: (if $ctx == "" then null else ($ctx | tonumber) end),
-      source: ({image: $is, egress: $es, model_url: $us, harness: $hs} + (if $extra == "" then {} else {extra_tunnel: $xs} end)
+      source: ({image: $is, egress: $es, model_url: $us} + (if $extra == "" then {} else {extra_tunnel: $xs} end)
         + (if $ctx == "" then {} else {model_context: $cs} end)),
       egress_profile: {file: $pf, tunnel: ($tunnel | split(",") | map(select(. != ""))), model_url: $rule, github_token: ($token == "true")}}
       + (if $extra == "" then {} else {extra_tunnel: ($extra | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))} end)'
@@ -188,7 +209,7 @@ pi_overrides_load() { # file
 # owner or mode that cannot be read is refused too. Others may read it; it holds
 # no secrets. Needs lib/paths.sh. Sets pi_machine_error and returns 1 on a bad
 # file.
-pi_machine_keys="PI_IMAGE PI_EGRESS PI_MODEL_URL PI_HARNESS PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS LOCAL_MODEL_SERVER_ARGS"
+pi_machine_keys="PI_IMAGE PI_EGRESS PI_MODEL_URL PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS LOCAL_MODEL_SERVER_ARGS"
 pi_machine_error=""
 pi_machine_names=" "   # the names machine.env set
 

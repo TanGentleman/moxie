@@ -193,26 +193,6 @@ Needs `./build.sh min`. The refusal and routing checks need nothing on port
       profile's `other` agent volume; the E2E default agent volume, proxy, and
       profile settings file remain.
 
-### Crush
-- [ ] `./build.sh min` checks the Crush tarball's checksum, `crush --version`
-      names `CRUSH_VERSION`, and `crush models` lists
-      `openrouter/thinkingmachines/inkling-2-small` with no network.
-- [ ] `./run.sh --harness crush check` passes, with `== harness` naming the
-      crush version and `crush resolves openrouter/...`.
-- [ ] `./run.sh --harness crush` opens Crush's TUI with no provider setup and
-      no API key prompt; a prompt that reads and writes a file in the mounted
-      repo works; `./run.sh proxy` shows `openrouter POST /api/v1/chat/completions`.
-- [ ] The repo has no `.crush/` afterwards; a second run lists the first
-      session; `--instance other --harness crush` does not.
-- [ ] `./run.sh --harness crush crush run -q 'Say hi'` answers and exits.
-- [ ] Local model: with `model serve --containers` and
-      `--model-url http://gateway:8090 --egress offline`, `check` reports
-      `crush summarizes below N tokens` and a TUI prompt works; the gateway's
-      `requests.jsonl` shows Crush's session id.
-- [ ] `$PI_CONFIG_DIR/crush.json` is mode 600; an edit to `models.large`
-      applies on the next run; a real key written there is not in the VM
-      (`./run.sh --harness crush bash -c 'cat /etc/pi-crush/crush.json'`).
-
 ### Mounts and clone
 - [ ] Default mount edits land on the Mac.
 - [ ] `run.sh` refuses `~`, `/`, ancestors, secrets dirs, and config overlaps.

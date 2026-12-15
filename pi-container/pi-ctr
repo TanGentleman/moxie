@@ -44,9 +44,6 @@
 # fleetd restarts, and Pi's context stays the model server's. run.sh still
 # loads machine.env each turn, so an edit that makes it invalid or writable by
 # others fails every turn, with run.sh's message in the turn's stderr log.
-# The harness is always pi: --config and each turn pass --harness pi, since
-# fleetd reads Pi's JSON events, so PI_HARNESS (for interactive runs) leaves
-# fleet turns alone.
 set -uo pipefail
 
 here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -59,7 +56,7 @@ esac
 if [ "${1:-}" = --config ]; then
   [ $# -eq 1 ] || { echo "pi-ctr: --config takes no arguments" >&2; exit 2; }
   : "${PI_CTR_HOME:?pi-ctr: PI_CTR_HOME (the real home, where run.sh finds its config) is unset}"
-  HOME=$PI_CTR_HOME exec "$here/run.sh" --harness pi config --json
+  HOME=$PI_CTR_HOME exec "$here/run.sh" config --json
 fi
 if [ "${1:-}" = --stop ]; then
   [ -n "$name" ] || { echo "pi-ctr: --stop needs FLEET_SID" >&2; exit 2; }
@@ -214,9 +211,8 @@ event true "$commit"
 exit "$code"
 EOF
 
-# fleetd drives Pi (it reads Pi's JSON events), whatever PI_HARNESS says.
-opts=(--harness pi)
-[ -z "$name" ] || opts+=(--fleet-name "$name")
+opts=()
+[ -z "$name" ] || opts=(--fleet-name "$name")
 [ -z "${FLEET_REPO:-}" ] || opts+=(--clone "$FLEET_REPO")
 # fleetd records the node config in the turn's input event and passes it
 # here, so the turn runs with what the session log says.

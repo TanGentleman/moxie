@@ -2,8 +2,7 @@
 
 Run Pi agents in Apple `container` VMs on your Mac, each locked to a proxy that
 allows only GitHub and the model (OpenRouter, or a model server on the Mac),
-and start them from your phone. [Crush](pi-container/docs/configuration.md#harnesses)
-runs behind the same proxy with `--harness crush`.
+and start them from your phone.
 
 ## Setup
 
