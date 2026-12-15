@@ -254,8 +254,12 @@ read-only at `/etc/pi-crush/crush.json` (the image sets
 Crush keeps its state in the instance's agent volume, beside Pi's:
 `CRUSH_GLOBAL_DATA=/root/.pi/agent/crush`, and per project (sessions in
 `crush.db`, logs) `CRUSH_DATA_DIR=/root/.pi/agent/crush/projects/KEY`, KEY a
-hash of the project's path. So nothing is written to the project's own
-`.crush/`, and `--scratch` keeps no Crush state. Crush still reads a project's
+hash of the project's path, or of `O/R` for `--clone`. A model picked in
+Crush's model picker (`ctrl+l`) is saved there, per instance, and wins over
+`crush.json`; with an http model_url it then has the catalog's context
+window, not `PI_MODEL_CONTEXT`, unless `crush.json` names it too.
+
+Nothing is written to the project's own `.crush/`, and `--scratch` keeps no Crush state. Crush still reads a project's
 `crush.json`, `.crush.json`, `crushrc` and `AGENTS.md`, and skills in
 `~/.agents/skills` (zigpeek's, in `zig`).
 
@@ -263,10 +267,14 @@ Crush checks GitHub for a newer release at start; that call has no switch.
 Under `standard` it goes through the GitHub tunnel; under `offline`
 `pi-proxy` refuses it and Crush goes on.
 
-`run.sh check` with `--harness crush` checks that the config is mounted,
+If `crush.json` is not a JSON object, a `--harness crush` run is refused;
+any other run goes on without Crush's config and says so.
+
+`run.sh check` checks, on a pack with Crush, that the config is mounted,
 takes the key from `OPENROUTER_API_KEY`, that Crush resolves
 `openrouter/MODEL` for `models.large`, and with an http model_url that its
-`context_window` is `PI_MODEL_CONTEXT`.
+`context_window` is `PI_MODEL_CONTEXT`. A problem there fails `check` with
+`--harness crush` and is a warning otherwise.
 
 ## Image packs
 

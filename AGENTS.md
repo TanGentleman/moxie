@@ -15,6 +15,13 @@ Read `README.md`, `pi-container/README.md` and the docs under
   binary in every Pi pack, an image capability, and a value of `--harness`;
   it gets the same proxy, placeholder key and egress lock as Pi, and its
   config is made by `run.sh` on the host and mounted read-only.
+  Adding a harness: its name in `lib/validate.sh`; its binary, pinned and
+  checked, in the Pi packs with its network switches off in the image env
+  (`Dockerfile`, `images.sh` capabilities); its adapter in `lib/harness.sh`
+  (calls go to `https://openrouter.ai/api/v1` through `HTTPS_PROXY` with the
+  placeholder key, and the http model_url's context window); its state below
+  `/root/.pi/agent`; a `check` section; tests in `test/test-harness.sh` and
+  `test/test-integration.sh`; and `docs/configuration.md#harnesses`.
 - `fleet/`: Go daemon (`fleetd`, standard library only) that runs Pi
   sessions on one Mac, one `pi-ctr` turn at a time in pi-container's VM, for
   owners on the tailnet. Protocol rules live in `fleet/core` as pure
@@ -197,7 +204,8 @@ Move these together:
   shell options or call `exit`; return a status and let the caller decide.
 - Keep parsing in `lib/inspect.sh`, naming in `names.sh`, validation in
   `lib/validate.sh`, run-setting precedence and the `overrides.env` and
-  `machine.env` reader (`pi_kv_read`) in `lib/config.sh`, the pack catalog in `images.sh`, path/security logic in
+  `machine.env` reader (`pi_kv_read`) in `lib/config.sh`, each harness's
+  adapter (what `run.sh` writes and mounts for it) in `lib/harness.sh`, the pack catalog in `images.sh`, path/security logic in
   `lib/paths.sh`, and the v7 move in `migrate.sh`. Host paths derive from
   `PIC_HOME` in `names.sh`; don't add another root.
 - Zig targets the pinned version and uses the standard library only. Keep

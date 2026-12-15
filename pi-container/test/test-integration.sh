@@ -2141,6 +2141,8 @@ case_crush() {
   eq '[["acme/big",131072,32768],["acme/other",131072,32768]]' \
     "$(jq -c '[.providers.openrouter.models[] | [.id, .context_window, .default_max_tokens]]' "$f")" "the large model and -m get the context"
   eq false "$(jq .providers.openrouter.discover_models "$f")" "no model discovery"
+  (cd "$t/project" && pi "$run_sh" --harness crush config)
+  contains 'context  131072 tokens, Crush summarizes below it (PI_MODEL_CONTEXT, env)' "$(o)" "config names the harness that summarizes"
   # Pi runs on the pack get Crush's config too; fleet turns do not.
   : > "$logfile"
   case_env=""
@@ -2167,6 +2169,21 @@ case_crush() {
   expect_status 1 "a crush.json that is not an object is refused"
   contains "crush.json is not a JSON object Crush can use" "$(e)" "the refusal names crush.json"
   log_lacks "CALL run --rm" "nothing starts"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 0 "a broken crush.json does not stop Pi"
+  contains "no Crush config this run; fix" "$(e)" "a Pi run says Crush has no config"
+  log_lacks "pi-crush" "a Pi run mounts no broken crush config"
+  # Clones: the project key is the repo, not /work/NAME.
+  printf '{}\n' > "$cfg/crush.json"
+  local ka kb
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --harness crush --clone a/x)
+  ka=$(grep -o 'CRUSH_DATA_DIR=[^ ]*' "$logfile" | head -n 1)
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --harness crush --clone b/x)
+  kb=$(grep -o 'CRUSH_DATA_DIR=[^ ]*' "$logfile" | head -n 1)
+  [ -n "$ka" ] && [ "$ka" != "$kb" ] && pass || fail "a/x and b/x share Crush's project state ($ka, $kb)"
   rm -f "$cfg/crush.json"
   image_json "$pi_now" > "$world/images/pi-full_local.json"
   : > "$logfile"

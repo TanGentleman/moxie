@@ -10,6 +10,7 @@ here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib/inspect.sh"
 . "$here/lib/validate.sh"
 . "$here/lib/config.sh"
+. "$here/lib/harness.sh"
 . "$here/lib/egress.sh"
 . "$here/lib/lock.sh"
 . "$here/lib/netlock.sh"
@@ -275,6 +276,7 @@ clone_mode=$(pi_clone_mode "$egress_tunnel" "$egress_token" "$gh_token_set" "$pa
 clone_why=$(pi_clone_nopush_why "$egress_tunnel" "$egress_token" "$gh_token_set" "$pack_caps" "$egress_mode" "$pack" "$env_file")
 
 config_summary() {
+  local h
   printf 'image      %-26s %s\n' "$pack ($image)" "$pack_source"
   printf 'egress     %-26s %s\n' "$egress_mode" "$egress_source"
   printf 'model_url  %-26s %s\n' "$model_url" "$model_url_source"
@@ -286,7 +288,8 @@ config_summary() {
   elif [ "$model_url" = openrouter ]; then printf '  models   openrouter.ai with OPENROUTER_API_KEY from the env file\n'
   else printf '  models   model_url only; no cloud key\n'; fi
   if [ -n "$model_context" ]; then
-    printf '  context  %s tokens, Pi compacts below it (%s); the model server must take as many\n' "$model_context" "$model_context_source"
+    case $harness in crush) h="Crush summarizes" ;; *) h="Pi compacts" ;; esac
+    printf '  context  %s tokens, %s below it (%s); the model server must take as many\n' "$model_context" "$h" "$model_context_source"
   fi
   if [ "$egress_token" != true ]; then printf '  token    none\n'
   elif ! pi_egress_tunnels "$pack_caps" gh; then printf '  token    none: the %s pack has no gh\n' "$pack"
@@ -847,7 +850,7 @@ write_crush_config() { # proxied (1/0), command args
 # Crush keeps its state in the agent dir, as Pi does: global data in
 # crush/, and each project's sessions (crush.db) and logs in
 # crush/projects/KEY rather than in the project's own .crush/.
-add_crush_args() { # project path
+add_crush_args() { # project: its path, or clone:O/R
   local key
   key=$(printf '%s' "$1" | pi_sha256 | cut -c1-16)
   args+=(-e CRUSH_GLOBAL_DATA=/root/.pi/agent/crush
@@ -1223,12 +1226,21 @@ fi
 args+=(-v "$settings_file:/root/.pi/agent/settings.json:ro")
 if [ -n "$model_context" ]; then args+=(-v "$(write_models_json "$@"):/root/.pi/agent/models.json:ro"); fi
 # Every Pi pack has Crush, so every run there but a fleet turn (always Pi)
-# gets its config, whatever the harness: `pic bash` can start crush too.
+# gets its config, whatever the harness: `pic bash` can start crush too. A
+# crush.json Crush cannot use refuses a crush run; any other run goes on
+# without Crush's config.
 if [ -z "$fleet_state" ] && pi_egress_tunnels "$image_caps" crush; then
   crush_proxied=1
   [ "$egress" != 1 ] || crush_proxied=0
-  args+=(-v "$(write_crush_config "$crush_proxied" "$@"):/etc/pi-crush/crush.json:ro")
-  if [ -n "$clone" ]; then add_crush_args "/work/${clone#*/}"; else add_crush_args "$PWD"; fi
+  if crush_file=$(write_crush_config "$crush_proxied" "$@"); then
+    args+=(-v "$crush_file:/etc/pi-crush/crush.json:ro")
+    # Two clones of one repo name (a/x, b/x) share /work/x but not state.
+    if [ -n "$clone" ]; then add_crush_args "clone:$clone"; else add_crush_args "$PWD"; fi
+  elif [ "$harness" = crush ]; then
+    exit 1
+  else
+    pi_show "run.sh: no Crush config this run; fix $crush_json before --harness crush" >&2
+  fi
 fi
 if [ "$egress" != 1 ] && [ -s "$cfg/pi.env" ]; then args+=(--env-file "$cfg/pi.env"); fi
 if [ -n "$clone" ]; then
@@ -1337,24 +1349,26 @@ if ! git var GIT_AUTHOR_IDENT >/dev/null 2>&1; then
 fi
 echo "== harness"
 echo "harness $harness; pi $(pi --version 2>/dev/null || echo missing)"
+# A Crush problem fails check only when Crush is the harness.
+crush_bad() { if [ "$harness" = crush ]; then echo "FAIL: $*"; s=1; else echo "WARN: $*"; fi; }
 case ",${PI_CONTAINER_CAPABILITIES:-}," in
   *,crush,*)
     c=/etc/pi-crush/crush.json
-    if ! command -v crush >/dev/null 2>&1; then echo "FAIL: crush is missing from the image"; s=1
-    elif [ ! -f "$c" ]; then echo "FAIL: $c is not mounted"; s=1
+    if ! command -v crush >/dev/null 2>&1; then crush_bad "crush is missing from the image"
+    elif [ ! -f "$c" ]; then crush_bad "$c is not mounted"
     elif [ "$(jq -r '.providers.openrouter.api_key' "$c" 2>/dev/null)" != '$OPENROUTER_API_KEY' ]; then
-      echo "FAIL: $c does not take the key from OPENROUTER_API_KEY"; s=1
+      crush_bad "$c does not take the key from OPENROUTER_API_KEY"
     else
       m=$(jq -r '.models.large.model // empty' "$c")
       echo "$(crush --version 2>&1 | head -n 1); model $m"
       # Crush's embedded catalog, or the model_url definition, must have it;
       # otherwise Crush falls back to its own default model.
       if crush models "$m" 2>/dev/null | grep -qxF "openrouter/$m"; then echo "crush resolves openrouter/$m"
-      else echo "FAIL: crush does not know openrouter/$m; set models.large in the profile's crush.json"; s=1; fi
+      else crush_bad "crush does not know openrouter/$m; set models.large in the profile's crush.json"; fi
       if [ -n "$ctx" ]; then
         have=$(jq -r --arg m "$m" '.providers.openrouter.models[]? | select(.id == $m) | .context_window' "$c")
         if [ "$have" = "$ctx" ]; then echo "crush summarizes below $ctx tokens"
-        else echo "FAIL: crush's context_window for $m is ${have:-unset}, not $ctx"; s=1; fi
+        else crush_bad "crush's context_window for $m is ${have:-unset}, not $ctx"; fi
       fi
     fi ;;
   *) [ "$harness" = pi ] || { echo "FAIL: this pack has no $harness"; s=1; } ;;
