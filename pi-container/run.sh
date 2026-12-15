@@ -794,11 +794,17 @@ EOF
 # With an http model_url, Pi's models.json gives every openrouter model Pi
 # may name (pi_model_ids: its catalog, the default and each --model) the
 # context window of the model server (pi_model_context), so Pi compacts in
-# time whichever model /model picks. Each content gets its own file,
+# time whichever model /model picks. pi-proxy sends only openrouter calls
+# to the model server, so a settings file that starts Pi on another provider
+# is refused, as is one that is not JSON. Each content gets its own file,
 # never rewritten, so a run starting with another PI_MODEL_CONTEXT cannot
 # change the file under a running one.
 write_models_json() { # command args
-  local json file
+  local json file provider
+  provider=$(pi_settings_provider "$settings_file") ||
+    { pi_show "run.sh: $settings_file is not a JSON object; fix it, or delete it and run.sh writes a new one" >&2; exit 1; }
+  [ "$provider" = openrouter ] ||
+    { pi_show "run.sh: model_url $model_url serves Pi's openrouter provider, but $settings_file sets defaultProvider $provider; set it to openrouter" >&2; exit 1; }
   json=$(pi_model_ids "$here/pi-openrouter-models.txt" "$settings_file" "$@" | pi_models_json "$model_context") ||
     { pi_show "run.sh: cannot write Pi's models.json from $here/pi-openrouter-models.txt and $settings_file" >&2; exit 1; }
   mkdir -p "$cfg/pi-models"

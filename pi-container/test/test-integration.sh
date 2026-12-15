@@ -1676,6 +1676,22 @@ case_model_context() {
   f=$(grep -o -- "-v [^ ]*/pi-models/models-[0-9]*\.json:" "$logfile" | head -n 1) f=${f#-v } f=${f%:}
   eq '[{"contextWindow":262144,"maxTokens":32768}]' \
     "$(jq -c '[.providers.openrouter.modelOverrides[]] | unique' "$f")" "PI_MODEL_CONTEXT sets the window; a reply stays at most 32768"
+  # pi-proxy sends only openrouter calls to the model server, so settings
+  # Pi cannot use with it are refused rather than run without the window.
+  cp "$cfg/settings.json" "$t/settings.keep"
+  printf '{"defaultProvider":"anthropic","defaultModel":"claude"}\n' > "$cfg/settings.json"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 1 "another provider with a local model_url is refused"
+  contains "run.sh: model_url http://gateway:8090 serves Pi's openrouter provider, but \$HOME/.pic/config/settings.json sets defaultProvider anthropic; set it to openrouter" "$(e)" "another provider reason"
+  log_lacks "CALL run " "another provider starts nothing"
+  printf '{"defaultProvider":' > "$cfg/settings.json"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 1 "settings that are not JSON are refused with a local model_url"
+  contains "run.sh: \$HOME/.pic/config/settings.json is not a JSON object; fix it, or delete it and run.sh writes a new one" "$(e)" "settings not JSON reason"
+  log_lacks "CALL run " "settings that are not JSON start nothing"
+  mv "$t/settings.keep" "$cfg/settings.json"
   (cd "$t/project" && pi "$run_sh" config)
   contains '(PI_MODEL_CONTEXT, env)' "$(o)" "config names the env source"
   for bad in 1000 0131072 64k 2000000; do

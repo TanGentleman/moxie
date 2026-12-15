@@ -42,6 +42,12 @@ pi_model_context() { # model_url, PI_MODEL_CONTEXT, LOCAL_MODEL_CONTEXT
   else printf '%s default\n' "$pi_model_context_default"; fi
 }
 
+# The provider Pi's settings file starts with: defaultProvider, openrouter
+# when unset. Status 1 when the file is not a JSON object.
+pi_settings_provider() { # settings file
+  jq -er 'if type == "object" then .defaultProvider // "openrouter" else error("not an object") end' "$1" 2>/dev/null || return 1
+}
+
 # The OpenRouter model ids a run's Pi may use, once each: every openrouter
 # model in Pi's catalog (pi-openrouter-models.txt, which the image build
 # checks against the pinned Pi), so a model picked with /model is covered
@@ -49,12 +55,15 @@ pi_model_context() { # model_url, PI_MODEL_CONTEXT, LOCAL_MODEL_CONTEXT
 # (fleet passes the session's), which may name a model the catalog lacks,
 # without an openrouter/ prefix or a :thinking suffix. Catalog ids stay as
 # Pi lists them (openrouter/auto is a model id). Status 1 when the
-# list is missing or empty.
+# list is missing or empty, or the settings file exists but is not a JSON
+# object.
 pi_model_ids() { # model list file, settings file, command args...
   local list=$1 f=$2 prev="" a ids def=""
   shift 2
   ids=$(cat "$list" 2>/dev/null) && [ -n "$ids" ] || return 1
-  def=$(jq -r 'select((.defaultProvider // "openrouter") == "openrouter") | .defaultModel // empty' "$f" 2>/dev/null || true)
+  if [ -e "$f" ]; then
+    def=$(jq -r 'select((.defaultProvider // "openrouter") == "openrouter") | .defaultModel // empty' "$f" 2>/dev/null) || return 1
+  fi
   {
     printf '%s\n' "$ids"
     {

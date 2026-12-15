@@ -107,6 +107,10 @@ window and at most 32768. Pi then compacts below the window, and its summary
 request fits too. With `openrouter`, no file is mounted, so Pi keeps its
 catalog's window.
 
+`pi-proxy` sends only openrouter calls to the model server, so with an http
+`model_url` a run is refused when the settings file is not a JSON object or
+its `defaultProvider` is not `openrouter`.
+
 | Variable | Default | Values |
 | --- | --- | --- |
 | `PI_MODEL_CONTEXT`: context window, in tokens, of the model behind an http `model_url` | `LOCAL_MODEL_CONTEXT`, else `65536` | 32768–1048576 |

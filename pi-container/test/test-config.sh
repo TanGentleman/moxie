@@ -62,6 +62,16 @@ eq "$(printf 'k/one\nopenrouter/auto\na/b\nx/y:free')" "$(pi_model_ids "$tmp/lis
 eq "$(printf 'k/one\nopenrouter/auto\na/b\nauto')" "$(pi_model_ids "$tmp/list" /nonexistent --model openrouter/auto)" "the list's ids keep their openrouter/; --model drops it"
 printf '{"defaultProvider":"anthropic","defaultModel":"claude"}\n' > "$tmp/settings.json"
 eq "$(printf 'k/one\nopenrouter/auto\na/b')" "$(pi_model_ids "$tmp/list" "$tmp/settings.json")" "another provider's default model is not an OpenRouter id"
+eq anthropic "$(pi_settings_provider "$tmp/settings.json")" "settings provider"
+printf '{"defaultModel":"a/b"}\n' > "$tmp/settings.json"
+eq openrouter "$(pi_settings_provider "$tmp/settings.json")" "settings provider defaults to openrouter"
+printf '{"defaultProvider":' > "$tmp/settings.json"
+rc 1 "settings that are not JSON have no provider" pi_settings_provider "$tmp/settings.json"
+rc 1 "settings that are not JSON give no ids" pi_model_ids "$tmp/list" "$tmp/settings.json"
+printf '[]\n' > "$tmp/settings.json"
+rc 1 "settings that are not an object have no provider" pi_settings_provider "$tmp/settings.json"
+rc 1 "settings that are not an object give no ids" pi_model_ids "$tmp/list" "$tmp/settings.json"
+rc 1 "no settings file, no provider" pi_settings_provider "$tmp/nowhere.json"
 rc 1 "no model list, no ids" pi_model_ids "$tmp/nolist" /nonexistent
 : > "$tmp/empty"
 rc 1 "an empty model list, no ids" pi_model_ids "$tmp/empty" /nonexistent
