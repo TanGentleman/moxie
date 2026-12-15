@@ -1059,7 +1059,7 @@ case_option_guards() {
   contains 'Run Pi inside' "$(o)" "help text shown"
   contains '[COMMAND [ARG...]]' "$(o)" "help documents normal-mode commands"
   contains '--image PACK' "$(o)" "help documents the image flag"
-  contains 'PI_IMAGE, PI_EGRESS, PI_MODEL_URL' "$(o)" "help documents the config env vars"
+  contains 'PI_IMAGE, PI_EGRESS, PI_MODEL_URL, PI_HARNESS' "$(o)" "help documents the config env vars"
   contains 'zigpeek), or that records no source hash, is refused' "$(o)" "help names both stale-image refusals"
   contains 'machine.env, for this Mac, must be yours and not
 writable by group or others' "$(o)" "help documents who may write machine.env"
@@ -1187,12 +1187,18 @@ case_config_command() {
   eq "zig pi-zig:local flag" "$(jq -r '"\(.image) \(.tag) \(.source.image)"' <<<"$json")" "flag image in json"
   eq "offline env http://gateway:8090 env" "$(jq -r '"\(.egress) \(.source.egress) \(.model_url) \(.source.model_url)"' <<<"$json")" "env egress and model_url in json"
   eq "false" "$(jq 'has("config")' <<<"$json")" "json names no file"
+  eq "pi default" "$(jq -r '"\(.harness) \(.source.harness)"' <<<"$json")" "json harness defaults to pi"
+  run_it env HOME="$home" CONTAINER_CLI=/nonexistent PI_HARNESS=crush bash "$run_sh" config
+  expect_status 0 "config with PI_HARNESS"
+  contains "harness    crush" "$(o)" "env harness shown"
+  run_it env HOME="$home" CONTAINER_CLI=/nonexistent PI_HARNESS=crush bash "$run_sh" --harness pi config --json
+  eq "pi flag" "$(jq -r '"\(.harness) \(.source.harness)"' <<<"$(o)")" "a --harness flag beats PI_HARNESS"
   run_it env HOME="$home" bash "$run_sh" config --yaml
   expect_status 2 "config refuses other arguments"
   run_it env HOME="$home" bash "$run_sh" --manual config
   expect_status 2 "config refuses run modes"
   local bad
-  for bad in PI_IMAGE=agent PI_EGRESS=normal PI_MODEL_URL=https://gateway:8090 PI_EGRESS=offline; do
+  for bad in PI_IMAGE=agent PI_EGRESS=normal PI_MODEL_URL=https://gateway:8090 PI_HARNESS=claude PI_EGRESS=offline; do
     run_it env HOME="$home" "$bad" CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" FAKE_CONTAINER_LOG="$logfile" bash "$run_sh" config
     expect_status 2 "config refuses [$bad]"
     contains "run.sh: " "$(e)" "config refusal is named [$bad]"
@@ -1202,7 +1208,7 @@ case_config_command() {
     log_lacks "CALL" "a bad config [$bad] touches no container"
   done
   contains "openrouter is refused offline" "$(e)" "offline with the default model_url names why"
-  for bad in "--image agent" "--image agent-min" "--egress normal" "--model-url https://gateway:8090" "--model-url http://gateway"; do
+  for bad in "--image agent" "--image agent-min" "--egress normal" "--model-url https://gateway:8090" "--model-url http://gateway" "--harness claude"; do
     # shellcheck disable=SC2086
     run_it env HOME="$home" bash "$run_sh" $bad config
     expect_status 2 "flag refused [$bad]"
@@ -1517,7 +1523,7 @@ case_tokenless_clone() {
   contains 'token    none: no GITHUB_TOKEN in the env file' "$(o)" "config says the env file has no token"
   contains 'clone    --clone O/R from $HOME/.pic/config/mirrors/O/R.git if it exists, else GitHub (public repos only); nothing is pushed: there is no GITHUB_TOKEN in $HOME/.pic/config/env' "$(o)" "config says where --clone clones from"
   (cd "$t/project" && pi "$run_sh" config --json)
-  eq '["egress","egress_profile","image","model_context","model_url","source","tag","v"]' "$(o | jq -c 'keys')" "config --json keeps its keys"
+  eq '["egress","egress_profile","harness","image","model_context","model_url","source","tag","v"]' "$(o | jq -c 'keys')" "config --json keeps its keys"
   # check and the proxy commands clone nothing, whatever PI_CLONE says.
   rm -rf "$cfg/mirrors"
   fake_vm_curl "$t/vmbin"

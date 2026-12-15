@@ -54,9 +54,9 @@ Run Pi inside Apple's container, on a host-only network.
                                              names the container; a leftover
                                              container of that name is removed first
   run.sh [RUN OPTIONS] check [O/R]        config, keys, GitHub, the network lock, enforcer
-  run.sh [--image P --egress E --model-url U] config [--json]
-                                             effective image, egress and model_url,
-                                             and where each came from
+  run.sh [--image P --egress E --model-url U --harness H] config [--json]
+                                             effective image, egress, model_url and
+                                             harness, and where each came from
   run.sh images                           packs, their tags, which are built, capabilities
   run.sh serve [--check] [FLEETD FLAGS]   run fleetd (harness pi-ctr) behind tailscale serve
   run.sh migrate                          move v7 files into ~/.pic, once (migrate.sh --help)
@@ -69,6 +69,8 @@ Run options:
   --image PACK        min, full or zig; tools or editor with --manual
   --egress PROFILE    standard (GitHub and the model route) or offline (model route only)
   --model-url URL     openrouter (OPENROUTER_API_KEY), or http://HOST:PORT (no key); HOST may be gateway (this Mac)
+  --harness NAME      the coding agent a run starts: pi (default) or crush. Both
+                      use the same proxy, key, egress and model_url
   --clone O/R         default: $PI_CLONE. When Pi cannot push (no GitHub token,
                       or a pack without gh), from $PI_CONFIG_DIR/mirrors/O/R.git
                       if it exists, else GitHub (public repos only); see config
@@ -83,13 +85,14 @@ PI_EXTRA_TUNNEL=HOST[,HOST...] (or https://HOST), in the shell or the env file,
 adds hosts to the profile's tunnel for runs behind pi-proxy.
 
 PI_MODEL_CONTEXT=TOKENS (default LOCAL_MODEL_CONTEXT, else 65536): with an
-http model_url, the context window Pi is told, so it compacts before the model
-server refuses a prompt. spikes/local-model takes LOCAL_MODEL_CONTEXT too, so
+http model_url, the context window the harness is told, so it compacts before
+the model server refuses a prompt. spikes/local-model takes LOCAL_MODEL_CONTEXT too, so
 set that alone for it.
 
-Image, egress and model_url: a flag, then PI_IMAGE, PI_EGRESS, PI_MODEL_URL
-in the shell, then $PIC_HOME/machine.env (default ~/.pic), then full,
-standard, openrouter. machine.env, for this Mac, must be yours and not
+Image, egress, model_url and harness: a flag, then
+PI_IMAGE, PI_EGRESS, PI_MODEL_URL, PI_HARNESS in the shell, then
+$PIC_HOME/machine.env (default ~/.pic), then full, standard, openrouter, pi.
+machine.env, for this Mac, must be yours and not
 writable by group or others (docs/configuration.md):
   # pic machine v1
   PI_IMAGE=min
@@ -105,7 +108,7 @@ clone="${PI_CLONE:-}"
 fleet_state=""
 fleet_name=""
 scratch=0
-flag_image="" flag_egress="" flag_model_url=""
+flag_image="" flag_egress="" flag_model_url="" flag_harness=""
 flag_value() { # option, remaining argument count
   [ "$2" -ge 2 ] || { echo "run.sh: $1 needs a value" >&2; exit 2; }
 }
@@ -117,6 +120,8 @@ while [ $# -gt 0 ]; do
     --egress=*) flag_egress=${1#*=}; shift ;;
     --model-url) flag_value "$1" $#; flag_model_url=$2; shift 2 ;;
     --model-url=*) flag_model_url=${1#*=}; shift ;;
+    --harness) flag_value "$1" $#; flag_harness=$2; shift 2 ;;
+    --harness=*) flag_harness=${1#*=}; shift ;;
     --fleet-state)
       [ $# -ge 2 ] || { echo "run.sh: --fleet-state needs a directory" >&2; exit 2; }
       fleet_state=$2
@@ -168,7 +173,7 @@ case "${1:-}" in
   --help|-h|help) usage; exit 0 ;;
   -*) echo "run.sh: unknown option '$1' (try --help)" >&2; exit 2 ;;
   serve)
-    if [ "$manual$egress$scratch" != 000 ] || [ -n "$clone$fleet_state$flag_image$flag_egress$flag_model_url" ] || [ "$instance" != "${PI_INSTANCE:-$pi_default_instance}" ]; then
+    if [ "$manual$egress$scratch" != 000 ] || [ -n "$clone$fleet_state$flag_image$flag_egress$flag_model_url$flag_harness" ] || [ "$instance" != "${PI_INSTANCE:-$pi_default_instance}" ]; then
       echo "run.sh: serve takes no run options; set PI_IMAGE, PI_EGRESS and PI_MODEL_URL in this shell" >&2
       exit 2
     fi
@@ -190,6 +195,10 @@ if [ -n "$flag_model_url" ] && ! pi_model_url_split "$flag_model_url" >/dev/null
   echo "run.sh: --model-url must be openrouter or http://HOST:PORT" >&2
   exit 2
 fi
+if [ -n "$flag_harness" ] && ! pi_harness_valid "$flag_harness"; then
+  echo "run.sh: --harness must be one of: $pi_harness_names" >&2
+  exit 2
+fi
 command -v jq >/dev/null 2>&1 || { echo "run.sh: jq not found; macOS 26 ships /usr/bin/jq, so check PATH (Linux: apt-get install jq)" >&2; exit 1; }
 legacy=$(pi_legacy_message "${PI_BACKUP_DIR:-}")
 if [ -n "$legacy" ]; then
@@ -209,6 +218,9 @@ fi
 if [ -n "${PI_MODEL_URL:-}" ] && ! pi_model_url_split "$PI_MODEL_URL" >/dev/null; then
   echo "run.sh: PI_MODEL_URL$(from_machine PI_MODEL_URL) must be openrouter or http://HOST:PORT" >&2; exit 2
 fi
+if [ -n "${PI_HARNESS:-}" ] && ! pi_harness_valid "$PI_HARNESS"; then
+  echo "run.sh: PI_HARNESS$(from_machine PI_HARNESS) must be one of: $pi_harness_names" >&2; exit 2
+fi
 for ctx_var in PI_MODEL_CONTEXT LOCAL_MODEL_CONTEXT; do
   if [ -n "${!ctx_var:-}" ] && ! pi_model_context_valid "${!ctx_var}"; then
     echo "run.sh: $ctx_var$(from_machine "$ctx_var") must be a whole number of tokens from 32768 to 1048576" >&2; exit 2
@@ -217,6 +229,7 @@ done
 read -r pack pack_source <<<"$(pi_config_pick "$flag_image" "${PI_IMAGE:-}" "$pi_config_default_image" "$(pi_machine_source PI_IMAGE)")"
 read -r egress_mode egress_source <<<"$(pi_config_pick "$flag_egress" "${PI_EGRESS:-}" "$pi_config_default_egress" "$(pi_machine_source PI_EGRESS)")"
 read -r model_url model_url_source <<<"$(pi_config_pick "$flag_model_url" "${PI_MODEL_URL:-}" "$pi_config_default_model_url" "$(pi_machine_source PI_MODEL_URL)")"
+read -r harness harness_source <<<"$(pi_config_pick "$flag_harness" "${PI_HARNESS:-}" "$pi_config_default_harness" "$(pi_machine_source PI_HARNESS)")"
 model_key=$(pi_model_key_name "$model_url")
 model_context="" model_context_source=""
 read -r model_context model_context_source <<<"$(pi_model_context "$model_url" "${PI_MODEL_CONTEXT:-}" "${LOCAL_MODEL_CONTEXT:-}")" || true
@@ -265,6 +278,7 @@ config_summary() {
   printf 'image      %-26s %s\n' "$pack ($image)" "$pack_source"
   printf 'egress     %-26s %s\n' "$egress_mode" "$egress_source"
   printf 'model_url  %-26s %s\n' "$model_url" "$model_url_source"
+  printf 'harness    %-26s %s\n' "$harness" "$harness_source"
   printf '  profile  %s\n' "$egress_file"
   printf '  tunnel   %s\n' "${egress_tunnel:-none}"
   if [ -n "$extra_tunnel" ]; then printf '  extra    %s (PI_EXTRA_TUNNEL, %s)\n' "$extra_tunnel" "$extra_source"; fi
@@ -288,7 +302,7 @@ config_summary() {
 case "${1:-}" in
   config|images)
     if [ "$manual$egress$scratch" != 000 ] || [ -n "$fleet_state" ]; then
-      echo "run.sh: $1 takes only --image, --egress and --model-url" >&2
+      echo "run.sh: $1 takes only --image, --egress, --model-url and --harness" >&2
       exit 2
     fi
     ;;
@@ -301,7 +315,7 @@ case "${1:-}" in
       --json) [ $# -eq 2 ] || { echo "run.sh: config takes only --json" >&2; exit 2; }
           pi_config_json "$pack" "$pack_source" "$egress_mode" "$egress_source" \
             "$model_url" "$model_url_source" "$image" "$egress_file" "$egress_tunnel" "$egress_model_rule" "$egress_token" \
-            "$extra_tunnel" "$extra_source" "$model_context" "$model_context_source" ;;
+            "$extra_tunnel" "$extra_source" "$model_context" "$model_context_source" "$harness" "$harness_source" ;;
       *) echo "run.sh: config takes only --json" >&2; exit 2 ;;
     esac
     exit 0
@@ -1110,7 +1124,8 @@ if [ "${1:-}" != proxy ]; then
   require_agent_image
   require_fresh_image
   image_caps=$(image_capabilities || true)
-  require_image_capability "$image_caps" pi
+  # The harness (pi or crush) must be in the pack, for check too.
+  require_image_capability "$image_caps" "$harness"
   # The egress lock needs iptables in the image; egress mode has no lock.
   [ "$egress" = 1 ] || require_image_capability "$image_caps" netlock
 fi
@@ -1185,7 +1200,7 @@ if [ -n "${TZ:-}" ]; then args+=(-e "TZ=$TZ"); fi
 if [ -n "${COLORTERM:-}" ]; then args+=(-e "COLORTERM=$COLORTERM"); fi
 if [ -z "$fleet_state" ] && [ -t 0 ] && [ -t 1 ]; then args+=(-t); fi
 
-[ $# -gt 0 ] || set -- pi
+[ $# -gt 0 ] || set -- "$harness"
 
 if [ "$1" = check ]; then
   config_summary

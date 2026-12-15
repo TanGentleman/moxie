@@ -76,6 +76,9 @@ eq "min offline http://gateway:8090 pi-min:local null" \
   "$(jq -r '"\(.image) \(.egress) \(.model_url) \(.tag) \(.config)"' <<<"$json")" "json values, no config file"
 eq "env flag default" "$(jq -r '"\(.source.image) \(.source.egress) \(.source.model_url)"' <<<"$json")" "json sources"
 eq false "$(jq '.source | has("model_context")' <<<"$json")" "no context source without a context"
+eq "pi default" "$(jq -r '"\(.harness) \(.source.harness)"' <<<"$json")" "json harness defaults to pi"
+json=$(pi_config_json min env offline flag http://gateway:8090 default pi-min:local /p/offline.json "" private false "" "" 65536 "LOCAL_MODEL_CONTEXT, machine" crush machine)
+eq "crush machine" "$(jq -r '"\(.harness) \(.source.harness)"' <<<"$json")" "json harness and its source"
 eq "min machine" "$(pi_config_pick "" min full machine)" "pick names machine.env as the source"
 eq "zig flag" "$(pi_config_pick zig min full machine)" "a flag beats machine.env"
 
@@ -122,7 +125,7 @@ mbad '' 'is empty; line 1 must start "# pic machine v1"'
 mbad 'PI_IMAGE=min\n' 'line 1 must start "# pic machine v1"'
 mbad '# pic machine v2\n' 'this pic reads only v1'
 mbad '# pic overrides v1\n' 'line 1 must start "# pic machine v1"'
-mbad '# pic machine v1\nPI_BACKUP_DIR=/b\n' 'machine.env:2: only PI_IMAGE PI_EGRESS PI_MODEL_URL PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS LOCAL_MODEL_SERVER_ARGS may be set here'
+mbad '# pic machine v1\nPI_BACKUP_DIR=/b\n' 'machine.env:2: only PI_IMAGE PI_EGRESS PI_MODEL_URL PI_HARNESS PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS LOCAL_MODEL_SERVER_ARGS may be set here'
 mbad '# pic machine v1\nOPENROUTER_API_KEY=sk\n' 'machine.env:2: OPENROUTER_API_KEY looks like a secret; secrets go in the env file'
 mbad '# pic machine v1\nGITHUB_TOKEN=x\n' 'GITHUB_TOKEN looks like a secret'
 mbad '# pic machine v1\nPI_IMAGE\n' 'machine.env:2: only'

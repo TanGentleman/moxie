@@ -7,8 +7,8 @@ in the same change. Commands run from `pi-container/`.
 
 ## Run settings
 
-Three settings decide what a run is: the image, the egress profile, and where
-model calls go. Each comes from a flag, then an env var in the shell, then
+Four settings decide what a run is: the image, the egress profile, where
+model calls go, and the harness (the coding agent). Each comes from a flag, then an env var in the shell, then
 [`machine.env`](#machine-file), then the default. Set them for one Mac in
 `machine.env`, or for one kind of run in an alias:
 
@@ -17,6 +17,7 @@ model calls go. Each comes from a flag, then an env var in the shell, then
 | image | `--image PACK` | `PI_IMAGE` | `min`, `full`, `zig` ([packs](#image-packs)); the flag also takes `tools` and `editor` for `--manual` | `full` |
 | egress | `--egress PROFILE` | `PI_EGRESS` | `standard`, `offline` ([egress](#egress-profiles)) | `standard` |
 | model_url | `--model-url URL` | `PI_MODEL_URL` | `openrouter` (needs `OPENROUTER_API_KEY`), or `http://HOST:PORT` with no path (needs no key) | `openrouter` |
+| harness | `--harness NAME` | `PI_HARNESS` | `pi`, `crush` ([harnesses](#harnesses)) | `pi` |
 
 ```sh
 alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic --instance offline'
@@ -34,7 +35,7 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
 - Secrets never go here; they stay in the [env file](#host-env-file).
 - `run.sh config` prints the effective values and the source of each (`flag`,
   `env`, `machine`, `default`); `run.sh config --json` prints
-  `{"v":1,"image","tag","egress","model_url","model_context","source":{...}}`
+  `{"v":1,"image","tag","egress","model_url","harness","model_context","source":{...}}`
   (`model_context` is null with `openrouter`; `source.model_context` names
   the variable and where it came from, e.g. `LOCAL_MODEL_CONTEXT, machine`).
   `run.sh check` starts with the same summary.
@@ -68,7 +69,7 @@ LOCAL_MODEL_REQUESTS=2
 - Line 1 starts `# pic machine v1`; text after a comma is a note. Then blank
   lines, `#` comments and `NAME=value` lines. A value is the rest of the line:
   no quotes, no `export`, no expansion. An empty value sets nothing.
-- Names: `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL`, `PI_MODEL_CONTEXT`,
+- Names: `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL`, `PI_HARNESS`, `PI_MODEL_CONTEXT`,
   `LOCAL_MODEL`, `LOCAL_MODEL_CONTEXT`, `LOCAL_MODEL_REQUESTS`,
   `LOCAL_MODEL_SERVER_ARGS`, each once.
   Every command refuses another name, a second line for a name, another

@@ -53,6 +53,17 @@ pi_pi_pack_valid() { # pack
   return 1
 }
 
+# A coding agent harness, as PI_HARNESS and run.sh --harness name it. Every
+# Pi pack carries each one; the harness is also the image capability a run
+# needs and the command it starts by default.
+pi_harness_names="pi crush"
+pi_harness_valid() { # harness
+  case ${1:-} in
+    pi|crush) return 0 ;;
+  esac
+  return 1
+}
+
 # model_url: "openrouter", or http://HOST:PORT with no path, where HOST is
 # `gateway`, a dotted-quad IPv4 address, or a DNS name. For http prints
 # "HOST PORT".
