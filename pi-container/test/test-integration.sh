@@ -1197,10 +1197,12 @@ case_config_command() {
     expect_status 2 "config refuses [$bad]"
     contains "run.sh: " "$(e)" "config refusal is named [$bad]"
     : > "$logfile"
-    (cd "$t/project" && env "$bad" pi "$run_sh" pi)
+    case_env=$bad
+    (cd "$t/project" && pi "$run_sh" pi)
     expect_status 2 "a run refuses [$bad]"
     log_lacks "CALL" "a bad config [$bad] touches no container"
   done
+  case_env=""
   contains "openrouter is refused offline" "$(e)" "offline with the default model_url names why"
   for bad in "--image agent" "--image agent-min" "--egress normal" "--model-url https://gateway:8090" "--model-url http://gateway"; do
     # shellcheck disable=SC2086
