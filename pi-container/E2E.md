@@ -168,6 +168,33 @@ Needs `./build.sh min`. The refusal and routing checks need nothing on port
 - [ ] `unset PI_IMAGE PI_EGRESS PI_MODEL_URL`; plain `./run.sh check` recreates
       `pi-proxy` in standard mode and passes the GitHub checks again.
 
+### Other providers
+Needs an `ANTHROPIC_API_KEY` in the env file (any provider in
+`docs/configuration.md#model-providers` works the same way).
+- [ ] `./run.sh --model-url anthropic config` shows `provider anthropic,`
+      and `models   api.anthropic.com with ANTHROPIC_API_KEY from the env
+      file`; `private/proxy.env` holds only `ANTHROPIC_API_KEY`.
+- [ ] `./run.sh --model-url anthropic check` recreates `pi-proxy` and reports
+      `Pi has the placeholder in ANTHROPIC_API_KEY`, `pi-proxy routes
+      anthropic`, `Pi has anthropic models`, `api.anthropic.com answers
+      /v1/models`, and a WARN that `defaultProvider` is `openrouter`; GitHub
+      checks pass.
+- [ ] With a wrong `ANTHROPIC_API_KEY`, the same check fails with
+      `refused the key pi-proxy adds (HTTP 401)`.
+- [ ] `./run.sh --model-url anthropic sh -c 'env | grep -c OPENROUTER_API_KEY; curl -sS -m 10 -o /dev/null -w "%{http_connect}\n" https://openrouter.ai/'`
+      prints `0` and `403`.
+- [ ] Without an existing `~/.pic/machine.env`,
+      `printf '# pic machine v1\nPI_MODEL_URL=anthropic\n' > ~/.pic/machine.env`:
+      `./run.sh config` shows `model_url anthropic machine`, `./run.sh pi -p
+      "say hi"` answers from an Anthropic model, and `./run.sh proxy` shows
+      `anthropic POST api.anthropic.com/v1/messages` and never the key.
+- [ ] `PI_EXTRA_TUNNEL=api.anthropic.com ./run.sh check` exits 2 naming the
+      overlap.
+- [ ] `./run.sh --allow-egress sh -c '[ "$ANTHROPIC_API_KEY" != pi-proxy-placeholder ] && echo real-key-in-vm'`
+      prints `real-key-in-vm`.
+- [ ] Remove `~/.pic/machine.env`; plain `./run.sh check` routes `openrouter`
+      again.
+
 ### Pi and instances
 - [ ] `./run.sh` starts Pi; `/model` works; `/quit` exits.
 - [ ] `/login` is not needed; OpenRouter placeholder is in place.

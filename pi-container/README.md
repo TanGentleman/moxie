@@ -1,10 +1,10 @@
 # Pi in an Apple container
 
-Run [Pi](https://pi.dev) on OpenRouter, or on a model server on the Mac, in an Apple [`container`](https://github.com/apple/container) VM. In normal mode Pi has no internet route; `pi-proxy` is the only way out.
+Run [Pi](https://pi.dev) on a cloud model provider (OpenRouter, Anthropic, OpenAI, Google, or your own), or on a model server on the Mac, in an Apple [`container`](https://github.com/apple/container) VM. In normal mode Pi has no internet route; `pi-proxy` is the only way out.
 
-`pi-proxy` tunnels GitHub, adds your OpenRouter key (or sends model calls to the local `model_url`, with no key), and refuses everything else. Pi shares only a host-only `pi-locked` network with it, and the egress lock inside Pi's VM lets it send only to the proxy ([network boundary](../README.md#network-boundary)). The default profile uses one proxy for every instance; a non-default `PI_CONFIG_DIR` is a separate profile with its own proxy, network, and subnet.
+`pi-proxy` tunnels GitHub, adds the provider's key to model calls while Pi holds a placeholder (or sends them to the local `model_url`, with no key), and refuses everything else. Pi shares only a host-only `pi-locked` network with it, and the egress lock inside Pi's VM lets it send only to the proxy ([network boundary](../README.md#network-boundary)). The default profile uses one proxy for every instance; a non-default `PI_CONFIG_DIR` is a separate profile with its own proxy, network, and subnet.
 
-Three settings decide a run: the image (`min`, `full`, `zig`), the egress profile (`standard`, `offline`) and the model URL (`openrouter` or a local `http://HOST:PORT`). Set them with `PI_IMAGE`, `PI_EGRESS` and `PI_MODEL_URL`, or per run with `--image`, `--egress` and `--model-url`; see [Configuration](docs/configuration.md#run-settings). Images are aarch64-only and fail early on other architectures.
+Three settings decide a run: the image (`min`, `full`, `zig`), the egress profile (`standard`, `offline`) and the model URL (a [provider](docs/configuration.md#model-providers) such as `openrouter` or `anthropic`, or a local `http://HOST:PORT`). Set them with `PI_IMAGE`, `PI_EGRESS` and `PI_MODEL_URL`, or per run with `--image`, `--egress` and `--model-url`; see [Configuration](docs/configuration.md#run-settings). Images are aarch64-only and fail early on other architectures.
 
 ## Setup
 
@@ -25,8 +25,12 @@ cd tan-toolchains/pi-container
 # Optional with a local model and no GitHub token: then skip this file.
 mkdir -p ~/.pic/config
 cat > ~/.pic/config/env <<'EOF'
-# Needed only for model_url openrouter (the default).
+# The key of the provider model_url names: openrouter (the default) needs
+# OPENROUTER_API_KEY; anthropic, openai and google need theirs.
 OPENROUTER_API_KEY=
+# ANTHROPIC_API_KEY=
+# OPENAI_API_KEY=
+# GEMINI_API_KEY=
 
 # Optional: GitHub and commit identity. The min image and offline egress do not use the token.
 # Without a token nothing is pushed; --clone uses a local mirror (git clone --mirror on this Mac) or a public repo.
@@ -62,7 +66,14 @@ PI_IMAGE=min ./run.sh config   # image min, from env
 skips Zig. `check` reports enforcer as not in the pack; without a token it
 only checks that GitHub answers. `zig` adds Zig, zigpeek, Neovim and ZLS.
 
-The first `check` in a profile builds that profile's proxy image and spends no OpenRouter credits.
+The first `check` in a profile builds that profile's proxy image and spends no model credits.
+
+To use another provider, put its key in the env file and name it in `~/.pic/machine.env` (or `PI_MODEL_URL`, or `--model-url`):
+
+```bash
+printf '# pic machine v1\nPI_MODEL_URL=anthropic\n' > ~/.pic/machine.env
+./run.sh check you/your-repo
+```
 
 If an earlier try created `host.container.internal`, delete it so iCloud Private Relay keeps working:
 
@@ -104,8 +115,8 @@ A trailing command runs in the normal Pi container instead of `pi`. For example,
 the editor mounts and the default network instead.
 
 `pic --allow-egress` is the only mode that gives Pi unrestricted egress. It uses
-the default network with no proxy, and the container receives the real
-OpenRouter key, so use it only for trusted repos. See [Egress mode](docs/egress.md).
+the default network with no proxy, and the container receives the provider's
+real key, so use it only for trusted repos. See [Egress mode](docs/egress.md).
 
 The image is a per-run choice, not a property of the instance, and nothing
 records the pairing afterwards. `run.sh` prints the instance, image, pack,
@@ -117,6 +128,7 @@ capabilities, egress and model_url before Pi starts.
 | Pi with Zig, zigpeek, Neovim and ZLS | `pic --image zig --clone you/your-repo` |
 | Smallest Pi image: no `gh`, enforcer or Zig build | `pic --image min --clone you/your-repo` |
 | A local model on this Mac, no internet | `pic --egress offline --model-url http://gateway:8090` |
+| Claude models with `ANTHROPIC_API_KEY` | `pic --model-url anthropic` |
 | Neovim and ZLS only | `pic --manual --image editor` |
 | Separate state for a project | `pic --instance work --clone you/your-repo` |
 | What a run would use, and why | `pic config` |
@@ -125,7 +137,7 @@ In the Zig packs, Pi uses [zigpeek](../zigpeek/README.md) for Zig API questions.
 [enforcer](../enforcer/README.md) prompt hook ships off; its README shows how to
 turn it on for an instance.
 
-`/model` picks a model; `:free` costs nothing. `/quit` exits and deletes the Pi VM. Do not run `/login`; it saves a real key into the agent volume.
+`/model` picks one of the provider's models; on OpenRouter, `:free` costs nothing. `/quit` exits and deletes the Pi VM. Do not run `/login`; it saves a real key into the agent volume.
 
 The default mode mounts the current folder. Use it only for repos you trust; use `--clone` otherwise. `run.sh --help` lists the flags.
 
@@ -145,8 +157,8 @@ The default mode mounts the current folder. Use it only for repos you trust; use
 
 ## Limits
 
-- Normal Pi mode allows GitHub hosts and model calls (`openrouter.ai`, or `model_url`); egress `offline` allows model calls to `model_url` only. Everything else is refused. The `min`, `tools` and `editor` packs omit `gh`; the proxy still allows GitHub in `standard`.
-- `--allow-egress` runs Pi on the default network and passes the real OpenRouter key into the VM. Any host and protocol is reachable, including the Mac's services and Tailscale's resolver, and anything the agent runs can read the key and the agent volume. See [Egress mode](docs/egress.md).
+- Normal Pi mode allows GitHub hosts and model calls (the provider's hosts, or `model_url`); egress `offline` allows model calls to `model_url` only. One provider per run. Everything else is refused. The `min`, `tools` and `editor` packs omit `gh`; the proxy still allows GitHub in `standard`.
+- `--allow-egress` runs Pi on the default network and passes the provider's real key into the VM. Any host and protocol is reachable, including the Mac's services and Tailscale's resolver, and anything the agent runs can read the key and the agent volume. See [Egress mode](docs/egress.md).
 - `--manual` uses the default container network, not a profile network or `pi-proxy`, so it reaches any host, including the Mac's services and Tailscale's resolver. When cloning, it refreshes `pi.env` from the host env file if that file exists; without a token only public clones work.
 - Normal mode, `check`, and `--fleet-state` run behind the egress lock; `--manual` and `--allow-egress` do not. See the [network boundary](../README.md#network-boundary). An image without the `netlock` capability is refused; rebuild it with `./build.sh`.
 - Zig 0.17's `std.http.Client` mishandles HTTPS through a CONNECT proxy, so dev-time `zig fetch` inside the container can fail. This is a container limitation, not a reason to add network code to a shipped tool.

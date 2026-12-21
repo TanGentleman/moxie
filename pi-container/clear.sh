@@ -420,7 +420,7 @@ cmd_nuke_clones() {
 
 # Everything a profile owns, derived from its config path, so this still works
 # after the directory is gone -- the state that otherwise strands a running
-# proxy with the real OpenRouter key in its environment. `nuke all` also
+# proxy with a real provider key in its environment. `nuke all` also
 # deletes the shared agent image and the builder cache.
 nuke_profile() { # profile|all, options...
   local what=$1 yes=0 vol agent_vols clone_vols

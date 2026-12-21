@@ -6,8 +6,9 @@ linked at the end.
 ## Set up once
 
 An Apple silicon Mac on macOS 26 with the Command Line Tools and Apple
-`container` installed ([Setup](../README.md#setup)), and an OpenRouter key
-unless you use only a model on the Mac ([4](#4-github-with-a-local-model-no-cloud-key)).
+`container` installed ([Setup](../README.md#setup)), and a key for one model
+provider (OpenRouter by default; [6](#6-another-model-provider)) unless you
+use only a model on the Mac ([4](#4-github-with-a-local-model-no-cloud-key)).
 The images build every other tool.
 
 ```sh
@@ -20,7 +21,8 @@ printf 'OPENROUTER_API_KEY=\n# GITHUB_TOKEN=\n# GIT_AUTHOR_NAME=\n# GIT_AUTHOR_E
 chmod 600 ~/.pic/config/env && open -e ~/.pic/config/env
 ```
 
-Only `model_url` `openrouter` needs `OPENROUTER_API_KEY`. `GITHUB_TOKEN` is
+Only `model_url` `openrouter` needs `OPENROUTER_API_KEY`; another provider
+needs its own key instead. `GITHUB_TOKEN` is
 optional: without it nothing in the VM can push
 ([no GitHub token](#5-no-github-token)). With a model on this Mac and no
 token, skip the env file entirely.
@@ -40,8 +42,8 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
 | Env var / key | Values |
 | --- | --- |
 | `image` | `min` (Pi, git, jq, rg, fd), `full` (min + gh + enforcer; default), `zig` |
-| `egress` | `standard` (GitHub + OpenRouter; default), `offline` (local model only), or your own profile |
-| `model_url` | `openrouter` (default; needs `OPENROUTER_API_KEY`) or `http://gateway:8090` (a model server on this Mac; no key) |
+| `egress` | `standard` (GitHub + the model provider; default), `offline` (local model only), or your own profile |
+| `model_url` | a provider: `openrouter` (default; needs `OPENROUTER_API_KEY`), `anthropic`, `openai`, `google`, or your own; or `http://gateway:8090` (a model server on this Mac; no key) |
 
 ## 1. Pi on a repo on this Mac
 
@@ -119,7 +121,7 @@ printf '# pic machine v1\nPI_MODEL_URL=http://gateway:8090\n' > ~/.pic/machine.e
 S=$T/spikes/local-model
 $S/model install                  # once
 $S/model serve --containers       # tab 1: owns the model; Ctrl-C unloads it
-pic check you/your-repo           # tab 2: no FAIL lines; the OpenRouter line is the local model
+pic check you/your-repo           # tab 2: no FAIL lines; the provider line is the local model
 cd ~/code/your-repo && pic
 ```
 
@@ -173,6 +175,25 @@ keep their commits in the session's `repo.bundle`; take them out as in 3.
 Adding a token later (on `full` or `zig`) makes the session's next turn
 push them to `fleet/<sid>`. Removing it again: run `git -C $M fetch --prune`
 first, or the next turn refuses because the mirror lacks the pushed commits.
+
+## 6. Another model provider
+
+`model_url` names the provider. `pi-proxy` intercepts that provider's host
+and adds its key; Pi holds a placeholder. Built in: `openrouter`,
+`anthropic` (`ANTHROPIC_API_KEY`), `openai` (`OPENAI_API_KEY`) and `google`
+(`GEMINI_API_KEY`).
+
+```sh
+printf 'ANTHROPIC_API_KEY=\n' >> ~/.pic/config/env && open -e ~/.pic/config/env
+printf '# pic machine v1\nPI_MODEL_URL=anthropic\n' > ~/.pic/machine.env
+pic check you/your-repo     # "pi-proxy routes anthropic"; the provider answers
+pic --model-url openai      # one run on another provider
+```
+
+Pi starts on its default model for the provider unless the settings file's
+`defaultProvider` names it (`check` warns otherwise). For an API that is not
+built in, add `~/.pic/config/providers/NAME.json`
+([model providers](../pi-container/docs/configuration.md#model-providers)).
 
 ## Your own egress profile
 

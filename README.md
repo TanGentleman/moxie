@@ -1,12 +1,14 @@
 # tan-toolchains
 
 Run Pi agents in Apple `container` VMs on your Mac, each locked to a proxy that
-allows only GitHub and the model (OpenRouter, or a model server on the Mac),
-and start them from your phone.
+allows only GitHub and the model (a cloud provider such as OpenRouter or
+Anthropic, or a model server on the Mac), and start them from your phone.
 
 ## Setup
 
-You need an Apple silicon Mac on macOS 26, and an OpenRouter key unless every
+You need an Apple silicon Mac on macOS 26, and a key for one model provider
+(OpenRouter by default; Anthropic, OpenAI, Google or
+[your own](pi-container/docs/configuration.md#model-providers)) unless every
 model call goes to a model on the Mac
 ([local model, no cloud key](docs/playbooks.md#4-github-with-a-local-model-no-cloud-key)).
 A GitHub token is optional: without one Pi pushes nothing
@@ -71,12 +73,15 @@ check`, and fleet turns.
 - **Allowed:** `pi-proxy` only, with an egress profile set in
   `PI_EGRESS` or `--egress`
   ([configuration](pi-container/docs/configuration.md#run-settings)):
-  - `standard` (default): it tunnels GitHub and sends model calls (Pi's
-    `openrouter.ai` requests) to openrouter.ai with the real key, or, with an
-    http `model_url` such as `http://gateway:8090`, to that server (e.g. a
-    local model on this Mac) with a placeholder key; then no OpenRouter key
-    is needed or held. Every other host is refused.
-  - `offline`: it refuses GitHub and openrouter.ai, sends model calls only to
+  - `standard` (default): it tunnels GitHub and sends model calls to the
+    [provider](pi-container/docs/configuration.md#model-providers) that
+    `model_url` names (`openrouter`, `anthropic`, `openai`, `google`, or
+    your own), intercepting only that provider's hosts and adding its real
+    key, while Pi holds a placeholder. With an http `model_url` such as
+    `http://gateway:8090`, it sends them to that server (e.g. a local model
+    on this Mac) with the placeholder, and no key is needed or held. Every
+    other host is refused.
+  - `offline`: it refuses GitHub and every provider, sends model calls only to
     `model_url` (on `gateway` or a private IPv4 address, required), and Pi
     gets no GitHub token.
   - your own, `$PI_CONFIG_DIR/egress/NAME.json`: the hosts it tunnels,
@@ -98,7 +103,7 @@ check`, and fleet turns.
 - **Limit:** the lock trusts the VM's kernel. A kernel exploit could remove
   the rules.
 - **Unlocked modes:** `--manual` (a shell without Pi) and `--allow-egress` (Pi
-  with the real key) use the container's default network with no lock and no
+  with the provider's real key) use the container's default network with no lock and no
   proxy. They reach any host and protocol, including the Mac's services and
   Tailscale's resolver.
 - **Checks:** `run.sh check` and `pi-container/test/fleet-isolation.sh`

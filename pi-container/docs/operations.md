@@ -9,7 +9,7 @@ settings, flags, environment variables, and build arguments are in
 Use an instance per terminal window. Within a profile, each instance gets its
 own agent volume (the default profile uses `pi-agent-<name>`), so sessions,
 `auth.json`, and installed extensions do not collide. The settings file, proxy,
-network, port, and OpenRouter key stay shared.
+network, port, and provider key stay shared.
 
 `PI_CONFIG_DIR` selects a profile. The default is `~/.pic/config`;
 another directory gets its own settings, env file, proxy, host-only network,
@@ -170,7 +170,7 @@ rm -rf ~/.pic/profiles/work        # only when the directory is retired
 
 Every name in the stack derives from the config path, so a profile is still
 reachable after its directory is gone -- the state that otherwise strands a
-running `pi-proxy-<id>` holding the real OpenRouter key. `list` marks those rows
+running `pi-proxy-<id>` holding a real provider key. `list` marks those rows
 `(missing)` in the settings column; delete them with the path it prints:
 
 ```bash

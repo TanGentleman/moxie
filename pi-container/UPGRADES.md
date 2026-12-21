@@ -9,16 +9,16 @@ binaries run on macOS and do not use its network.
   in a turn could remove the rules. A host-side `pf` rule that lets the
   `pi-locked` subnets reach only the proxy would add a second layer.
 - The proxy does not identify clients. Every Pi instance on a profile's network
-  can spend that profile's OpenRouter key. Authenticate proxy clients if
+  can spend that profile's provider key. Authenticate proxy clients if
   untrusted containers join the network.
 - The proxy still mounts `$cfg/private` read-write. That directory holds the
-  OpenRouter key, CA private key, and leaf key. Generate certificates outside
+  provider key, CA private key, and leaf key. Generate certificates outside
   the long-running proxy, mount only the public certificate into Pi, and mount
   runtime certificates read-only into the proxy.
-- `--allow-egress` gives the agent VM the real OpenRouter key and unrestricted
+- `--allow-egress` gives the agent VM the provider's real key and unrestricted
   egress. Prefer a dedicated key with a low credit limit for that mode, or
   replace the env-file injection with a proxy that tunnels any `CONNECT` but
-  still rewrites OpenRouter. Scope the key per run if the mode becomes routine.
+  still rewrites the provider's hosts. Scope the key per run if the mode becomes routine.
 - The agent image and builder cache are machine-wide, so `nuke all` in one
   profile deletes the active image for every profile.
 - The `machine.env` check reads the file's owner and mode only. It does not
@@ -27,12 +27,15 @@ binaries run on macOS and do not use its network.
 
 ## Model routes
 
-- `model_url` is `openrouter` or an http model server. A second cloud
-  provider (e.g. OpenAI) needs: its name in `pi_model_url_split` (`lib/validate.sh`)
-  and `pi_model_key_name` (`lib/config.sh`, which then names its key for
-  `require_env`, `proxy.env` and `serve.sh`), a `pi-proxy` route that MITMs
-  that provider's host and adds its key, a Pi provider in `settings.json`, and
-  `check` and E2E lines for it.
+- One provider per run: `pi-proxy` intercepts one provider's hosts and holds
+  one key, so a Pi session cannot switch provider with `/model`. Several
+  routes would need a key per host in `proxy.env` and a placeholder per
+  provider in Pi.
+- Providers authenticate with one header. Providers that sign requests
+  (Bedrock's SigV4, Vertex's OAuth tokens) or take the key in the URL are not
+  supported, nor are Pi's `/login` OAuth subscriptions.
+- `serve.sh` and `pi-ctr` drop and refuse the built-in providers' keys only;
+  a user provider's key is dropped only when it is the node's provider.
 - `PI_MODEL_CONTEXT` (65536) and the local model's `context`/`requests` are
   sized from the model's KV layout, not measured. Measure prompt tokens and
   peak memory over a long run (`requests.jsonl`, oMLX `server.log`) on 32GB

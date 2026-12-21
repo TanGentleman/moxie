@@ -73,8 +73,8 @@ func startProxy(t *testing.T, upstream, key string) *proxy {
 		"PI_ENV_FILE="+env, "PI_PROXY_PORT="+strconv.Itoa(port),
 		"PI_PROXY_BIND=127.0.0.1", "PI_PROXY_LOCKED_CIDR=127.0.0.0/8",
 		"PI_PROXY_EGRESS=standard", "PI_PROXY_MODEL_RULE=any",
-		"PI_PROXY_CERT="+filepath.Join(d, "private", "openrouter.pem"),
-		"PI_PROXY_KEY="+filepath.Join(d, "private", "openrouter.key"),
+		"PI_PROXY_CERT="+filepath.Join(d, "private", "route.pem"),
+		"PI_PROXY_KEY="+filepath.Join(d, "private", "route.key"),
 		"PI_PROXY_CA="+p.ca, "PI_PROXY_ADDR_FILE="+filepath.Join(d, "private", "proxy.addr"))
 	if upstream != "" {
 		host, uport, _ := net.SplitHostPort(strings.TrimPrefix(upstream, "http://"))

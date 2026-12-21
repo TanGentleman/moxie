@@ -8,9 +8,9 @@
 # PI_MODEL_URL from this shell, else $PIC_HOME/machine.env, else the defaults;
 # fleetd reads it once at start and every turn uses it), the container
 # system, that image (with Pi and the egress lock, as run.sh requires for a
-# turn), the env file (mode 600 or 400 when it exists; needed, with a real
-# OpenRouter key, only when model_url is openrouter), that this shell does not
-# hold the real key, the fleetd binary and the port.
+# turn), the env file (mode 600 or 400 when it exists; needed, with the
+# provider's real key, only when model_url names a provider), that this shell
+# holds no provider key, the fleetd binary and the port.
 # If any check fails it prints all of them and refuses to start.
 # A missing GITHUB_TOKEN is not an error either: repo sessions then clone
 # local mirrors and keep their commits in repo.bundle.
@@ -33,6 +33,7 @@ root=$(CDPATH= cd -- "$here/.." && pwd -P)
 . "$here/lib/inspect.sh"
 . "$here/lib/validate.sh"
 . "$here/lib/egress.sh"
+. "$here/lib/provider.sh"
 . "$here/lib/config.sh"
 pi_overrides_load "$(pi_pic_home)/overrides.env" || { echo "pic serve: $pi_overrides_error" >&2; exit 2; }
 legacy=$(pi_legacy_message "${PI_BACKUP_DIR:-}")
@@ -44,7 +45,6 @@ machine_show=$(pi_show "$(pi_pic_home)/machine.env")
 cli="${CONTAINER_CLI:-container}"
 fleetd="${FLEETD:-$root/fleet/bin/fleetd}"
 port="${FLEET_PORT:-7433}"
-placeholder=sk-or-v1-placeholder
 
 check=0
 if [ "${1:-}" = --check ]; then check=1; shift; fi
@@ -85,7 +85,7 @@ else
   fi
 fi
 
-image="" egress="" pack_name="" token=true model_url=openrouter tunnel=""
+image="" egress="" pack_name="" token=true model_url=openrouter tunnel="" key="" key_name="" placeholder=""
 if conf=$("$here/run.sh" config --json 2>&1); then
   image=$(jq -r .tag <<<"$conf")
   pack_name=$(jq -r .image <<<"$conf")
@@ -93,6 +93,9 @@ if conf=$("$here/run.sh" config --json 2>&1); then
   token=$(jq -r .egress_profile.github_token <<<"$conf")
   model_url=$(jq -r .model_url <<<"$conf")
   tunnel=$(jq -r '.egress_profile.tunnel | join(",")' <<<"$conf")
+  key=$(jq -r '.provider.key // empty' <<<"$conf")
+  key_name=$(jq -r '.provider.key_name // empty' <<<"$conf")
+  placeholder=$(jq -r '.provider.placeholder // empty' <<<"$conf")
   ok "$(jq -r '"config: image \(.image), egress \(.egress), model_url \(.model_url)"' <<<"$conf")"
 else
   no "config: ${conf#run.sh: }"
@@ -126,7 +129,6 @@ else
 fi
 
 # The env file holds only secrets; without one, turns get no key and no token.
-key=$(pi_model_key_name "$model_url")
 local_hint="or PI_MODEL_URL=http://gateway:8090 in $machine_show (line 1: # pic machine v1) for a model server on this Mac"
 env_ok=1
 if [ ! -e "$env_file" ] && [ ! -L "$env_file" ]; then
@@ -162,10 +164,18 @@ if [ "$env_ok" = 1 ]; then
     esac
   fi
 fi
-case ${OPENROUTER_API_KEY:-} in
-  ''|"$placeholder") ok "fleetd will not hold the OpenRouter key" ;;
-  *) no "OPENROUTER_API_KEY is set in this shell; unset it. The proxy reads the key from $env_show, and fleetd must not have it" ;;
-esac
+# Every provider key a turn could use stays out of fleetd: the built-ins' and
+# this node's provider's.
+provider_keys=$( { pi_provider_builtin_keys "$here/providers"; [ -z "$key_name" ] || printf '%s\n' "$key_name"; } | awk 'NF && !seen[$0]++')
+held=""
+for k in $provider_keys; do
+  case ${!k:-} in
+    ''|sk-or-v1-placeholder|"$pi_provider_default_placeholder"|"$placeholder") ;;
+    *) held="$held $k" ;;
+  esac
+done
+if [ -z "$held" ]; then ok "fleetd will hold no provider key"
+else no "${held# } set in this shell; unset it. The proxy reads the key from $env_show, and fleetd must not have it"; fi
 
 if [ -x "$fleetd" ]; then ok "fleetd is $fleetd"
 else no "no fleetd at $fleetd; run: $here/build.sh fleet"; fi
@@ -196,7 +206,9 @@ stop() {
 trap 'stop; exit 130' INT
 trap 'stop; exit 143' TERM
 trap stop EXIT
-env -u OPENROUTER_API_KEY FLEET_PI_CTR_BIN="$here/pi-ctr" \
+unset_keys=()
+for k in $provider_keys; do unset_keys+=(-u "$k"); done
+env ${unset_keys[@]+"${unset_keys[@]}"} FLEET_PI_CTR_BIN="$here/pi-ctr" \
   "$fleetd" -listen "127.0.0.1:$port" ${defaults[@]+"${defaults[@]}"} "$@" &
 fpid=$!
 tailscale serve --https=443 "http://127.0.0.1:$port" &

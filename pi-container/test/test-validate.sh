@@ -47,10 +47,18 @@ done
 # model_url: openrouter or http://HOST:PORT.
 eq "" "$(pi_model_url_split openrouter)" "openrouter has no host"
 rc 0 "openrouter is a model_url" pi_model_url_split openrouter
+for u in anthropic openai google deepseek my-gateway2 "$(printf 'a%.0s' $(seq 1 32))"; do
+  rc 0 "provider [$u] is a model_url" pi_model_url_split "$u"
+  rc 1 "provider [$u] is not http" pi_model_url_is_http "$u"
+done
+for u in Anthropic 2fa -x a_b a.b 'a b' "$(printf 'a%.0s' $(seq 1 33))"; do
+  rc 1 "provider name [$u] should be invalid" pi_provider_name_valid "$u"
+done
+rc 0 "http model_url" pi_model_url_is_http http://gateway:8090
 eq "gateway 8090" "$(pi_model_url_split http://gateway:8090)" "gateway split"
 eq "192.168.64.1 1" "$(pi_model_url_split http://192.168.64.1:1)" "IPv4 split"
 eq "models.lan 65535" "$(pi_model_url_split http://models.lan:65535)" "name split"
-for u in '' OpenRouter https://gateway:8090 http://gateway http://gateway: http://:8090 http://gateway:8090/          http://gateway:8090/v1 http://gateway:0 http://gateway:65536 http://gateway:080 'http://gate way:1'          http://-x:1 http://x-:1 'http://user@x:1' 'http://[::1]:8090' gateway:8090; do
+for u in '' OpenRouter Anthropic a.b https://gateway:8090 http://gateway http://gateway: http://:8090 http://gateway:8090/          http://gateway:8090/v1 http://gateway:0 http://gateway:65536 http://gateway:080 'http://gate way:1'          http://-x:1 http://x-:1 'http://user@x:1' 'http://[::1]:8090' gateway:8090; do
   rc 1 "model_url [$u] should be invalid" pi_model_url_split "$u"
 done
 

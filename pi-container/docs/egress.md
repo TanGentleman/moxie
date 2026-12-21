@@ -6,15 +6,15 @@ the agent VM has unrestricted egress: no egress lock, no proxy, no allowed-host
 list, no CA, any host and any protocol. That includes your Mac's services and
 Tailscale's resolver at `100.100.100.100`, which answers your tailnet names and
 forwards other names to the internet ([network boundary](../../README.md#network-boundary)). Use it when the proxy's allowlist is too narrow, such as
-for package-manager downloads, release assets, or a model endpoint the proxy
-does not MITM.
+for package-manager downloads or release assets.
 
-There is no proxy to add the OpenRouter key. Instead, this mode writes
-`$PI_CONFIG_DIR/private/egress.env` (mode 600) with the real
-`OPENROUTER_API_KEY` plus the filtered `pi.env` values and passes it to the
-container. The key is therefore inside the agent VM, readable by Pi and by
-anything Pi runs. Normal mode and `--manual` never mount this file; they still
-see only `sk-or-v1-placeholder`.
+There is no proxy to add the provider's key. Instead, this mode writes
+`$PI_CONFIG_DIR/private/egress.env` (mode 600) with the real key of the
+provider `model_url` names (`OPENROUTER_API_KEY` for the default,
+`ANTHROPIC_API_KEY` for `anthropic`, ...) plus the filtered `pi.env` values
+and passes it to the container. The key is therefore inside the agent VM,
+readable by Pi and by anything Pi runs. Normal mode and `--manual` never
+mount this file; they still see only the placeholder.
 
 ```bash
 pic --allow-egress
@@ -27,8 +27,9 @@ and Zig caches as normal mode, so sessions carry over in both directions. It
 creates no proxy and no host-only network, and it neither starts nor needs
 `pi-proxy`.
 
-It requires the host env file with a real `OPENROUTER_API_KEY`, like normal
-mode. It refuses `check`, `proxy`, `proxy-stop`, and `--manual`; `check`
+It requires the host env file with the provider's real key, like normal
+mode, and refuses an http `model_url`, which only `pi-proxy` can route. It
+refuses `check`, `proxy`, `proxy-stop`, and `--manual`; `check`
 describes the locked network, which this mode does not have.
 
 Only use it with repos you trust and a key whose loss you can accept. A

@@ -33,11 +33,12 @@ import (
 )
 
 type Config struct {
-	Model string // OpenRouter model id; "" uses the profile's settings.json default
-	State string // checkpointed directory owned by the adapter
-	Bin   string // pi-ctr, or a stand-in in tests
-	Args  []string
-	Env   []string // extra NAME=VALUE for the child
+	Model    string // model id of Provider; "" uses the profile's settings.json default
+	Provider string // Pi provider for Model (the node's model_url); "" is openrouter
+	State    string // checkpointed directory owned by the adapter
+	Bin      string // pi-ctr, or a stand-in in tests
+	Args     []string
+	Env      []string // extra NAME=VALUE for the child
 }
 
 // Variables copied from the adapter's environment. Everything else,
@@ -149,7 +150,11 @@ func (a *adapter) argv() ([]string, string, error) {
 	// --no-approve keeps a repo's .pi/extensions from loading.
 	args := []string{"--mode", "json", "-p", "--no-approve", "--no-skills"}
 	if a.c.Model != "" {
-		args = append(args, "--provider", "openrouter", "--model", a.c.Model)
+		provider := a.c.Provider
+		if provider == "" {
+			provider = "openrouter"
+		}
+		args = append(args, "--provider", provider, "--model", a.c.Model)
 	}
 	if first {
 		args = append(args, "--session-dir", a.statePath("pi", "sessions"), "--session-id", id)

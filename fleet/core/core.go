@@ -11,8 +11,9 @@
 //   - A turn is one input, its output lines and one exit. Only one turn runs
 //     at a time; an input while a turn runs is refused, never queued.
 //   - Nothing is ever merged or moved; a fork is a new session.
-//   - An input's config, when it has one, gives model_context only with a
-//     model_url other than openrouter, and never a negative one.
+//   - An input's config, when it has one, gives model_context only with an
+//     http model_url (a model server), never with a provider, and never a
+//     negative one.
 //   - Repo, branch and sandbox are fixed at creation. Base is fixed once
 //     set, at creation or by the first exit that reports it. Commits are
 //     full lowercase hex ids (SHA-1 or SHA-256).
@@ -76,11 +77,25 @@ type InputData struct {
 type TurnConfig struct {
 	Image    string `json:"image"`     // image pack, e.g. min, full, zig
 	Egress   string `json:"egress"`    // egress profile, e.g. standard, offline
-	ModelURL string `json:"model_url"` // openrouter or http://HOST:PORT
+	ModelURL string `json:"model_url"` // a provider (openrouter, anthropic, ...) or http://HOST:PORT
 	// ModelContext is the context window Pi is told for an http model_url,
-	// in tokens. 0 (absent) for openrouter, and in inputs recorded before
+	// in tokens. 0 (absent) for a provider, and in inputs recorded before
 	// fleet recorded it.
 	ModelContext int `json:"model_context,omitempty"`
+}
+
+// ModelServer reports whether model_url is a model server (http://...)
+// rather than a provider.
+func (c TurnConfig) ModelServer() bool { return strings.HasPrefix(c.ModelURL, "http://") }
+
+// Provider is the Pi provider a turn's model calls use: the provider
+// model_url names, or openrouter, whose calls pi-proxy sends to a model
+// server, for an http model_url or none.
+func (c TurnConfig) Provider() string {
+	if c.ModelURL == "" || c.ModelServer() {
+		return "openrouter"
+	}
+	return c.ModelURL
 }
 
 type ExitedData struct {
@@ -162,7 +177,7 @@ func Apply(s *State, e Event) error {
 				return err
 			}
 		}
-		if c := d.Config; c != nil && (c.ModelContext < 0 || c.ModelContext != 0 && c.ModelURL == "openrouter") {
+		if c := d.Config; c != nil && (c.ModelContext < 0 || c.ModelContext != 0 && !c.ModelServer()) {
 			return fmt.Errorf("%w: model_context %d with model_url %q", ErrBadEvent, c.ModelContext, c.ModelURL)
 		}
 		s.Running, s.Run = true, e.Run

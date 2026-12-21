@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "about": "OpenAI's API (GPT models)",
+  "hosts": ["api.openai.com"],
+  "key": "OPENAI_API_KEY",
+  "header": "Authorization",
+  "prefix": "Bearer ",
+  "check": {"path": "/v1/models"}
+}

@@ -34,23 +34,21 @@ eq "egress lab gives Pi no GitHub token" "$(pi_clone_nopush_why "$gh" false t "$
 eq "there is no GITHUB_TOKEN in /e" "$(pi_clone_nopush_why "$gh" true '' "$full" lab full /e)" "why: env file"
 eq "the min pack has no gh, so Pi gets no GitHub token" "$(pi_clone_nopush_why "$gh" true t "$min" lab min /e)" "why: pack"
 
-eq OPENROUTER_API_KEY "$(pi_model_key_name openrouter)" "openrouter needs its key"
-for u in http://gateway:8090 http://192.168.64.1:8090 http://models.example:80; do
-  eq "" "$(pi_model_key_name "$u")" "model_url $u needs no key"
-done
-
 rc 0 "standard with openrouter" pi_config_combo_check standard any openrouter
+rc 0 "standard with anthropic" pi_config_combo_check standard any anthropic
 rc 0 "standard with a public model_url" pi_config_combo_check standard any http://models.example:80
 rc 0 "offline with gateway" pi_config_combo_check offline private http://gateway:8090
 rc 0 "offline with a private IPv4" pi_config_combo_check offline private http://192.168.64.1:8090
-for u in openrouter http://1.1.1.1:80 http://127.0.0.1:8090 http://models.lan:8090; do
+for u in openrouter anthropic mine http://1.1.1.1:80 http://127.0.0.1:8090 http://models.lan:8090; do
   rc 1 "offline refuses [$u]" pi_config_combo_check offline private "$u"
 done
-contains "openrouter is refused offline" "$(pi_config_combo_check offline private openrouter)" "offline openrouter reason"
+contains "provider openrouter is refused offline" "$(pi_config_combo_check offline private openrouter)" "offline openrouter reason"
+contains "provider anthropic is refused offline" "$(pi_config_combo_check offline private anthropic)" "offline provider reason"
 contains "not 127.0.0.1" "$(pi_config_combo_check offline private http://127.0.0.1:8090)" "offline loopback reason"
 contains "egress lab needs model_url" "$(pi_config_combo_check lab private openrouter)" "a user profile is named"
 
 eq "" "$(pi_model_context openrouter 131072)" "openrouter has no model context"
+eq "" "$(pi_model_context anthropic 131072 262144)" "a provider has no model context"
 eq "65536 default" "$(pi_model_context http://gateway:8090 "")" "an http model_url defaults to 65536"
 eq "131072 PI_MODEL_CONTEXT" "$(pi_model_context http://gateway:8090 131072 262144)" "PI_MODEL_CONTEXT wins"
 eq "262144 LOCAL_MODEL_CONTEXT" "$(pi_model_context http://gateway:8090 "" 262144)" "LOCAL_MODEL_CONTEXT sizes Pi too"
@@ -89,6 +87,13 @@ json=$(pi_config_json min env offline flag http://gateway:8090 default pi-min:lo
 eq '{"file":"/p/offline.json","tunnel":[],"model_url":"private","github_token":false}' "$(jq -c .egress_profile <<<"$json")" "json egress profile"
 json2=$(pi_config_json full default standard default openrouter default pi-full:local /p/standard.json "a.com,b.com" any true)
 eq '["a.com","b.com"]' "$(jq -c .egress_profile.tunnel <<<"$json2")" "json tunnel list"
+json3=$(pi_config_json full default standard default anthropic machine pi-full:local /p/standard.json "" any true "" "" "" "" \
+  anthropic /p/anthropic.json "api.anthropic.com" ANTHROPIC_API_KEY ANTHROPIC_API_KEY pi-proxy-placeholder)
+eq '{"name":"anthropic","file":"/p/anthropic.json","hosts":["api.anthropic.com"],"key":"ANTHROPIC_API_KEY","key_name":"ANTHROPIC_API_KEY","placeholder":"pi-proxy-placeholder"}' \
+  "$(jq -c .provider <<<"$json3")" "json provider"
+json3=$(pi_config_json full default standard default http://gateway:8090 env pi-full:local /p/standard.json "" any true "" "" 65536 default \
+  openrouter /p/openrouter.json "openrouter.ai,*.openrouter.ai" "" OPENROUTER_API_KEY sk-or-v1-placeholder)
+eq 'null ["openrouter.ai","*.openrouter.ai"]' "$(jq -c -r '"\(.provider.key) \(.provider.hosts | tojson)"' <<<"$json3")" "json provider of a model server: no key"
 eq 1 "$(jq -r .v <<<"$json")" "json v"
 eq "min offline http://gateway:8090 pi-min:local null" \
   "$(jq -r '"\(.image) \(.egress) \(.model_url) \(.tag) \(.config)"' <<<"$json")" "json values, no config file"

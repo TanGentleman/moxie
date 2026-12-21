@@ -75,10 +75,15 @@ if [ "${1:-}" = --stop ]; then
 fi
 : "${FLEET_STATE:?pi-ctr: FLEET_STATE is unset}"
 : "${PI_CTR_HOME:?pi-ctr: PI_CTR_HOME (the real home, where run.sh finds its config) is unset}"
-case ${OPENROUTER_API_KEY:-} in
-  ''|sk-or-v1-placeholder) ;;
-  *) echo "pi-ctr: refusing to run with a real OPENROUTER_API_KEY; the proxy holds it" >&2; exit 2 ;;
-esac
+# fleetd drops the built-in providers' keys; a real one here means it
+# leaked, and the proxy, not the turn, holds keys.
+. "$here/lib/provider.sh"
+for k in $(pi_provider_builtin_keys "$here/providers"); do
+  case ${!k:-} in
+    ''|sk-or-v1-placeholder|"$pi_provider_default_placeholder") ;;
+    *) echo "pi-ctr: refusing to run with a real $k; the proxy holds it" >&2; exit 2 ;;
+  esac
+done
 cap=${PI_CTR_MAX_FILE_BYTES:-10485760}
 case $cap in ''|*[!0-9]*) echo "pi-ctr: PI_CTR_MAX_FILE_BYTES must be a number" >&2; exit 2 ;; esac
 handoff="$FLEET_STATE/.pi-ctr-result"

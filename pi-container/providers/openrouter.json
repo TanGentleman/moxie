@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "about": "OpenRouter: many vendors' models with one key",
+  "hosts": ["openrouter.ai", "*.openrouter.ai"],
+  "key": "OPENROUTER_API_KEY",
+  "header": "Authorization",
+  "prefix": "Bearer ",
+  "placeholder": "sk-or-v1-placeholder",
+  "check": {"path": "/api/v1/key"}
+}

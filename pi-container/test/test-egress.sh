@@ -43,8 +43,8 @@ read_bad '{"v":1,"tunnel":"github.com","model_url":"any","github_token":true}' '
 for h in '*.github.com' 'GitHub.com' 'localhost' '1.2.3' 'a..b' 'github.com:443' 'github.com.' ''; do
   read_bad "{\"v\":1,\"tunnel\":[\"$h\"],\"model_url\":\"any\",\"github_token\":true}" 'lowercase host names' "bad host [$h]"
 done
-read_bad '{"v":1,"tunnel":["openrouter.ai"],"model_url":"any","github_token":true}' 'cannot list openrouter.ai' "openrouter tunnel"
-read_bad '{"v":1,"tunnel":["api.openrouter.ai"],"model_url":"any","github_token":true}' 'cannot list openrouter.ai' "openrouter subdomain tunnel"
+# A provider's hosts are refused at run time, for that provider only (run.sh).
+read_ok '{"v":1,"tunnel":["openrouter.ai"],"model_url":"any","github_token":true}' "openrouter.ai|any|true" "a provider host may be listed"
 read_bad '{"v":1,"tunnel":["a.com","a.com"],"model_url":"any","github_token":true}' 'twice' "duplicate host"
 read_bad '{"v":1,"tunnel":[],"model_url":"local","github_token":true}' 'model_url must be' "bad model_url rule"
 read_bad '{"v":1,"tunnel":[],"model_url":"any","github_token":"yes"}' 'github_token must be' "bad github_token"
@@ -73,8 +73,7 @@ extra_ok "github.com" "github.com,a.com,a.com" "github.com,a.com" "duplicates ke
 for h in 'http://a.com' 'https://a.com/api' 'a.com:443' 'https://a.com:443' '*.a.com' 'A.com' '1.2.3.4' 'localhost'; do
   extra_bad "" "$h" "\"$h\" is not a lowercase host name" "bad extra [$h]"
 done
-extra_bad "" "openrouter.ai" "cannot list openrouter.ai" "openrouter extra"
-extra_bad "" "https://api.openrouter.ai" "cannot list openrouter.ai" "openrouter subdomain extra"
+extra_ok "" "https://api.openrouter.ai" "api.openrouter.ai" "a provider host may be added"
 many=$(for i in $(seq 1 64); do printf 'h%d.com,' "$i"; done)
 extra_ok "" "$many" "${many%,}" "64 hosts allowed"
 extra_bad "$many" "h65.com" "longer than 64" "65 hosts refused"

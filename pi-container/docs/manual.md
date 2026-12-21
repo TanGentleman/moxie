@@ -1,7 +1,7 @@
 # Manual mode
 
-`--manual` opens a shell in the image without Pi, the proxy, or OpenRouter
-configuration. It uses the container's default network with no egress lock and no
+`--manual` opens a shell in the image without Pi, the proxy, or a model
+provider. It uses the container's default network with no egress lock and no
 `pi-proxy`, so it reaches any host and protocol, including your Mac's services
 and Tailscale's resolver at `100.100.100.100`
 ([network boundary](../../README.md#network-boundary)). Use it only with trusted

@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Allowlist proxy: tunnels the egress profile's hosts, MITMs openrouter.ai to add the key, refuses the rest.
+"""Allowlist proxy: tunnels the egress profile's hosts, MITMs the model provider's hosts to add the key, refuses the rest.
 
 run.sh passes the profile (pi-container/egress/*.json, lib/egress.sh):
 PI_PROXY_EGRESS is its name, PI_PROXY_TUNNEL the comma-separated hosts to
 pass through (unset: none), PI_PROXY_MODEL_RULE "any" or "private" (unset:
-private). PI_PROXY_MODEL_HOST/PORT (from run.sh's model_url) send
-openrouter.ai requests over plain HTTP to that model server instead, with a
-placeholder key; with "private" model calls go only there, and it must be a
-private IPv4 address. The OpenRouter key (OPENROUTER_API_KEY in PI_ENV_FILE)
-is read only when there is no model server: with one, none is needed."""
+private). It passes the model provider (pi-container/providers/*.json,
+lib/provider.sh): PI_PROXY_ROUTE is its name, PI_PROXY_ROUTE_HOSTS the hosts
+intercepted ("*." matches one more label), PI_PROXY_KEY_NAME the key's name
+in PI_ENV_FILE, and the request gets "PI_PROXY_AUTH_HEADER:
+PI_PROXY_AUTH_PREFIX KEY" in place of Pi's auth headers. Unset, they are
+OpenRouter's. PI_PROXY_MODEL_HOST/PORT (from run.sh's model_url) send those
+requests over plain HTTP to that model server instead, with the placeholder
+(PI_PROXY_PLACEHOLDER); with "private" model calls go only there, and it
+must be a private IPv4 address. The key is read only when there is no model
+server: with one, none is needed."""
 from __future__ import annotations
 
 import asyncio
@@ -23,8 +28,8 @@ import time
 
 MAX_BODY = 64 * 1024 * 1024
 ENV_FILE = os.environ.get("PI_ENV_FILE", "")
-CERT = os.environ.get("PI_PROXY_CERT", "/private/openrouter.pem")
-KEY = os.environ.get("PI_PROXY_KEY", "/private/openrouter.key")
+CERT = os.environ.get("PI_PROXY_CERT", "/private/route.pem")
+KEY = os.environ.get("PI_PROXY_KEY", "/private/route.key")
 CA = os.environ.get("PI_PROXY_CA", "/certs/ca.pem")
 ADDR = os.environ.get("PI_PROXY_ADDR_FILE", "/private/proxy.addr")
 
@@ -44,6 +49,14 @@ LOCKED_CIDR = os.environ.get("PI_PROXY_LOCKED_CIDR", "172.30.240.0/24")
 EGRESS = os.environ.get("PI_PROXY_EGRESS", "")
 TUNNEL = frozenset(h for h in os.environ.get("PI_PROXY_TUNNEL", "").split(",") if h)
 MODEL_RULE = os.environ.get("PI_PROXY_MODEL_RULE", "private")
+ROUTE = os.environ.get("PI_PROXY_ROUTE", "openrouter")
+ROUTE_HOSTS = tuple(h for h in os.environ.get("PI_PROXY_ROUTE_HOSTS", "openrouter.ai,*.openrouter.ai").split(",") if h)
+KEY_NAME = os.environ.get("PI_PROXY_KEY_NAME", "OPENROUTER_API_KEY")
+AUTH_HEADER = os.environ.get("PI_PROXY_AUTH_HEADER", "Authorization")
+AUTH_PREFIX = os.environ.get("PI_PROXY_AUTH_PREFIX", "Bearer ")
+PLACEHOLDER = os.environ.get("PI_PROXY_PLACEHOLDER", "sk-or-v1-placeholder")
+# Pi's own auth headers, every one replaced by the route's.
+AUTH_HEADERS = {"authorization", "x-api-key", "x-goog-api-key", "api-key"}
 # Offline upstreams: the Mac's container bridge, or another host-only address.
 LOCAL_NETS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")]
 
@@ -63,12 +76,12 @@ def file_mode(path: str) -> int:
 
 
 def check_key(value: str) -> str:
-    if not value or any(c in value for c in "\r\n\x00 "):
-        raise RuntimeError("OPENROUTER_API_KEY is missing or not a single token")
+    if not value or any(c in value for c in "\r\n\x00 ") or value == PLACEHOLDER:
+        raise RuntimeError(f"{KEY_NAME} is missing or not a single token")
     return value
 
 
-def openrouter_key() -> str:
+def route_key() -> str:
     if not ENV_FILE:
         raise RuntimeError("PI_ENV_FILE is not set")
     if file_mode(ENV_FILE) & 0o077:
@@ -80,7 +93,7 @@ def openrouter_key() -> str:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             name, raw = line.split("=", 1)
-            if name.strip() == "OPENROUTER_API_KEY":
+            if name.strip() == KEY_NAME:
                 value = raw.strip()
     return check_key(value)
 
@@ -89,9 +102,25 @@ def allowed_tunnel(host: str) -> bool:
     return host.lower().rstrip(".") in TUNNEL
 
 
-def allowed_openrouter(host: str) -> bool:
+def host_pattern_ok(pattern: str) -> bool:
+    name = pattern[2:] if pattern.startswith("*.") else pattern
+    return (name == name.lower() and "." in name and len(name) <= 253
+            and all(label and len(label) <= 63 and all(c.isalnum() or c == "-" for c in label)
+                    and label[0] != "-" and label[-1] != "-" for label in name.split(".")))
+
+
+def route_host(host: str) -> bool:
+    """Whether pi-proxy intercepts host for the model provider: an exact
+    name, or "*.DOMAIN" with one label in front, as a certificate's wildcard."""
     host = host.lower().rstrip(".")
-    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+    for pattern in ROUTE_HOSTS:
+        if pattern.startswith("*."):
+            label, dot, rest = host.partition(".")
+            if dot and label and rest == pattern[2:]:
+                return True
+        elif host == pattern:
+            return True
+    return False
 
 
 def local_upstream(host: str) -> bool:
@@ -107,11 +136,25 @@ def check_egress() -> None:
         raise RuntimeError("PI_PROXY_MODEL_PORT must be between 1 and 65535")
     if not EGRESS or not all(c.islower() or c.isdigit() or c == "-" for c in EGRESS) or len(EGRESS) > 32:
         raise RuntimeError(f"PI_PROXY_EGRESS must name the egress profile, not {safe(EGRESS, 40)!r}")
+    if not ROUTE or not all(c.islower() or c.isdigit() or c == "-" for c in ROUTE) or len(ROUTE) > 32:
+        raise RuntimeError(f"PI_PROXY_ROUTE must name the model provider, not {safe(ROUTE, 40)!r}")
+    if not ROUTE_HOSTS or len(ROUTE_HOSTS) > 16 or not all(host_pattern_ok(h) for h in ROUTE_HOSTS):
+        raise RuntimeError(f"PI_PROXY_ROUTE_HOSTS must list 1 to 16 lowercase host names, not "
+                           f"{safe(','.join(ROUTE_HOSTS), 80)!r}")
+    if not KEY_NAME or not all(c.isupper() or c.isdigit() or c == "_" for c in KEY_NAME) or KEY_NAME == "GITHUB_TOKEN":
+        raise RuntimeError(f"PI_PROXY_KEY_NAME must be the key's env-file name, not {safe(KEY_NAME, 40)!r}")
+    if not AUTH_HEADER or not all(c.isalnum() or c == "-" for c in AUTH_HEADER) or AUTH_HEADER.lower() in {
+            "host", "content-length", "transfer-encoding", "connection", "proxy-authorization", "proxy-connection", "cookie"}:
+        raise RuntimeError(f"PI_PROXY_AUTH_HEADER must be an HTTP header name, not {safe(AUTH_HEADER, 40)!r}")
+    if len(AUTH_PREFIX) > 32 or not all(32 <= ord(c) < 127 for c in AUTH_PREFIX):
+        raise RuntimeError("PI_PROXY_AUTH_PREFIX must be at most 32 printable characters")
+    if not PLACEHOLDER or not all(c.isalnum() or c in "._-" for c in PLACEHOLDER):
+        raise RuntimeError("PI_PROXY_PLACEHOLDER must be letters, digits, dots, dashes or underscores")
     for host in TUNNEL:
         if host != host.lower() or not all(c.isalnum() or c in ".-" for c in host) or "." not in host:
             raise RuntimeError(f"PI_PROXY_TUNNEL has a bad host {safe(host, 80)!r}")
-        if allowed_openrouter(host):
-            raise RuntimeError("PI_PROXY_TUNNEL cannot list openrouter.ai; it is intercepted to add the key")
+        if route_host(host):
+            raise RuntimeError(f"PI_PROXY_TUNNEL cannot list {safe(host, 80)}; route {ROUTE} intercepts it to add the key")
     if MODEL_RULE == "any":
         return
     if MODEL_RULE != "private":
@@ -230,19 +273,18 @@ def upstream_context() -> ssl.SSLContext | None:
     return _upstream_ctx
 
 
-async def forward_openrouter(host: str, method: str, target: str, headers: list[bytes], body: bytes, writer: asyncio.StreamWriter) -> None:
-    # The real key goes only to openrouter.ai; a model_url server gets the placeholder.
-    key = "sk-or-v1-placeholder" if UPSTREAM_HOST else openrouter_key()
+async def forward_model(host: str, method: str, target: str, headers: list[bytes], body: bytes, writer: asyncio.StreamWriter) -> None:
+    # The real key goes only to the provider's own host; a model_url server gets the placeholder.
+    key = PLACEHOLDER if UPSTREAM_HOST else route_key()
     upstream = UPSTREAM_HOST or host
     if MODEL_RULE != "any" and not local_upstream(upstream):
         raise PermissionError(upstream)
-    pairs = [(n, v) for n, v in header_map(headers) if n.lower() not in {
-        "authorization", "proxy-authorization", "proxy-connection", "connection",
-        "transfer-encoding", "content-length", "host",
-    }]
+    drop = AUTH_HEADERS | {AUTH_HEADER.lower(), "proxy-authorization", "proxy-connection", "connection",
+                           "transfer-encoding", "content-length", "host"}
+    pairs = [(n, v) for n, v in header_map(headers) if n.lower() not in drop]
     host_header = upstream if UPSTREAM_PORT == 443 else f"{upstream}:{UPSTREAM_PORT}"
     pairs.append(("Host", host_header))
-    pairs.append(("Authorization", "Bearer " + key))
+    pairs.append((AUTH_HEADER, AUTH_PREFIX + key))
     pairs.append(("Content-Length", str(len(body))))
     pairs.append(("Connection", "close"))
     request = (method + " " + target + " HTTP/1.1\r\n").encode()
@@ -278,11 +320,11 @@ async def mitm(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host:
             await writer.drain()
             return
         body = await asyncio.wait_for(read_body(reader, head[1:]), 120)
-        log(f"openrouter {safe(method, 20)} {safe(path)}")
+        log(f"{ROUTE} {safe(method, 20)} {safe(host)}{safe(path)}")
         try:
-            await forward_openrouter(host, method, target, head[1:], body, writer)
+            await forward_model(host, method, target, head[1:], body, writer)
         except Exception as exc:
-            log(f"openrouter failed {type(exc).__name__}")
+            log(f"{ROUTE} failed {type(exc).__name__}")
             writer.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             await writer.drain()
         return
@@ -303,7 +345,7 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
                 log(f"allow {safe(host)}")
                 await tunnel(reader, writer, host)
                 return
-            if allowed_openrouter(host):
+            if route_host(host):
                 await mitm(reader, writer, host.lower().rstrip("."))
                 return
             raise PermissionError(host)
@@ -315,6 +357,12 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
         if method == "GET" and target.split("?", 1)[0] == "/egress":
             # run.sh check reads the mode the proxy enforces, not the one it asked for.
             body = EGRESS.encode() + b"\n"
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body))
+            await writer.drain()
+            return
+        if method == "GET" and target.split("?", 1)[0] == "/route":
+            # run.sh check reads the model provider the proxy routes, too.
+            body = ROUTE.encode() + b"\n"
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body))
             await writer.drain()
             return
@@ -352,14 +400,40 @@ def openssl_ok(args: list[str]) -> bool:
         return False
 
 
-def certs_ok() -> bool:
-    if not (os.path.isfile(CERT) and os.path.isfile(KEY) and os.path.isfile(CA)):
-        return False
+def ca_key_path() -> str:
+    return os.path.join(os.path.dirname(CERT), "ca.key")
+
+
+def hosts_file() -> str:
+    """The route hosts the leaf certificate was issued for."""
+    return CERT + ".hosts"
+
+
+def leaf_hosts() -> str:
+    return ",".join(ROUTE_HOSTS) + "\n"
+
+
+def ca_ok() -> bool:
     # Warn before expiry.
-    for path in (CA, CERT):
-        if not openssl_ok(["openssl", "x509", "-checkend", "2592000", "-noout", "-in", path]):
-            return False
-    if not openssl_ok(["openssl", "verify", "-CAfile", CA, CERT]):
+    return (os.path.isfile(CA) and os.path.isfile(ca_key_path())
+            and openssl_ok(["openssl", "x509", "-checkend", "2592000", "-noout", "-in", CA]))
+
+
+def leaf_ok() -> bool:
+    if not (os.path.isfile(CERT) and os.path.isfile(KEY)):
+        return False
+    try:
+        with open(hosts_file(), encoding="utf-8") as fh:
+            if fh.read() != leaf_hosts():
+                return False
+    except OSError:
+        return False
+    return (openssl_ok(["openssl", "x509", "-checkend", "2592000", "-noout", "-in", CERT])
+            and openssl_ok(["openssl", "verify", "-CAfile", CA, CERT]))
+
+
+def certs_ok() -> bool:
+    if not (ca_ok() and leaf_ok()):
         return False
     try:
         server_context()
@@ -369,33 +443,48 @@ def certs_ok() -> bool:
 
 
 def ensure_certs() -> None:
+    """Keep the CA Pi trusts while it is valid; issue a leaf for the route's
+    hosts whenever they change, so a new provider does not replace ca.pem
+    under a running Pi."""
     global _server_ctx
     if certs_ok():
         return
-    log("regenerating TLS certificates")
     _server_ctx = None
-    os.makedirs(os.path.dirname(CERT), exist_ok=True)
+    private = os.path.dirname(CERT)
+    os.makedirs(private, exist_ok=True)
     os.makedirs(os.path.dirname(CA), exist_ok=True)
+    if not ca_ok():
+        log("regenerating the CA")
+        openssl(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-days", "3650", "-nodes",
+             "-keyout", ca_key_path(), "-out", CA, "-subj", "/CN=pi-container proxy"])
+        os.chmod(CA, 0o644)
+        os.chmod(ca_key_path(), 0o600)
+    log(f"issuing a TLS certificate for {','.join(ROUTE_HOSTS)}")
+    csr = os.path.join(private, "route.csr")
+    ext = os.path.join(private, "route.ext")
     openssl(
-        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-days", "3650", "-nodes",
-         "-keyout", os.path.join(os.path.dirname(CERT), "ca.key"), "-out", CA, "-subj", "/CN=pi-container proxy"])
-    csr = os.path.join(os.path.dirname(CERT), "openrouter.csr")
-    ext = os.path.join(os.path.dirname(CERT), "openrouter.ext")
-    openssl(
-        ["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", KEY, "-out", csr, "-subj", "/CN=openrouter.ai"])
+        ["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", KEY, "-out", csr, "-subj", "/CN=" + ROUTE_HOSTS[0]])
     with open(ext, "w", encoding="utf-8") as fh:
-        fh.write("subjectAltName=DNS:openrouter.ai,DNS:*.openrouter.ai,DNS:*.api.openrouter.ai\n"
+        fh.write("subjectAltName=" + ",".join("DNS:" + h for h in ROUTE_HOSTS) + "\n"
                  "basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n")
     openssl(
-        ["openssl", "x509", "-req", "-in", csr, "-CA", CA,
-         "-CAkey", os.path.join(os.path.dirname(CERT), "ca.key"),
-         "-CAserial", os.path.join(os.path.dirname(CERT), "ca.srl"), "-CAcreateserial",
+        ["openssl", "x509", "-req", "-in", csr, "-CA", CA, "-CAkey", ca_key_path(),
+         "-CAserial", os.path.join(private, "ca.srl"), "-CAcreateserial",
          "-out", CERT, "-days", "825", "-sha256", "-extfile", ext])
-    os.chmod(CA, 0o644)
-    for path in (KEY, CERT, os.path.join(os.path.dirname(CERT), "ca.key")):
+    for path in (KEY, CERT):
         os.chmod(path, 0o600)
-    os.remove(csr)
-    os.remove(ext)
+    with open(hosts_file(), "w", encoding="utf-8") as fh:
+        fh.write(leaf_hosts())
+    # The last two: the leaf from before each route had its own, unless
+    # PI_PROXY_CERT/KEY still name them.
+    for path in (csr, ext, os.path.join(private, "openrouter.pem"), os.path.join(private, "openrouter.key")):
+        if path in (CERT, KEY):
+            continue
+        try:
+            os.remove(path)
+        except OSError:
+            pass
     if not certs_ok():
         raise RuntimeError("generated TLS certificates do not verify")
 
@@ -500,7 +589,7 @@ def main() -> None:
     try:
         check_egress()
         if not UPSTREAM_HOST:
-            openrouter_key()
+            route_key()
         ensure_certs()
         server_context()
     except Exception as exc:

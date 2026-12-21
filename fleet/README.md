@@ -51,7 +51,7 @@ pushes nothing, and the session goes back to its last checkpoint.
 | prompt | Create the session without a first turn. |
 | repo (`OWNER/REPO`) | **Scratch: no clone, and anything Pi writes is gone after each turn.** Only the transcript survives. |
 | branch | The repo's default branch. Fixed at spawn; later turns continue `fleet/<sid>`. |
-| model (OpenRouter id) | `defaultModel` in the profile's `settings.json` (`thinkingmachines/inkling-2-small` when `pic` creates it). |
+| model (an id of the node's provider) | `defaultModel` in the profile's `settings.json` (`thinkingmachines/inkling-2-small` when `pic` creates it for `openrouter`; Pi's default for the provider otherwise). |
 
 The UI fills in a title from the prompt and a fresh retry key.
 
@@ -59,11 +59,12 @@ The UI fills in a title from the prompt and a fresh retry key.
 
 - **The turn is the sandbox.** Pi and every command it runs are inside
   pi-container's VM, on `pi-locked`, whose only way out is `pi-proxy`:
-  GitHub and `openrouter.ai` (or the node's local `model_url`, with no key).
-  Pi has the placeholder key; with OpenRouter the proxy adds the
-  real one. `fleetd` never has the real key: `pic serve` refuses to start
-  with it in the environment, `fleetd` drops it for the turn anyway, and
-  `pi-ctr` refuses a real one.
+  GitHub and the node's model provider (`openrouter.ai` by default), or its
+  local `model_url`, with no key. Pi has the provider's placeholder key; the
+  proxy adds the real one. `fleetd` never has a real provider key: `pic
+  serve` refuses to start with one in the environment, `fleetd` drops the
+  built-in providers' keys for the turn anyway, and `pi-ctr` refuses a real
+  one.
 - **The VM gets one writable folder:** the session's state folder
   (transcript and `agent.json`), plus read-only `settings.json` and the
   proxy's CA. Not `~/.pic/fleet`, not other sessions, not your home.

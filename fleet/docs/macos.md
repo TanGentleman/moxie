@@ -14,8 +14,10 @@ without it, zsh passes a trailing `# comment` to the command.
 ## Before you start
 
 - An Apple silicon Mac on macOS 26, with an admin login.
-- An [OpenRouter](https://openrouter.ai) key, unless turns use only a model
-  on this Mac (`PI_MODEL_URL=http://gateway:8090`,
+- An [OpenRouter](https://openrouter.ai) key, or another provider's
+  (`PI_MODEL_URL=anthropic`, `openai` or `google`;
+  [playbook 6](../../docs/playbooks.md#6-another-model-provider)), unless
+  turns use only a model on this Mac (`PI_MODEL_URL=http://gateway:8090`,
   [playbook 4](../../docs/playbooks.md#4-github-with-a-local-model-no-cloud-key)).
 - A GitHub repo for the agents, and a fine-grained token for it (step 4) if
   turns should push; without one they clone a local mirror and push nothing.
@@ -28,7 +30,7 @@ without it, zsh passes a trailing `# comment` to the command.
 | `fleetd` | `$T/fleet/bin/fleetd`, built by `build.sh fleet` |
 | Agent image | `pi-full:local`, built by `build.sh full`; `PI_IMAGE=min` or `zig` picks another |
 | Node config | `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL` (and, with a local model, `PI_MODEL_CONTEXT` or `LOCAL_MODEL_CONTEXT`) in `~/.pic/machine.env` or the shell that runs `pic serve`; `pic config` prints it and where each came from; `fleetd` reads it once at start, and `GET /v1/node` serves it |
-| OpenRouter key, GitHub token | `~/.pic/config/env`, mode 600; only the proxy and the VM read them |
+| Provider key, GitHub token | `~/.pic/config/env`, mode 600; only the proxy and the VM read them |
 | Sessions | `~/.pic/fleet` (fixed); each turn's errors in `~/.pic/fleet/sessions/<sid>/stderr-N.log` |
 | Code | branch `fleet/<sid>` in the repo you picked; without a GitHub token, or on `min`, `~/.pic/fleet/sessions/<sid>/state/repo.bundle` |
 
@@ -91,12 +93,12 @@ open -e ~/.pic/config/env      # fill in the values, save; with a local model_ur
 pic check you/your-repo
 ```
 
-Check: `pic check` passes. It shows Pi has the placeholder key, OpenRouter
-(or, with a local `model_url`, the model server) and GitHub answer, and
+Check: `pic check` passes. It shows Pi has the placeholder key, the
+provider (or, with a local `model_url`, the model server) and GitHub answer, and
 `example.com` and direct connections are blocked.
 
-Don't `export OPENROUTER_API_KEY` in your shell; `pic serve` refuses to
-start if it is set.
+Don't `export OPENROUTER_API_KEY` (or any provider's key) in your shell;
+`pic serve` refuses to start if one is set.
 
 ## 5. Tailscale
 
@@ -215,7 +217,7 @@ env file's token. Each line is a blocker:
 Then check by hand that fleetd listens on loopback only
 (`lsof -nP -iTCP -sTCP:LISTEN | grep fleetd` shows `127.0.0.1`), that
 `pic serve` was restarted after `./build.sh fleet` on this commit, and that
-`pic proxy` showed only OpenRouter and GitHub during the turns, with no `deny`.
+`pic proxy` showed only the provider and GitHub during the turns, with no `deny`.
 
 **By hand.**
 
@@ -229,6 +231,21 @@ Then check by hand that fleetd listens on loopback only
       `fleet/$sid`.
 - [ ] Ctrl-C `pic serve`: `tailscale serve status` shows nothing and
       `container ls` has no `fleet-` container.
+
+**Another provider.** `ANTHROPIC_API_KEY` in `~/.pic/config/env`, and
+`pic serve` stopped:
+
+```sh
+export PI_MODEL_URL=anthropic
+pic serve --check                # ok ANTHROPIC_API_KEY is in ...; fleetd will hold no provider key
+```
+
+- [ ] `ANTHROPIC_API_KEY=x pic serve --check` fails naming `ANTHROPIC_API_KEY`.
+- [ ] Start `pic serve`. `curl -sS "$URL/v1/node" | jq -c .config` prints
+      `{"image":"full","egress":"standard","model_url":"anthropic"}`.
+- [ ] Spawn a scratch session with `Say hi`: it answers, and `pic proxy`
+      shows `anthropic POST api.anthropic.com/...` and no `openrouter` line.
+- [ ] Stop `pic serve`, then `unset PI_MODEL_URL`.
 
 **Offline, min image.** A local model server on this Mac at gateway port
 8090 (OpenAI-compatible `/v1` and `/health`), `./build.sh min` done, and

@@ -5,7 +5,7 @@ set -uo pipefail
 
 here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib.sh"
-unset PI_INSTANCE PI_CLONE PI_CONFIG_DIR PI_ENV_FILE PI_IMAGE PI_EGRESS PI_MODEL_URL OPENROUTER_API_KEY FLEETD FLEET_PORT
+unset PI_INSTANCE PI_CLONE PI_CONFIG_DIR PI_ENV_FILE PI_IMAGE PI_EGRESS PI_MODEL_URL OPENROUTER_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY FLEETD FLEET_PORT
 
 tmp=$(mktemp -d)
 bg=""
@@ -157,7 +157,20 @@ eq 2 "$(st)" "run.sh refuses a group-writable machine.env before serve"
 contains 'run.sh: $HOME/.pic/machine.env is mode 664, so group or others can change where Pi sends prompts; run: chmod go-w $HOME/.pic/machine.env' "$(out)" "the machine.env refusal gives the fix"
 rm "$home/.pic/machine.env"
 reset; extra="OPENROUTER_API_KEY=sk-or-v1-real"; serve --check; extra=""
-refuses "real key in the shell" "OPENROUTER_API_KEY is set in this shell"
+refuses "real key in the shell" "OPENROUTER_API_KEY set in this shell; unset it"
+reset; extra="ANTHROPIC_API_KEY=sk-ant-real GEMINI_API_KEY=g"; serve --check; extra=""
+refuses "any provider key in the shell" "ANTHROPIC_API_KEY GEMINI_API_KEY set in this shell; unset it"
+reset; extra="ANTHROPIC_API_KEY=pi-proxy-placeholder"; serve --check; extra=""
+contains "ok    fleetd will hold no provider key" "$(out)" "a placeholder in the shell is no key"
+# A provider node needs that provider's key, and names it.
+reset; printf '# pic machine v1\nPI_MODEL_URL=anthropic\n' > "$home/.pic/machine.env"
+chmod 644 "$home/.pic/machine.env"; serve --check
+refuses "no key for anthropic" "set ANTHROPIC_API_KEY in \$HOME/.pic/config/env"
+printf 'ANTHROPIC_API_KEY=sk-ant-real\n' >> "$cfg/env"; serve --check
+eq 0 "$(st)" "an anthropic node with its key: $(out)"
+contains "ok    ANTHROPIC_API_KEY is in \$HOME/.pic/config/env, for the proxy" "$(out)" "the node's key is named"
+contains "config: image full, egress standard, model_url anthropic" "$(out)" "the provider comes from machine.env"
+rm "$home/.pic/machine.env"
 reset; extra="FLEETD=$tmp/missing"; serve --check; extra=""
 refuses "no fleetd" "build.sh fleet"
 reset; image zig,zigpeek,enforcer,netlock,pi 0000; serve --check
@@ -183,7 +196,7 @@ rc 2 "serve with --egress" env HOME="$home" bash "$root/run.sh" --egress offline
 # in the foreground, and TERM stops both.
 reset
 rm -f "$tmp/fleetd.out"
-extra="OPENROUTER_API_KEY=sk-or-v1-placeholder"
+extra="OPENROUTER_API_KEY=sk-or-v1-placeholder ANTHROPIC_API_KEY=pi-proxy-placeholder"
 # exec, so $bg is serve.sh itself and TERM reaches its trap.
 (exec env HOME="$home" PATH="$bin:$PATH" TS_STATUS="$tmp/status.json" TS_CALLS="$tmp/calls" \
   CONTAINER_CLI="$here/fake-container.sh" FAKE_CONTAINER_WORLD="$world" FLEETD="$bin/fleetd" \
@@ -205,6 +218,7 @@ ARG -extra
 ARG flag" "$got" "fleetd flags from Tailscale"
 contains "FLEET_PI_CTR_BIN=$root/pi-ctr" "$got" "fleetd finds pi-ctr"
 not_contains "OPENROUTER_API_KEY" "$got" "fleetd holds no OpenRouter key"
+not_contains "ANTHROPIC_API_KEY" "$got" "fleetd holds no provider key variable"
 not_contains "github_pat_test" "$got" "fleetd holds no GitHub token"
 contains "tailscale serve --https=443 http://127.0.0.1:$port" "$(cat "$tmp/calls")" "foreground serve"
 kill -TERM "$bg"

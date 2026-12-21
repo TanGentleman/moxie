@@ -77,13 +77,16 @@ explicitly that `run.sh check` and the E2E checklist were not run.
   behind the real `proxy.py` and fails on any traffic but model calls. Live
   check, never in CI:
   `FLEET_LIVE=1 OPENROUTER_API_KEY=... go test -run TestLive ./agent`.
+  fleetd drops every built-in provider's key from turns' environment, and
+  `pi-ctr` refuses a real one.
 - `fleet/core` stays pure (no I/O, clock, or randomness) and dependency-free;
   any protocol change lands there with a simulation or rules test.
-- In normal Pi mode, `pi-proxy` is the only route out. It tunnels GitHub and
-  MITMs OpenRouter to add the key; everything else is refused.
+- In normal Pi mode, `pi-proxy` is the only route out. It tunnels the egress
+  profile's hosts and MITMs the run's model provider (`providers/*.json`,
+  `lib/provider.sh`; one per run) to add its key; everything else is refused.
 - `--manual` uses the container's default network and is not sandboxed by
   `pi-locked`. Do not describe it as if it were.
-- `--allow-egress` runs Pi on the default network and passes the real OpenRouter
+- `--allow-egress` runs Pi on the default network and passes the provider's real
   key in `private/egress.env`. It is opt-in and unsandboxed; keep it documented
   that way, and never fold it into normal mode.
 - The image is aarch64-only. Either add tested multi-arch handling or keep the
@@ -117,13 +120,16 @@ explicitly that `run.sh check` and the E2E checklist were not run.
 
 - The host env file holds only secrets and is optional when the run needs no
   key; when it exists it stays mode 600 or 400. Filter it into `private/proxy.env`
-  (OpenRouter key only; empty with an http `model_url`) and `pi.env` (GitHub
-  token, only for packs with `gh`, and commit identity).
+  (the run's provider's key only; empty with an http `model_url`) and `pi.env`
+  (GitHub token, only for packs with `gh`, and commit identity).
   `private/egress.env` is the `--allow-egress` exception: key plus `pi.env`.
   Outside egress mode, the real key never enters the agent environment, argv,
   or logs.
-- In normal Pi mode, Pi gets `sk-or-v1-placeholder`; the proxy adds the real
-  key. `--allow-egress` is the documented exception.
+- In normal Pi mode, Pi gets the provider's placeholder in the key's variable
+  (`sk-or-v1-placeholder` for OpenRouter) and no other provider's; the proxy
+  replaces Pi's auth headers with the real key. `--allow-egress` is the
+  documented exception. A provider key is never `GITHUB_TOKEN`, and a tunnel
+  host is never one the provider intercepts.
 - `settings.json` is mounted read-only so Pi cannot persist settings or installs.
 - The mount guard fails closed: refuse `/`, `$HOME`, ancestors of `$HOME`,
   secrets directories, and anything overlapping config, env, or settings paths.
@@ -193,7 +199,8 @@ Move these together:
   shell options or call `exit`; return a status and let the caller decide.
 - Keep parsing in `lib/inspect.sh`, naming in `names.sh`, validation in
   `lib/validate.sh`, run-setting precedence and the `overrides.env` and
-  `machine.env` reader (`pi_kv_read`) in `lib/config.sh`, the pack catalog in `images.sh`, path/security logic in
+  `machine.env` reader (`pi_kv_read`) in `lib/config.sh`, egress profiles in
+  `lib/egress.sh`, model providers in `lib/provider.sh`, the pack catalog in `images.sh`, path/security logic in
   `lib/paths.sh`, and the v7 move in `migrate.sh`. Host paths derive from
   `PIC_HOME` in `names.sh`; don't add another root.
 - Zig targets the pinned version and uses the standard library only. Keep
@@ -209,7 +216,9 @@ Move these together:
   Image, egress and model_url come from the `--image`/`--egress`/
   `--model-url` flags, then `PI_IMAGE`/`PI_EGRESS`/`PI_MODEL_URL` in the
   shell, then `$PIC_HOME/machine.env`, then the defaults (`full`, `standard`,
-  `openrouter`). `machine.env` is the only config file; it takes a fixed list
+  `openrouter`). model_url names a provider (`providers/NAME.json`, or
+  `$PI_CONFIG_DIR/providers/NAME.json`, NAME being Pi's provider id) or an
+  http model server. `machine.env` is the only config file; it takes a fixed list
   of names and never a secret. Secrets stay in the env file.
   Update it with the code and `--help` text.
 - Update docs in the same commit as behavior changes and delete stale text

@@ -11,6 +11,7 @@ here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib/validate.sh"
 . "$here/lib/config.sh"
 . "$here/lib/egress.sh"
+. "$here/lib/provider.sh"
 . "$here/lib/lock.sh"
 . "$here/lib/netlock.sh"
 pi_overrides_load "$(pi_pic_home)/overrides.env" || { echo "run.sh: $pi_overrides_error" >&2; exit 2; }
@@ -26,7 +27,6 @@ ca_file="$cfg/certs/ca.pem"
 proxy_env="$cfg/private/proxy.env"
 egress_env="$cfg/private/egress.env"
 port="${PI_PROXY_PORT:-8888}"
-placeholder="sk-or-v1-placeholder"
 cli="${CONTAINER_CLI:-container}"
 proxy_name="${PI_PROXY_NAME:-$(pi_proxy_name "$cfg")}"
 network_name="${PI_NETWORK_NAME:-$(pi_network_name "$cfg")}"
@@ -68,7 +68,10 @@ Run options:
   --instance NAME     separate sessions and agent state (default: $PI_INSTANCE or default)
   --image PACK        min, full or zig; tools or editor with --manual
   --egress PROFILE    standard (GitHub and the model route) or offline (model route only)
-  --model-url URL     openrouter (OPENROUTER_API_KEY), or http://HOST:PORT (no key); HOST may be gateway (this Mac)
+  --model-url URL     a provider: openrouter (OPENROUTER_API_KEY), anthropic
+                      (ANTHROPIC_API_KEY), openai (OPENAI_API_KEY), google
+                      (GEMINI_API_KEY), or NAME for $PI_CONFIG_DIR/providers/NAME.json;
+                      or http://HOST:PORT (no key); HOST may be gateway (this Mac)
   --clone O/R         default: $PI_CLONE. When Pi cannot push (no GitHub token,
                       or a pack without gh), from $PI_CONFIG_DIR/mirrors/O/R.git
                       if it exists, else GitHub (public repos only); see config
@@ -95,6 +98,8 @@ writable by group or others (docs/configuration.md):
   PI_IMAGE=min
   PI_EGRESS=offline
   PI_MODEL_URL=http://gateway:8090
+A provider's key goes in the env file, never in machine.env; pi-proxy adds it
+and Pi holds a placeholder.
 EOF
 }
 
@@ -186,8 +191,9 @@ if [ -n "$flag_egress" ] && ! pi_egress_valid "$flag_egress"; then
   echo "run.sh: --egress must be a profile name: standard, offline, or NAME for $cfg/egress/NAME.json" >&2
   exit 2
 fi
+model_url_forms="a provider ($pi_provider_builtin_names, or NAME for $cfg/providers/NAME.json) or http://HOST:PORT"
 if [ -n "$flag_model_url" ] && ! pi_model_url_split "$flag_model_url" >/dev/null; then
-  echo "run.sh: --model-url must be openrouter or http://HOST:PORT" >&2
+  echo "run.sh: --model-url must be $model_url_forms" >&2
   exit 2
 fi
 command -v jq >/dev/null 2>&1 || { echo "run.sh: jq not found; macOS 26 ships /usr/bin/jq, so check PATH (Linux: apt-get install jq)" >&2; exit 1; }
@@ -207,7 +213,7 @@ if [ -n "${PI_EGRESS:-}" ] && ! pi_egress_valid "$PI_EGRESS"; then
   echo "run.sh: PI_EGRESS$(from_machine PI_EGRESS) must be a profile name: standard, offline, or NAME for $cfg/egress/NAME.json" >&2; exit 2
 fi
 if [ -n "${PI_MODEL_URL:-}" ] && ! pi_model_url_split "$PI_MODEL_URL" >/dev/null; then
-  echo "run.sh: PI_MODEL_URL$(from_machine PI_MODEL_URL) must be openrouter or http://HOST:PORT" >&2; exit 2
+  echo "run.sh: PI_MODEL_URL$(from_machine PI_MODEL_URL) must be $model_url_forms" >&2; exit 2
 fi
 for ctx_var in PI_MODEL_CONTEXT LOCAL_MODEL_CONTEXT; do
   if [ -n "${!ctx_var:-}" ] && ! pi_model_context_valid "${!ctx_var}"; then
@@ -217,7 +223,22 @@ done
 read -r pack pack_source <<<"$(pi_config_pick "$flag_image" "${PI_IMAGE:-}" "$pi_config_default_image" "$(pi_machine_source PI_IMAGE)")"
 read -r egress_mode egress_source <<<"$(pi_config_pick "$flag_egress" "${PI_EGRESS:-}" "$pi_config_default_egress" "$(pi_machine_source PI_EGRESS)")"
 read -r model_url model_url_source <<<"$(pi_config_pick "$flag_model_url" "${PI_MODEL_URL:-}" "$pi_config_default_model_url" "$(pi_machine_source PI_MODEL_URL)")"
-model_key=$(pi_model_key_name "$model_url")
+# The provider whose calls pi-proxy routes: model_url names it, and an http
+# model server takes Pi's openrouter calls. Its key (model_key) is needed
+# only for a provider; Pi holds the placeholder in its name either way.
+provider=$model_url
+pi_model_url_is_http "$model_url" && provider=openrouter
+if ! provider_file=$(pi_provider_file "$provider" "$here/providers" "$cfg/providers"); then
+  echo "run.sh: model_url \"$model_url\" is neither a built-in provider ($pi_provider_builtin_names), $cfg/providers/$model_url.json, nor http://HOST:PORT" >&2
+  exit 2
+fi
+if ! provider_raw=$(pi_provider_read "$provider_file"); then
+  echo "run.sh: $provider_file $provider_raw" >&2
+  exit 2
+fi
+IFS=$'\037' read -r provider_hosts provider_key provider_header provider_prefix model_placeholder provider_check provider_check_headers <<<"$provider_raw"
+model_key=$provider_key
+! pi_model_url_is_http "$model_url" || model_key=""
 model_context="" model_context_source=""
 read -r model_context model_context_source <<<"$(pi_model_context "$model_url" "${PI_MODEL_CONTEXT:-}" "${LOCAL_MODEL_CONTEXT:-}")" || true
 case $model_context_source in
@@ -251,6 +272,12 @@ if ! why=$(pi_config_combo_check "$egress_mode" "$egress_model_rule" "$model_url
   echo "run.sh: $why" >&2
   exit 2
 fi
+# pi-proxy cannot both tunnel a host and intercept it to add the key.
+overlap=$(pi_provider_overlap "$provider_hosts" "$egress_tunnel")
+if [ -n "$overlap" ]; then
+  echo "run.sh: egress $egress_mode${extra_source:+ with PI_EXTRA_TUNNEL} tunnels $overlap, which provider $provider intercepts to add its key; remove it from the tunnel" >&2
+  exit 2
+fi
 gh_token_set=""
 [ -z "$(pi_env_value "$env_file" GITHUB_TOKEN)" ] || gh_token_set=1
 pack_caps=$(pi_pack_caps "$pack" || true)
@@ -268,9 +295,10 @@ config_summary() {
   printf '  profile  %s\n' "$egress_file"
   printf '  tunnel   %s\n' "${egress_tunnel:-none}"
   if [ -n "$extra_tunnel" ]; then printf '  extra    %s (PI_EXTRA_TUNNEL, %s)\n' "$extra_tunnel" "$extra_source"; fi
+  printf '  provider %s, %s\n' "$provider" "$provider_file"
   if [ "$egress_model_rule" = private ]; then printf '  models   model_url only, on gateway or a private IPv4 address\n'
-  elif [ "$model_url" = openrouter ]; then printf '  models   openrouter.ai with OPENROUTER_API_KEY from the env file\n'
-  else printf '  models   model_url only; no cloud key\n'; fi
+  elif [ -n "$model_key" ]; then printf '  models   %s with %s from the env file; Pi holds a placeholder\n' "$(printf '%s' "$provider_hosts" | sed 's/,/, /g')" "$model_key"
+  else printf '  models   model_url only (Pi'"'"'s openrouter calls); no cloud key\n'; fi
   if [ -n "$model_context" ]; then
     printf '  context  %s tokens, Pi compacts below it (%s); the model server must take as many\n' "$model_context" "$model_context_source"
   fi
@@ -301,7 +329,8 @@ case "${1:-}" in
       --json) [ $# -eq 2 ] || { echo "run.sh: config takes only --json" >&2; exit 2; }
           pi_config_json "$pack" "$pack_source" "$egress_mode" "$egress_source" \
             "$model_url" "$model_url_source" "$image" "$egress_file" "$egress_tunnel" "$egress_model_rule" "$egress_token" \
-            "$extra_tunnel" "$extra_source" "$model_context" "$model_context_source" ;;
+            "$extra_tunnel" "$extra_source" "$model_context" "$model_context_source" \
+            "$provider" "$provider_file" "$provider_hosts" "$model_key" "$provider_key" "$model_placeholder" ;;
       *) echo "run.sh: config takes only --json" >&2; exit 2 ;;
     esac
     exit 0
@@ -429,8 +458,8 @@ case ${1:-} in
     fi
     ;;
 esac
-if [ "$egress" = 1 ] && [ "$model_url" != openrouter ]; then
-  echo "run.sh: --allow-egress calls openrouter.ai directly; model_url $model_url needs pi-proxy (pass --model-url openrouter)" >&2
+if [ "$egress" = 1 ] && pi_model_url_is_http "$model_url"; then
+  echo "run.sh: --allow-egress calls a provider directly; model_url $model_url needs pi-proxy (pass --model-url with a provider, such as openrouter)" >&2
   exit 2
 fi
 
@@ -565,7 +594,7 @@ require_env_file() {
 # file that exists must still be private.
 require_env() {
   local hint=""
-  # --allow-egress has only the openrouter route.
+  # --allow-egress has no model server route.
   [ "$egress" = 1 ] || hint=", or send model calls to a model server on this Mac with --model-url http://gateway:8090 (or PI_MODEL_URL)"
   if [ ! -e "$env_file" ] && [ ! -L "$env_file" ]; then
     [ -n "$model_key" ] || return 0
@@ -578,7 +607,7 @@ require_env() {
     echo "run.sh: set $model_key in $env_file$hint" >&2
     exit 1
   fi
-  if grep -q "^$model_key=$placeholder[[:space:]]*\$" "$env_file"; then
+  if grep -q "^$model_key=$model_placeholder[[:space:]]*\$" "$env_file"; then
     echo "run.sh: $model_key is still the placeholder" >&2
     exit 1
   fi
@@ -592,7 +621,7 @@ write_model_key() { # file
     echo "run.sh: $model_key is empty" >&2
     exit 1
   fi
-  if grep -q "^$model_key=$placeholder[[:space:]]*\$" "$1"; then
+  if grep -q "^$model_key=$model_placeholder[[:space:]]*\$" "$1"; then
     rm -f "$1"
     echo "run.sh: $model_key is still the placeholder" >&2
     exit 1
@@ -769,6 +798,8 @@ announce_run() { # capabilities [route]
 # Pi reads this file directly; edits on the Mac apply on the next launch.
 # The file is mounted read-only, so Pi cannot change settings, packages, or
 # resource paths. Seed lastChangelogVersion so Pi does not try to write it.
+# A new file starts on this run's provider; openrouter also gets a default
+# model, any other provider Pi's own default for it.
 ensure_settings() {
   local pi_version
   mkdir -p "$(dirname "$settings_file")"
@@ -780,14 +811,9 @@ ensure_settings() {
   [ -n "$pi_version" ] || { echo "run.sh: cannot determine the Pi version for $settings_file" >&2; exit 1; }
   (
     umask 077
-    cat > "$settings_file" <<EOF
-{
-  "\$schema": "https://pi.dev/schemas/settings.schema.json",
-  "lastChangelogVersion": "$pi_version",
-  "defaultProvider": "openrouter",
-  "defaultModel": "thinkingmachines/inkling-2-small"
-}
-EOF
+    jq -n --arg v "$pi_version" --arg p "$provider" '{"$schema": "https://pi.dev/schemas/settings.schema.json",
+      lastChangelogVersion: $v, defaultProvider: $p}
+      + (if $p == "openrouter" then {defaultModel: "thinkingmachines/inkling-2-small"} else {} end)' > "$settings_file"
   )
 }
 
@@ -899,12 +925,16 @@ add_zig_cache_args() { # project path
     -e "ZIG_LOCAL_CACHE_DIR=/root/.cache/zig-local/$key")
 }
 
-# pi-proxy's egress profile and model route from model_url. gateway is the
-# default network's gateway: the Mac side of the container bridge.
+# pi-proxy's egress profile and model route: the provider's hosts, which it
+# intercepts, and how it adds the key; with an http model_url, the model
+# server those calls go to instead, with no key. gateway is the default
+# network's gateway: the Mac side of the container bridge.
 set_model_upstream() {
   local hostport host port gw
-  upstream_env=(-e "PI_PROXY_EGRESS=$egress_mode" -e "PI_PROXY_TUNNEL=$egress_tunnel" -e "PI_PROXY_MODEL_RULE=$egress_model_rule")
-  if [ "$model_url" != openrouter ]; then
+  upstream_env=(-e "PI_PROXY_EGRESS=$egress_mode" -e "PI_PROXY_TUNNEL=$egress_tunnel" -e "PI_PROXY_MODEL_RULE=$egress_model_rule"
+    -e "PI_PROXY_ROUTE=$provider" -e "PI_PROXY_ROUTE_HOSTS=$provider_hosts" -e "PI_PROXY_KEY_NAME=$provider_key"
+    -e "PI_PROXY_AUTH_HEADER=$provider_header" -e "PI_PROXY_AUTH_PREFIX=$provider_prefix" -e "PI_PROXY_PLACEHOLDER=$model_placeholder")
+  if pi_model_url_is_http "$model_url"; then
     hostport=$(pi_model_url_split "$model_url")
     host=${hostport% *}
     port=${hostport#* }
@@ -1160,9 +1190,9 @@ args=(run --rm -i --init --network "$run_network"
   -e PI_CODING_AGENT_DIR=/root/.pi/agent)
 if [ "$egress" = 1 ]; then
   args+=(--env-file "$egress_env")
-  echo "run.sh: egress mode: default network; the container gets the real OpenRouter key" >&2
+  echo "run.sh: egress mode: default network; the container gets the real $model_key" >&2
 else
-  args+=(-e "OPENROUTER_API_KEY=${placeholder}"
+  args+=(-e "$provider_key=$model_placeholder"
     -e "HTTP_PROXY=${proxy_url}" -e "HTTPS_PROXY=${proxy_url}"
     -e "http_proxy=${proxy_url}" -e "https_proxy=${proxy_url}"
     -e NO_PROXY=localhost,127.0.0.1,::1 -e no_proxy=localhost,127.0.0.1,::1
@@ -1211,15 +1241,16 @@ if [ "$1" = check ]; then
   read -r -d '' script <<'EOF' || true
 s=0
 mode=${2:-standard} token=${3:-true} tunnel=${4:-} rule=${5:-any} url=${6:-openrouter} gets=${7:-1} ctx=${8:-}
+prov=${9:-openrouter} keyname=${10:-OPENROUTER_API_KEY} ph=${11:-sk-or-v1-placeholder} chost=${12:-} cpath=${13:-} chead=${14:-}
 echo "== egress"
 echo "profile $mode: tunnel ${tunnel:-none}, model_url $rule, token $token"
 # Ask pi-proxy itself, so check reports the profile it enforces.
 have=$(curl -fsS -m 5 --noproxy '*' "${HTTPS_PROXY%/}/egress" 2>/dev/null || true)
 if [ "$have" = "$mode" ]; then echo "pi-proxy enforces $mode"
 else echo "FAIL: pi-proxy reports egress '${have:-nothing}', not $mode. See: run.sh proxy"; s=1; fi
-echo "== OpenRouter key"
-if [ "$OPENROUTER_API_KEY" = "sk-or-v1-placeholder" ]; then echo "Pi has the placeholder"
-else echo "FAIL: the real OpenRouter key is in the Pi container"; s=1; fi
+echo "== model key"
+if [ "$(printenv "$keyname" || true)" = "$ph" ]; then echo "Pi has the placeholder in $keyname"
+else echo "FAIL: $keyname in the Pi container is not the placeholder; pi-proxy holds the real key"; s=1; fi
 echo "== settings"
 if [ -f /root/.pi/agent/settings.json ]; then
   want=$(sed -n 's/.*"lastChangelogVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /root/.pi/agent/settings.json | head -n 1)
@@ -1231,18 +1262,46 @@ if [ -f /root/.pi/agent/settings.json ]; then
   else
     echo "settings lastChangelogVersion is current"
   fi
+  # Pi holds only this provider's key, so it starts on another provider's
+  # default model only if it can; else it takes its default for this one.
+  dp=$(jq -r '.defaultProvider // "openrouter"' /root/.pi/agent/settings.json 2>/dev/null || true)
+  if [ "$dp" != "$prov" ]; then
+    echo "WARN: settings.json sets defaultProvider ${dp:-?}, but Pi holds only $prov's key, so it starts on Pi's default $prov model; set defaultProvider $prov (and defaultModel) in the host settings file, or pass --model"
+  fi
 else
   echo "WARN: settings.json is not mounted"
 fi
-if [ "$url" = openrouter ]; then echo "== OpenRouter"
-else echo "== OpenRouter (pi-proxy sends it to model_url $url)"; fi
-if r=$(curl -fsS -m 20 --cacert /etc/pi-proxy-ca/ca.pem https://openrouter.ai/api/v1/key); then
-  printf '%s\n' "$r" | jq '.data | {label: .label, limit: .limit, remaining: .limit_remaining, usage: .usage}' || s=1
-  limit=$(printf '%s\n' "$r" | jq -r '.data.limit // "null"' 2>/dev/null || echo null)
-  if [ "$limit" = null ] && [ "$url" = openrouter ]; then echo "WARN: the OpenRouter key has no credit limit"; fi
+echo "== provider $prov"
+[ "$url" = "$prov" ] || echo "pi-proxy sends Pi's $prov calls to model_url $url"
+have=$(curl -fsS -m 5 --noproxy '*' "${HTTPS_PROXY%/}/route" 2>/dev/null || true)
+if [ "$have" = "$prov" ]; then echo "pi-proxy routes $prov"
+else echo "FAIL: pi-proxy reports route '${have:-nothing}', not $prov. See: run.sh proxy"; s=1; fi
+if command -v pi >/dev/null 2>&1; then
+  if PI_OFFLINE=1 pi --list-models "$prov" 2>/dev/null | awk -v p="$prov" 'NR > 1 && $1 == p { found = 1 } END { exit !found }'; then
+    echo "Pi has $prov models"
+  else echo "FAIL: Pi lists no $prov models; a provider file's name must be Pi's provider id (pi --list-models)"; s=1; fi
+fi
+if [ "$prov" = openrouter ]; then
+  if r=$(curl -fsS -m 20 --cacert /etc/pi-proxy-ca/ca.pem https://openrouter.ai/api/v1/key); then
+    printf '%s\n' "$r" | jq '.data | {label: .label, limit: .limit, remaining: .limit_remaining, usage: .usage}' || s=1
+    limit=$(printf '%s\n' "$r" | jq -r '.data.limit // "null"' 2>/dev/null || echo null)
+    if [ "$limit" = null ] && [ "$url" = openrouter ]; then echo "WARN: the OpenRouter key has no credit limit"; fi
+  else
+    echo "FAIL: OpenRouter. See: run.sh proxy"
+    s=1
+  fi
+elif [ -z "$chost" ] || [ -z "$cpath" ]; then
+  echo "WARN: the provider file names no check; ask Pi something to test the key"
 else
-  echo "FAIL: OpenRouter. See: run.sh proxy"
-  s=1
+  hargs=()
+  IFS=$'\036' read -r -a hs <<<"$chead"
+  for h in ${hs[@]+"${hs[@]}"}; do [ -z "$h" ] || hargs+=(-H "$h"); done
+  code=$(curl -sS -m 20 --cacert /etc/pi-proxy-ca/ca.pem -o /dev/null -w '%{http_code}' ${hargs[@]+"${hargs[@]}"} "https://$chost$cpath" 2>/dev/null || true)
+  case $code in
+    2??) echo "$chost answers $cpath (HTTP $code) with the key pi-proxy adds" ;;
+    401|403) echo "FAIL: $chost refused the key pi-proxy adds (HTTP $code); check $keyname in the env file"; s=1 ;;
+    *) echo "FAIL: $chost answered $cpath with HTTP ${code:-nothing}. See: run.sh proxy"; s=1 ;;
+  esac
 fi
 if [ -n "$ctx" ]; then
   # Pi compacts below PI_MODEL_CONTEXT; a server that takes fewer tokens
@@ -1351,7 +1410,10 @@ EOF
   script="$script"$'\n'"$(enforcer_check_script)"
   # The lock's own checks (capabilities, DNS) end the script with exit $s.
   script="$script"$'\n'"$(pi_lock_check_script)"
-  set -- bash -c "$script" check "$check_repo" "$egress_mode" "$egress_token" "$egress_tunnel" "$egress_model_rule" "$model_url" "$pi_gets_token" "$model_context"
+  # The first exact host the provider names is the one check asks.
+  check_host=$(printf '%s\n' "$provider_hosts" | tr ',' '\n' | grep -v '^\*' | head -n 1 || true)
+  set -- bash -c "$script" check "$check_repo" "$egress_mode" "$egress_token" "$egress_tunnel" "$egress_model_rule" "$model_url" "$pi_gets_token" "$model_context" \
+    "$provider" "$provider_key" "$model_placeholder" "$check_host" "$provider_check" "$provider_check_headers"
   args+=(-w /tmp)
 elif [ -n "$fleet_state" ]; then
   args+=(-v "$fleet_state:$fleet_state" -e "FLEET_STATE=$fleet_state" -w /work)

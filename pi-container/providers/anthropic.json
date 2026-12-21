@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "about": "Anthropic's API (Claude models)",
+  "hosts": ["api.anthropic.com"],
+  "key": "ANTHROPIC_API_KEY",
+  "header": "x-api-key",
+  "prefix": "",
+  "check": {"path": "/v1/models", "headers": {"anthropic-version": "2023-06-01"}}
+}

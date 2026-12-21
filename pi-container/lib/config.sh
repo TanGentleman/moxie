@@ -1,8 +1,9 @@
 # The three settings that decide what a run is: the image pack, the egress
-# profile, and where model calls go. Each comes from a flag, then an env var
-# (PI_IMAGE, PI_EGRESS, PI_MODEL_URL), then machine.env, then the default. Sourced, never
-# executed; needs jq, lib/validate.sh and lib/egress.sh. Secrets stay in the
-# env file.
+# profile, and where model calls go (model_url: a provider from
+# lib/provider.sh, or an http model server). Each comes from a flag, then an
+# env var (PI_IMAGE, PI_EGRESS, PI_MODEL_URL), then machine.env, then the
+# default. Sourced, never executed; needs jq, lib/validate.sh and
+# lib/egress.sh. Secrets stay in the env file.
 
 pi_config_default_image=full
 pi_config_default_egress=standard
@@ -16,18 +17,8 @@ pi_config_pick() { # flag-value, env-value, default, [env-value source: env]
   fi
 }
 
-# The env-file key a model_url's calls need, or nothing. openrouter needs
-# OPENROUTER_API_KEY (pi-proxy adds it); an http model_url is a model server
-# that gets a placeholder, so it needs no key. A new cloud route names its key
-# here.
-pi_model_key_name() { # model_url
-  case $1 in
-    openrouter) printf 'OPENROUTER_API_KEY\n' ;;
-  esac
-}
-
 # The context window Pi is told for the model behind an http model_url, in
-# tokens; empty for openrouter. Pi's catalog has the cloud model's window (1M
+# tokens; empty for a provider. Pi's catalog has the cloud model's window (1M
 # for Inkling 2) and compacts only 16384 tokens below it, far past what a Mac
 # holds, so a local model would refuse the prompt first and Pi would stop.
 # PI_MODEL_CONTEXT sets it; without it, LOCAL_MODEL_CONTEXT, the size
@@ -36,7 +27,7 @@ pi_model_key_name() { # model_url
 # (SOURCE: PI_MODEL_CONTEXT, LOCAL_MODEL_CONTEXT or default).
 pi_model_context_default=65536
 pi_model_context() { # model_url, PI_MODEL_CONTEXT, LOCAL_MODEL_CONTEXT
-  [ "$1" != openrouter ] || return 0
+  pi_model_url_is_http "$1" || return 0
   if [ -n "${2:-}" ]; then printf '%s PI_MODEL_CONTEXT\n' "$2"
   elif [ -n "${3:-}" ]; then printf '%s LOCAL_MODEL_CONTEXT\n' "$3"
   else printf '%s default\n' "$pi_model_context_default"; fi
@@ -127,8 +118,8 @@ pi_clone_nopush_why() { # tunnel csv, profile github_token, GITHUB_TOKEN value, 
 pi_config_combo_check() { # egress name, its model_url rule, model_url
   local hostport
   [ "$2" = private ] || return 0
-  if [ "$3" = openrouter ]; then
-    printf 'egress %s needs model_url http://HOST:PORT (a local model server); openrouter is refused %s\n' "$1" "$1"
+  if ! pi_model_url_is_http "$3"; then
+    printf 'egress %s needs model_url http://HOST:PORT (a local model server); provider %s is refused %s\n' "$1" "$3" "$1"
     return 1
   fi
   hostport=$(pi_model_url_split "$3") || { printf 'bad model_url "%s"\n' "$3"; return 1; }
@@ -140,13 +131,20 @@ pi_config_combo_check() { # egress name, its model_url rule, model_url
   return 1
 }
 
-# run.sh config --json.
-pi_config_json() { # image, image-source, egress, egress-source, model_url, model_url-source, tag, profile file, tunnel csv, model_url rule, github_token, extra tunnel, extra-source, model context, model context source
+# run.sh config --json. provider is the Pi provider whose calls pi-proxy
+# routes (openrouter for an http model_url), its file and hosts, and the
+# env-file key it adds (null for an http model_url, which needs none), and
+# the placeholder Pi holds in that key's name.
+pi_config_json() { # image, image-source, egress, egress-source, model_url, model_url-source, tag, profile file, tunnel csv, model_url rule, github_token, extra tunnel, extra-source, model context, model context source, provider, provider file, provider hosts csv, provider key, key name, placeholder
   jq -cn --arg image "$1" --arg is "$2" --arg egress "$3" --arg es "$4" \
     --arg url "$5" --arg us "$6" --arg tag "$7" --arg pf "$8" --arg tunnel "$9" --arg rule "${10}" --arg token "${11}" \
     --arg extra "${12:-}" --arg xs "${13:-}" --arg ctx "${14:-}" --arg cs "${15:-}" \
+    --arg prov "${16:-}" --arg provf "${17:-}" --arg provh "${18:-}" --arg provk "${19:-}" \
+    --arg keyname "${20:-}" --arg ph "${21:-}" \
     '{v: 1, image: $image, tag: $tag, egress: $egress, model_url: $url,
       model_context: (if $ctx == "" then null else ($ctx | tonumber) end),
+      provider: {name: $prov, file: $provf, hosts: ($provh | split(",") | map(select(. != ""))),
+                 key: (if $provk == "" then null else $provk end), key_name: $keyname, placeholder: $ph},
       source: ({image: $is, egress: $es, model_url: $us} + (if $extra == "" then {} else {extra_tunnel: $xs} end)
         + (if $ctx == "" then {} else {model_context: $cs} end)),
       egress_profile: {file: $pf, tunnel: ($tunnel | split(",") | map(select(. != ""))), model_url: $rule, github_token: ($token == "true")}}

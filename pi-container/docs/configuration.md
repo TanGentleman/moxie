@@ -16,13 +16,13 @@ model calls go. Each comes from a flag, then an env var in the shell, then
 | --- | --- | --- | --- | --- |
 | image | `--image PACK` | `PI_IMAGE` | `min`, `full`, `zig` ([packs](#image-packs)); the flag also takes `tools` and `editor` for `--manual` | `full` |
 | egress | `--egress PROFILE` | `PI_EGRESS` | `standard`, `offline` ([egress](#egress-profiles)) | `standard` |
-| model_url | `--model-url URL` | `PI_MODEL_URL` | `openrouter` (needs `OPENROUTER_API_KEY`), or `http://HOST:PORT` with no path (needs no key) | `openrouter` |
+| model_url | `--model-url URL` | `PI_MODEL_URL` | a [provider](#model-providers): `openrouter`, `anthropic`, `openai`, `google`, or your own (each needs its key); or `http://HOST:PORT` with no path (needs no key) | `openrouter` |
 
 ```sh
 alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic --instance offline'
 ```
 
-- Bad values and pairs that cannot work (offline with `openrouter`) are
+- Bad values and pairs that cannot work (offline with a provider) are
   refused before anything starts, by every command.
 - `HOST` may be `gateway`: `run.sh` resolves it to the default container
   network's IPv4 gateway, the Mac's side of the bridge (e.g. `192.168.64.1`).
@@ -35,14 +35,18 @@ alias opic='PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pic 
 - `run.sh config` prints the effective values and the source of each (`flag`,
   `env`, `machine`, `default`); `run.sh config --json` prints
   `{"v":1,"image","tag","egress","model_url","model_context","source":{...}}`
-  (`model_context` is null with `openrouter`; `source.model_context` names
-  the variable and where it came from, e.g. `LOCAL_MODEL_CONTEXT, machine`).
+  (`model_context` is null with a provider; `source.model_context` names
+  the variable and where it came from, e.g. `LOCAL_MODEL_CONTEXT, machine`)
+  and `provider` (`{"name","file","hosts","key","key_name","placeholder"}`;
+  `key` is null with an http `model_url`, which needs none).
   `run.sh check` starts with the same summary.
 - A fleet node is `machine.env` plus the env `pic serve` was started with.
   fleetd reads `run.sh config --json` once at start, reports it in
   `GET /v1/node`, records it in each turn's input event, and passes the
   image, egress, model_url and model context to every `pi-ctr` turn, which
-  runs with exactly those. A valid edit to `machine.env` has no effect until
+  runs with exactly those. A session's model is passed to Pi with
+  `--provider` set to the node's provider (`openrouter` for an http
+  `model_url`). A valid edit to `machine.env` has no effect until
   `pic serve` restarts. Each turn's `run.sh` still checks the file, so an edit
   that makes it invalid or writable by others fails every turn, with
   `run.sh`'s message in the session's `stderr-N.log`, while `GET /v1/node`
@@ -88,6 +92,73 @@ LOCAL_MODEL_REQUESTS=2
   checked; a dangling link, or an owner or mode that cannot be read, is
   refused. It holds no secrets, so others may read it.
 
+### Model providers
+
+A provider is a cloud API that `pi-proxy` sends Pi's model calls to, adding
+the key from the [env file](#host-env-file). `model_url` names it. Pi holds
+a placeholder in the key's variable, so Pi starts on that provider. The real
+key stays in `pi-proxy`.
+
+| Provider | Key in the env file | Host `pi-proxy` intercepts | Header it adds |
+| --- | --- | --- | --- |
+| `openrouter` (default) | `OPENROUTER_API_KEY` | `openrouter.ai`, `*.openrouter.ai` | `Authorization: Bearer KEY` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `api.anthropic.com` | `x-api-key: KEY` |
+| `openai` | `OPENAI_API_KEY` | `api.openai.com` | `Authorization: Bearer KEY` |
+| `google` (Gemini) | `GEMINI_API_KEY` | `generativelanguage.googleapis.com` | `x-goog-api-key: KEY` |
+
+```sh
+printf 'ANTHROPIC_API_KEY=sk-ant-...\n' >> ~/.pic/config/env   # mode 600
+printf '# pic machine v1\nPI_MODEL_URL=anthropic\n' > ~/.pic/machine.env
+pic check you/your-repo     # "pi-proxy routes anthropic", "api.anthropic.com answers /v1/models"
+```
+
+- One provider per run. `pi-proxy` intercepts only that provider's hosts and
+  holds only its key; every other provider's host is refused like any other
+  host. Changing `model_url` recreates `pi-proxy`. Its CA stays, so a running
+  Pi keeps trusting it.
+- Pi gets `KEY=PLACEHOLDER` (`pi-proxy-placeholder`; `sk-or-v1-placeholder`
+  for openrouter) and no other provider's variable. Pi uses its settings
+  file's `defaultProvider` only when it holds that provider's key. Otherwise
+  it starts on its own default model for this provider. `/model` lists only
+  this provider's models. `check` warns when `defaultProvider` differs. Set
+  `defaultProvider` and `defaultModel` in the [settings file](#settings-file),
+  or pass `pi --model`.
+- `pi-proxy` removes Pi's `Authorization`, `x-api-key`, `x-goog-api-key` and
+  `api-key` headers and adds the provider's own. Only header auth is
+  supported; a key in the URL is not.
+- `--allow-egress` gives the VM the provider's real key (in
+  `private/egress.env`) instead of the placeholder.
+- An http `model_url` is not a provider: Pi's openrouter calls go to that
+  server with the placeholder, and no key is read.
+- `check` asks `pi-proxy` which provider it routes (`/route`). It checks
+  that Pi holds the placeholder and lists the provider's models, then asks
+  the provider's `check` path through `pi-proxy`, and fails on a 401 or 403.
+
+Your own provider is `$PI_CONFIG_DIR/providers/NAME.json`, where `NAME` is
+Pi's provider id (`pi --list-models` shows them; fleet passes it as
+`--provider`). A built-in name always means the built-in. `lib/provider.sh`
+checks it:
+
+```json
+{"v": 1, "about": "DeepSeek's API", "hosts": ["api.deepseek.com"],
+ "key": "DEEPSEEK_API_KEY", "header": "Authorization", "prefix": "Bearer ",
+ "check": {"path": "/models"}}
+```
+
+- `hosts`: 1 to 16 lowercase host names that `pi-proxy` intercepts; `*.DOMAIN`
+  matches one more label, as a certificate's wildcard does. A host can't be
+  both intercepted and tunnelled: a run is refused when the egress profile or
+  `PI_EXTRA_TUNNEL` tunnels one of them.
+- `key`: the env-file name of the key, and the variable Pi reads for this
+  provider (its `envApiKeyAuth` name; `check` fails when Pi then lists no
+  models for `NAME`). Capitals, ending in `_KEY` or `_TOKEN`; never
+  `GITHUB_TOKEN`.
+- `header` and `prefix`: the request gets `HEADER: PREFIX KEY`. `Host`,
+  `Cookie`, `Connection` and other hop-by-hop headers are refused.
+- `placeholder` (optional): what Pi holds; 8 to 64 of `A-Za-z0-9._-`.
+- `check` (optional): `{"path": "/v1/models", "headers": {"name": "value"}}`,
+  a GET that answers 2xx with a good key. Without it, `check` only warns.
+
 ### Model context
 
 Pi takes a model's context window from its catalog: 1,048,576 tokens for
@@ -129,7 +200,8 @@ needed.
 | Decision | Default | Why |
 | --- | --- | --- |
 | Image | `full`: Pi, `gh`, enforcer | Zig, zigpeek, Neovim and ZLS are opt-in (`zig`); `min` is the smallest Pi image. |
-| OpenRouter key | Required for model_url `openrouter` | The proxy holds the real key; it goes only to openrouter.ai. An http `model_url` needs no key, so the proxy holds none. |
+| Provider key | Required for the provider model_url names (`OPENROUTER_API_KEY` for the default) | The proxy holds the real key; it goes only to that provider's hosts, and Pi holds a placeholder. An http `model_url` needs no key, so the proxy holds none. |
+| Providers per run | One | `pi-proxy` intercepts one provider's hosts and holds one key; the others are refused like any host. |
 | GitHub token | Optional | Pi can work on a mounted repo; without a token `--clone` takes a local mirror the Mac's own git credentials made, else a public repo, and pushes nothing. `min` has no `gh`, so it gets no token; `offline` never passes it. |
 | Pi hook | Installed but disabled | `enforcer on` is per instance; no prompt is blocked by surprise. |
 | Agent state | Per instance, in a volume | Sessions and extensions survive restarts and stay isolated. |
@@ -147,14 +219,15 @@ needed.
 
 The env file stays on the Mac, mode 600 or 400. The default path is
 `$PI_CONFIG_DIR/env`; set `PI_ENV_FILE` to use another file. It holds only
-secrets, so it is optional: only model_url `openrouter` and `--allow-egress`
-require it, for the OpenRouter key. Without it, Pi gets no GitHub token and
+secrets, so it is optional: only a [provider](#model-providers) model_url
+and `--allow-egress` require it, for that provider's key. Without it, Pi gets no GitHub token and
 no commit identity. A file that exists must be mode 600 or 400 in every mode
 that reads it, even when no key is needed.
 
 | Key | Used by | Notes |
 | --- | --- | --- |
-| `OPENROUTER_API_KEY` | `pi-proxy`, `--allow-egress` | Required with model_url `openrouter` (normal Pi, `check`, `proxy`, `serve`) and for `--allow-egress`; not read with an http `model_url`. Pi receives `sk-or-v1-placeholder` in normal mode; the proxy adds the real key. Egress mode passes the real key in `private/egress.env`. Set a credit limit. |
+| `OPENROUTER_API_KEY` | `pi-proxy`, `--allow-egress` | Required with model_url `openrouter` (normal Pi, `check`, `proxy`, `serve`) and for `--allow-egress` on it; not read with another provider or an http `model_url`. Pi receives `sk-or-v1-placeholder` in normal mode; the proxy adds the real key. Egress mode passes the real key in `private/egress.env`. Set a credit limit. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or your provider's `key` | `pi-proxy`, `--allow-egress` | The same, for model_url `anthropic`, `openai`, `google` or your own [provider](#model-providers); Pi receives `pi-proxy-placeholder`. Only the run's provider's key is read. Set a spending limit. |
 | `GITHUB_TOKEN` | Pi, `check` | Optional; without it, or on `min`, which has no `gh` and gets no token, `--clone` takes a [local mirror](#egress-profiles) or a public repo and nothing is pushed. Fine-grained, **Only select repositories**, **Contents: Read and write**, nothing else: not Workflows, not Administration (Metadata: Read is added for you). Add **Pull requests: Read and write** only if Pi should open PRs with `gh`; fleet doesn't. Anything in the VM can use it to push any branch of those repos, so protect your default branch with a ruleset. |
 | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` | Pi | Optional commit identity. |
 | `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` | Pi | Optional; set only when the committer differs from the author. |
@@ -162,10 +235,14 @@ that reads it, even when no key is needed.
 
 `run.sh` writes filtered copies. Do not edit these; edit the host env file.
 
-- `$PI_CONFIG_DIR/private/proxy.env`: the OpenRouter key only, mounted only into
-  `pi-proxy`; empty with an http `model_url`, so no key stays in the proxy.
-- `$PI_CONFIG_DIR/private/egress.env`: the OpenRouter key plus the `pi.env`
+- `$PI_CONFIG_DIR/private/proxy.env`: the run's provider's key only, mounted
+  only into `pi-proxy`; empty with an http `model_url`, so no key stays in
+  the proxy.
+- `$PI_CONFIG_DIR/private/egress.env`: the provider's key plus the `pi.env`
   values, passed only to `--allow-egress`. See [Egress mode](egress.md).
+- `$PI_CONFIG_DIR/private/route.pem`, `route.key`, `route.pem.hosts`: the
+  certificate `pi-proxy` shows Pi for the provider's hosts, signed by
+  `certs/ca.pem` and reissued when the hosts change.
 - `$PI_CONFIG_DIR/pi-models/models-<checksum>.json`: Pi's
   [models.json](#model-context) for a run with an http `model_url`, mounted
   read-only. One file per content, never rewritten; deleting the folder is
@@ -176,20 +253,20 @@ that reads it, even when no key is needed.
   from the host file removes the generated file on the next normal run or
   manual clone.
 
-Pi never receives the real OpenRouter key. Pi has no install ping since 1.7.0
+Pi never receives a real provider key outside `--allow-egress`. Pi has no install ping since 1.7.0
 (an older `PI_VERSION` would send one), and `gh` telemetry is off.
 
 ## Settings file
 
 `run.sh` creates `$PI_SETTINGS_FILE` (default
-`$PI_CONFIG_DIR/settings.json`) if missing and mounts it read-only at
-`/root/.pi/agent/settings.json`. Every instance in a profile shares it. Edit it
+`$PI_CONFIG_DIR/settings.json`) if missing, starting on the run's provider,
+and mounts it read-only at `/root/.pi/agent/settings.json`. Every instance in a profile shares it. Edit it
 on the Mac; changes apply on the next launch.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| `defaultProvider` | `openrouter` | Pi provider. |
-| `defaultModel` | `thinkingmachines/inkling-2-small` | Pi model. |
+| `defaultProvider` | The run's provider (`openrouter` for an http `model_url`) | Pi provider. Pi uses it only when it holds that provider's key; see [Model providers](#model-providers). |
+| `defaultModel` | `thinkingmachines/inkling-2-small` with `openrouter`; unset otherwise, so Pi picks its default | Pi model. |
 | `lastChangelogVersion` | Image Pi version | Set from `PI_CONTAINER_PI_VERSION`, or the Dockerfile version when the image records none. Stops Pi from updating it. |
 
 If you rebuild with another `PI_VERSION`, update `lastChangelogVersion` in an
@@ -298,7 +375,7 @@ image has it, and always with its own GitHub token patterns.
 | `--scratch` | Mount no agent volume: Pi's agent dir is the container's own disk, so sessions and installs end with the run, as in a fleet turn. The current folder (or `--clone` volume) is still mounted. Normal mode only. |
 | `--clone O/R` | Use a clone kept in a volume instead of the current folder. Defaults to `PI_CLONE`. Refused offline. |
 | `--manual [CMD]` | Open a shell without Pi or the proxy. See [Manual mode](manual.md). |
-| `--allow-egress` | Run Pi or `COMMAND` on the default network with the real OpenRouter key. Needs model_url `openrouter` and egress `standard`. See [Egress mode](egress.md). |
+| `--allow-egress` | Run Pi or `COMMAND` on the default network with the provider's real key. Needs a provider model_url (not http) and egress `standard`. See [Egress mode](egress.md). |
 | `COMMAND [ARG...]` | Run inside the normal Pi container instead of `pi`; for example, `run.sh bash`. |
 | `check [O/R]` | Print the config summary (and, when Pi cannot push, `O/R`'s mirror or the command to make it), then check the egress profile, keys, the proxy, the model server's `context_length` against `PI_MODEL_CONTEXT` (http `model_url`), GitHub (with a usable token, `gh auth status`; without one, that `pi-proxy` opens the tunnel; offline, that it is refused and the token absent), the egress lock, and enforcer when the image lists it. |
 | `config [--json]` | Print the effective image, egress and model_url and their sources. Needs no container. |
@@ -320,9 +397,9 @@ built-in name always means the built-in). `lib/egress.sh` checks it:
 {"v": 1, "about": "one line", "tunnel": ["github.com"], "model_url": "any", "github_token": true}
 ```
 
-- `tunnel`: exact host names `pi-proxy` passes through on port 443; never
-  `openrouter.ai`, which it intercepts to add the key. Everything else is
-  refused.
+- `tunnel`: exact host names `pi-proxy` passes through on port 443.
+  Everything else is refused. A run is refused when the tunnel lists a host
+  its [provider](#model-providers) intercepts to add the key.
 - `model_url`: `any`, or `private` (model calls only to an http `model_url`
   on `gateway` or a private IPv4 address).
 - `github_token`: whether Pi gets `GITHUB_TOKEN`.
@@ -332,12 +409,12 @@ Every profile runs behind `pi-proxy` and the egress lock. The built-ins:
 | Route | `standard` | `offline` |
 | --- | --- | --- |
 | GitHub (`github.com`, `api.github.com`, ...) | Tunnelled | Refused (403) |
-| Model calls (`openrouter.ai`) | To openrouter.ai with the real key, or to an http `model_url` with the placeholder | Only to `model_url`, with the placeholder |
+| Model calls (the provider's hosts, e.g. `openrouter.ai`) | To the provider with its real key, or to an http `model_url` with the placeholder | Only to `model_url`, with the placeholder |
 | Every other host, direct IPs, DNS | Refused | Refused |
 | `GITHUB_TOKEN` in `pi.env` | When set and the pack has `gh` | Never |
 
 `offline` needs an http `model_url` on `gateway` or a private IPv4 address
-(10/8, 172.16/12, 192.168/16, 169.254/16); `openrouter`, a name, loopback or
+(10/8, 172.16/12, 192.168/16, 169.254/16); a provider, a host name, loopback or
 a public address is refused before anything starts, and `pi-proxy` refuses
 to start without one. Any profile but `standard` refuses `--manual` and
 `--allow-egress`.
@@ -379,15 +456,16 @@ PI_EXTRA_TUNNEL=https://NAME.convex.site run.sh --egress offline --model-url htt
 
 - Comma-separated host names, or `https://HOST` URLs with no path or port
   (so a site URL variable works as is). The same rules as a profile's
-  `tunnel` apply: lowercase host names, never `openrouter.ai`, at most 64
-  hosts in all. A bad entry is refused, and named, before anything starts.
+  `tunnel` apply: lowercase host names, none the provider intercepts, at most
+  64 hosts in all. A bad entry is refused, and named, before anything starts.
 - `run.sh config` shows the hosts and their source (`env` or `env file`);
   `config --json` adds `extra_tunnel` and `source.extra_tunnel`, and
   `egress_profile.tunnel` is the merged list.
 - `--manual` and `--allow-egress` have no proxy, so they ignore it.
 
 Changing the egress, the extra tunnel hosts or model_url recreates `pi-proxy` from the same image.
-`check` asks `pi-proxy` which profile it enforces and fails on a mismatch.
+`check` asks `pi-proxy` which profile it enforces and which provider it
+routes, and fails on a mismatch.
 
 ### `clear.sh`
 

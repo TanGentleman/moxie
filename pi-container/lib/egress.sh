@@ -3,9 +3,9 @@
 # is $PI_CONFIG_DIR/egress/NAME.json and cannot reuse a built-in name.
 #   {"v": 1, "about": "one line", "tunnel": ["github.com", ...],
 #    "model_url": "any" | "private", "github_token": true | false}
-# tunnel: exact host names pi-proxy passes through (CONNECT to port 443),
-#   never openrouter.ai or its subdomains, which pi-proxy intercepts to add
-#   the key. Every other host is refused.
+# tunnel: exact host names pi-proxy passes through (CONNECT to port 443).
+#   run.sh refuses a run whose model provider intercepts one of them
+#   (pi_provider_overlap in lib/provider.sh). Every other host is refused.
 # model_url: "private" requires model_url http://HOST:PORT on gateway or a
 #   private IPv4 address, so model calls never leave the Mac's networks.
 # github_token: whether Pi gets GITHUB_TOKEN from the env file.
@@ -15,8 +15,7 @@ pi_egress_builtin_names="standard offline"
 
 pi_egress_jq_defs='
   def bad($m): "error:" + $m;
-  def host: type == "string" and test("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$");
-  def openrouter: . == "openrouter.ai" or endswith(".openrouter.ai");'
+  def host: type == "string" and test("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$");'
 
 # Prints the profile's file. Returns 1 when NAME is neither built in nor in
 # the user directory.
@@ -48,7 +47,6 @@ pi_egress_read() { # file
             bad("about must be one line of at most 200 characters")
           elif (.tunnel | type) != "array" or (.tunnel | length) > 64 or (.tunnel | any(host | not)) then
             bad("tunnel must be a list of at most 64 lowercase host names")
-          elif .tunnel | any(openrouter) then bad("tunnel cannot list openrouter.ai; pi-proxy intercepts it to add the key")
           elif (.tunnel | unique | length) != (.tunnel | length) then bad("tunnel lists a host twice")
           elif .model_url != "any" and .model_url != "private" then bad("model_url must be \"any\" or \"private\"")
           elif (.github_token | type) != "boolean" then bad("github_token must be true or false")
@@ -84,7 +82,6 @@ pi_egress_extra() { # tunnel-csv, extra
       | ($raw | map(if startswith("https://") then .[8:] | sub("/$"; "") else . end)) as $hosts
       | ([range(0; $raw | length) | select($hosts[.] | host | not)] | first) as $i
       | if $i != null then bad("entry \($raw[$i] | tojson) is not a lowercase host name or https://HOST")
-        elif $hosts | any(openrouter) then bad("cannot list openrouter.ai; pi-proxy intercepts it to add the key")
         else (reduce (($base | csv) + $hosts)[] as $h ([]; if index([$h]) then . else . + [$h] end)) as $all
           | if ($all | length) > 64 then bad("makes the tunnel longer than 64 hosts")
             else $all | join(",") end

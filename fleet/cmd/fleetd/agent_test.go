@@ -42,6 +42,10 @@ echo '{"v":1,"image":"min","tag":"pi-min:local","egress":"offline","model_url":"
 	if c, err := piConfig(); err != nil || c != (core.TurnConfig{Image: "full", Egress: "standard", ModelURL: "openrouter"}) {
 		t.Fatalf("openrouter: %+v %v", c, err)
 	}
+	fakeCtr(t, `echo '{"v":1,"image":"full","egress":"standard","model_url":"anthropic","model_context":null,"provider":{"name":"anthropic","key":"ANTHROPIC_API_KEY"}}'`)
+	if c, err := piConfig(); err != nil || c != (core.TurnConfig{Image: "full", Egress: "standard", ModelURL: "anthropic"}) {
+		t.Fatalf("anthropic: %+v %v", c, err)
+	}
 }
 
 func TestPiConfigRefusals(t *testing.T) {
@@ -54,6 +58,7 @@ func TestPiConfigRefusals(t *testing.T) {
 		{`echo '{"v":1,"image":"min","egress":"offline","model_url":"http://gateway:8090","model_context":-1}'`, `want {"v":1`},
 		{`echo '{"v":1,"image":"min","egress":"offline","model_url":"http://gateway:8090","model_context":"65536"}'`, `want {"v":1`},
 		{`echo '{"v":1,"image":"full","egress":"standard","model_url":"openrouter","model_context":65536}'`, `want {"v":1`},
+		{`echo '{"v":1,"image":"full","egress":"standard","model_url":"anthropic","model_context":65536}'`, `want {"v":1`},
 	} {
 		fakeCtr(t, tc.script)
 		if _, err := piConfig(); err == nil || !strings.Contains(err.Error(), tc.want) {

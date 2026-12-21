@@ -26,7 +26,7 @@ import (
 // for a turn the previous fleetd left running.
 func runPiCtr(args []string) int {
 	fs := flag.NewFlagSet("pi-ctr", flag.ContinueOnError)
-	model := fs.String("model", os.Getenv("FLEET_SESSION_MODEL"), "OpenRouter model id")
+	model := fs.String("model", os.Getenv("FLEET_SESSION_MODEL"), "model id of the node's provider")
 	bin := fs.String("bin", ctrBin(), "pi-ctr executable (default: $FLEET_PI_CTR_BIN, else pi-ctr on PATH)")
 	stop := fs.Bool("stop", false, "remove the session's container and exit")
 	if err := fs.Parse(args); err != nil {
@@ -55,7 +55,9 @@ func runPiCtr(args []string) int {
 		return 1
 	}
 	go orphanWatch(stopCtr)
-	err = agent.Run(agent.Config{Model: *model, State: os.Getenv("FLEET_STATE"), Bin: *bin, Args: fs.Args(), Env: env},
+	// The node's model_url names the provider whose models -model picks from.
+	provider := core.TurnConfig{ModelURL: os.Getenv("FLEET_MODEL_URL")}.Provider()
+	err = agent.Run(agent.Config{Model: *model, Provider: provider, State: os.Getenv("FLEET_STATE"), Bin: *bin, Args: fs.Args(), Env: env},
 		string(prompt), os.Stdout, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fleetd pi-ctr:", err)
@@ -110,7 +112,7 @@ func ctrEnviron() ([]string, error) {
 
 // piConfig reads the node config, what every turn runs with, with `pi-ctr
 // --config`, which prints `run.sh config --json`. model_context is null for
-// openrouter and a token count for an http model_url.
+// a provider and a token count for an http model_url.
 func piConfig() (core.TurnConfig, error) {
 	env, err := ctrEnviron()
 	if err != nil {
@@ -129,7 +131,7 @@ func piConfig() (core.TurnConfig, error) {
 		core.TurnConfig
 	}
 	if err := json.Unmarshal(out, &c); err != nil || c.V != 1 || c.Image == "" || c.Egress == "" || c.ModelURL == "" ||
-		(c.ModelURL == "openrouter") != (c.ModelContext == 0) || c.ModelContext < 0 {
+		c.ModelServer() != (c.ModelContext != 0) || c.ModelContext < 0 {
 		return core.TurnConfig{}, fmt.Errorf("%s --config: want {\"v\":1,\"image\",\"egress\",\"model_url\",\"model_context\"}, with model_context for an http model_url only, got %q", bin, bytes.TrimSpace(out))
 	}
 	return c.TurnConfig, nil

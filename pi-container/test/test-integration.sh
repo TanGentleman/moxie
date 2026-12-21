@@ -353,7 +353,7 @@ case_egress_run() {
   log_lacks "/etc/pi-proxy-ca" "egress mounts no CA"
   log_has "private/egress.env" "egress passes its private env file"
   contains 'mode=allow-egress' "$(e)" "egress announces the mode"
-  contains 'the container gets the real OpenRouter key' "$(e)" "egress warns about the key"
+  contains 'the container gets the real OPENROUTER_API_KEY' "$(e)" "egress warns about the key"
   [ -f "$cfg/private/egress.env" ] && pass || fail "egress.env was not written"
   local mode
   mode=$(stat -Lc %a "$cfg/private/egress.env" 2>/dev/null || stat -Lf %Lp "$cfg/private/egress.env")
@@ -1000,6 +1000,18 @@ case_pi_ctr_stop() {
   expect_status 2 "needs FLEET_SID"
   stop 'BAD;x'
   expect_status 2 "refuses a bad FLEET_SID"
+  # A turn never holds a provider's key; the placeholders are fine.
+  local k
+  for k in OPENROUTER_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY; do
+    run_it env "$k=real" FLEET_STATE="$t" PI_CTR_HOME="$home" CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" \
+      FAKE_CONTAINER_LOG="$logfile" bash "$root/pi-ctr" pi -p
+    expect_status 2 "pi-ctr refuses a real $k"
+    contains "refusing to run with a real $k" "$(e)" "pi-ctr names $k"
+  done
+  : > "$logfile"
+  run_it env OPENROUTER_API_KEY=sk-or-v1-placeholder ANTHROPIC_API_KEY=pi-proxy-placeholder FLEET_STATE="$t/none" PI_CTR_HOME="$home" \
+    CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" FAKE_CONTAINER_LOG="$logfile" bash "$root/pi-ctr" pi -p
+  not_contains "refusing to run with a real" "$(e)" "pi-ctr takes the placeholders"
 }
 
 # --------------------------------------------- proxy container unknown state
@@ -1151,7 +1163,7 @@ case_model_url() {
   (cd "$t/project" && export PI_PROXY_WAIT=0 && pi "$run_sh" --model-url http://10.0.0.5:8000 pi)
   log_has "-e PI_PROXY_MODEL_HOST=10.0.0.5 -e PI_PROXY_MODEL_PORT=8000 -v" "an IPv4 model_url reaches the proxy"
   log_has '-e PI_PROXY_EGRESS=standard -e PI_PROXY_TUNNEL=github.com\,api.github.com\,' "standard egress passes its profile"
-  log_has "-e PI_PROXY_MODEL_RULE=any -e PI_PROXY_MODEL_HOST=10.0.0.5" "standard egress allows any model_url"
+  log_has "-e PI_PROXY_MODEL_RULE=any -e PI_PROXY_ROUTE=openrouter -e PI_PROXY_ROUTE_HOSTS=openrouter.ai\\,\\*.openrouter.ai -e PI_PROXY_KEY_NAME=OPENROUTER_API_KEY -e PI_PROXY_AUTH_HEADER=Authorization -e PI_PROXY_AUTH_PREFIX=Bearer\\  -e PI_PROXY_PLACEHOLDER=sk-or-v1-placeholder -e PI_PROXY_MODEL_HOST=10.0.0.5" "standard egress allows any model_url"
   : > "$logfile"
   (cd "$t/project" && export PI_PROXY_WAIT=0 && pi "$run_sh" pi)
   log_has "-e PI_PROXY_MODEL_HOST=192.168.64.1 -e PI_PROXY_MODEL_PORT=8090 -v" "gateway resolves to the default network's gateway"
@@ -1164,7 +1176,7 @@ case_model_url() {
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --allow-egress pi)
   expect_status 2 "--allow-egress refuses an http model_url"
-  contains "needs pi-proxy (pass --model-url openrouter)" "$(e)" "--allow-egress model_url message"
+  contains "needs pi-proxy (pass --model-url with a provider, such as openrouter)" "$(e)" "--allow-egress model_url message"
   log_lacks "CALL run" "--allow-egress with model_url starts nothing"
 }
 
@@ -1344,7 +1356,7 @@ case_offline_run() {
   rm -f "$world/containers/pi-proxy.json"
   : > "$logfile"
   (cd "$t/project" && export PI_PROXY_WAIT=0 && pi "$run_sh" pi)
-  log_has "-e PI_PROXY_EGRESS=offline -e PI_PROXY_TUNNEL= -e PI_PROXY_MODEL_RULE=private -e PI_PROXY_MODEL_HOST=192.168.64.1 -e PI_PROXY_MODEL_PORT=8090" "offline reaches the proxy"
+  log_has "-e PI_PROXY_EGRESS=offline -e PI_PROXY_TUNNEL= -e PI_PROXY_MODEL_RULE=private -e PI_PROXY_ROUTE=openrouter -e PI_PROXY_ROUTE_HOSTS=openrouter.ai\\,\\*.openrouter.ai -e PI_PROXY_KEY_NAME=OPENROUTER_API_KEY -e PI_PROXY_AUTH_HEADER=Authorization -e PI_PROXY_AUTH_PREFIX=Bearer\\  -e PI_PROXY_PLACEHOLDER=sk-or-v1-placeholder -e PI_PROXY_MODEL_HOST=192.168.64.1 -e PI_PROXY_MODEL_PORT=8090" "offline reaches the proxy"
   log_lacks "build -t pi-proxy" "a new offline proxy reuses the image"
   # Back to standard: the proxy is recreated without the profile, the token returns.
   proxy_running_json > "$world/containers/pi-proxy.json"
@@ -1398,7 +1410,7 @@ case_offline_refusals() {
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --egress lab pi)
   expect_status 2 "bad profile refused"
-  contains "cannot list openrouter.ai" "$(e)" "bad profile names why"
+  contains "egress lab tunnels openrouter.ai, which provider openrouter intercepts to add its key" "$(e)" "bad profile names why"
   printf '{"v":1,"tunnel":["pypi.org"],"model_url":"any","github_token":false}\n' > "$cfg/egress/lab.json"
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --egress lab config --json)
@@ -1423,7 +1435,9 @@ case_offline_refusals() {
 
 # A fake VM curl for check. The VM environment is only what run.sh passes, so
 # the answers live next to the stub: pi-proxy reports DIR/egress (offline) and
-# answers GitHub's CONNECT with DIR/connect (403); nothing else answers.
+# DIR/route (openrouter), answers GitHub's CONNECT with DIR/connect (403), and
+# Anthropic's /v1/models with the HTTP code in DIR/provider (200); -H values
+# go to DIR/headers; nothing else answers.
 fake_vm_curl() { # dir
   mkdir -p "$1"
   cat > "$1/curl" <<'CURL'
@@ -1433,12 +1447,15 @@ while [ $# -gt 0 ]; do
   case $1 in
     -w) w=$2; shift 2 ;;
     -m|-o|--cacert|--noproxy) shift 2 ;;
+    -H) printf '%s\n' "$2" >> "$(dirname "$0")/headers"; shift 2 ;;
     -*) shift ;;
     *) url=$1; shift ;;
   esac
 done
 case $url in
   */egress) cat "$(dirname "$0")/egress" 2>/dev/null || echo offline ;;
+  */route) cat "$(dirname "$0")/route" 2>/dev/null || echo openrouter ;;
+  https://api.anthropic.com/v1/models) cat "$(dirname "$0")/provider" 2>/dev/null || printf 200 ;;
   https://openrouter.ai/api/v1/key) printf '{"data":{"label":"local","limit":null}}\n' ;;
   https://openrouter.ai/api/v1/models) cat "$(dirname "$0")/models" 2>/dev/null || exit 22 ;;
   https://github.com/|https://api.github.com/)
@@ -1446,7 +1463,15 @@ case $url in
   *) [ -z "$w" ] || printf '000'; exit 7 ;;
 esac
 CURL
-  chmod +x "$1/curl"
+  # The VM's pi, so check never runs a pi installed on this machine.
+  cat > "$1/pi" <<'PI'
+#!/usr/bin/env bash
+case $1 in
+  --list-models) cat "$(dirname "$0")/pi-models" 2>/dev/null || printf 'provider model\n%s fake-model\n' "$2" ;;
+  *) echo "fake pi: unhandled $*" >&2; exit 64 ;;
+esac
+PI
+  chmod +x "$1/curl" "$1/pi"
 }
 
 case_offline_check() {
@@ -1519,7 +1544,7 @@ case_tokenless_clone() {
   contains 'token    none: no GITHUB_TOKEN in the env file' "$(o)" "config says the env file has no token"
   contains 'clone    --clone O/R from $HOME/.pic/config/mirrors/O/R.git if it exists, else GitHub (public repos only); nothing is pushed: there is no GITHUB_TOKEN in $HOME/.pic/config/env' "$(o)" "config says where --clone clones from"
   (cd "$t/project" && pi "$run_sh" config --json)
-  eq '["egress","egress_profile","image","model_context","model_url","source","tag","v"]' "$(o | jq -c 'keys')" "config --json keeps its keys"
+  eq '["egress","egress_profile","image","model_context","model_url","provider","source","tag","v"]' "$(o | jq -c 'keys')" "config --json keeps its keys"
   # check and the proxy commands clone nothing, whatever PI_CLONE says.
   rm -rf "$cfg/mirrors"
   fake_vm_curl "$t/vmbin"
@@ -1783,7 +1808,7 @@ case_local_model_no_key() {
   log_has "OPENROUTER_API_KEY=sk-or-v1-placeholder" "keyless Pi gets the placeholder key"
   contains "GITHUB_TOKEN=ghp_test" "$(cat "$cfg/pi.env")" "keyless standard run keeps the GitHub token"
   (cd "$t/project" && pi "$run_sh" config)
-  contains 'models   model_url only; no cloud key' "$(o)" "config says the route needs no key"
+  contains "models   model_url only (Pi's openrouter calls); no cloud key" "$(o)" "config says the route needs no key"
   # A key left in the env file does not reach pi-proxy on the local route.
   printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' >> "$cfg/env"
   : > "$logfile"
@@ -1807,7 +1832,7 @@ case_local_model_no_key() {
     pi "$run_sh" check
   )
   log_has "check '' standard true" "check passes the standard profile"
-  contains '== OpenRouter (pi-proxy sends it to model_url http://gateway:8090)' "$(o)" "check names the local route"
+  contains "pi-proxy sends Pi's openrouter calls to model_url http://gateway:8090" "$(o)" "check names the local route"
   contains '"label": "local"' "$(o)" "check reaches the local upstream"
   not_contains 'no credit limit' "$(o)" "local check does not warn about OpenRouter credit"
   contains 'Pi has the placeholder' "$(o)" "local check sees the placeholder"
@@ -2134,6 +2159,140 @@ case_extra_tunnel() {
   log_has 'PI_PROXY_TUNNEL=github.com\,api.github.com\,codeload.github.com\,objects.githubusercontent.com\,raw.githubusercontent.com\,uploads.github.com\,a.convex.site -e' "the proxy gets the merged tunnel"
 }
 
+# model_url names a provider (providers/*.json, or $cfg/providers/NAME.json):
+# pi-proxy intercepts its hosts and adds its key from the env file, and Pi
+# holds the placeholder in that key's name. machine.env can name one.
+case_provider_route() {
+  offline_world provider
+  case_env=""
+  local f
+  (cd "$t/project" && pi "$run_sh" --model-url anthropic pi)
+  expect_status 1 "anthropic without its key is refused"
+  contains "set ANTHROPIC_API_KEY in $cfg/env" "$(e)" "the missing key is the provider's"
+  log_lacks "CALL run" "a missing key starts nothing"
+  printf 'ANTHROPIC_API_KEY=sk-ant-real\n' >> "$cfg/env"
+  rm -f "$cfg/settings.json"
+  # Absent proxy: the new one gets the route; the fake publishes no address.
+  rm -f "$world/containers/pi-proxy.json"
+  : > "$logfile"
+  (cd "$t/project" && PI_PROXY_WAIT=0 pi "$run_sh" --model-url anthropic pi)
+  log_has "-e PI_PROXY_ROUTE=anthropic -e PI_PROXY_ROUTE_HOSTS=api.anthropic.com -e PI_PROXY_KEY_NAME=ANTHROPIC_API_KEY -e PI_PROXY_AUTH_HEADER=x-api-key -e PI_PROXY_AUTH_PREFIX= -e PI_PROXY_PLACEHOLDER=pi-proxy-placeholder" "pi-proxy gets the provider's route"
+  log_lacks "PI_PROXY_MODEL_HOST" "a provider has no model server"
+  proxy_running_json > "$world/containers/pi-proxy.json"
+  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --model-url anthropic pi)
+  expect_status 0 "anthropic run"
+  contains 'egress=standard model_url=anthropic' "$(e)" "the run announces the provider"
+  eq "ANTHROPIC_API_KEY=sk-ant-real" "$(cat "$cfg/private/proxy.env")" "proxy.env holds only the provider's key"
+  log_has "-e ANTHROPIC_API_KEY=pi-proxy-placeholder" "Pi holds the placeholder in the provider's name"
+  log_lacks "OPENROUTER_API_KEY=" "Pi gets no OpenRouter variable"
+  log_lacks "sk-ant-real" "the real key never appears in argv"
+  log_lacks "pi-models/" "a provider gets no models.json"
+  eq 'anthropic null' "$(jq -c -r '"\(.defaultProvider) \(.defaultModel)"' "$cfg/settings.json")" "a new settings file starts on the provider"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --model-url openrouter pi)
+  expect_status 0 "back to openrouter"
+  log_has "delete --force pi-proxy" "changing the provider recreates the proxy"
+  eq "OPENROUTER_API_KEY=sk-or-v1-real" "$(cat "$cfg/private/proxy.env")" "proxy.env follows the provider"
+  # machine.env names the provider, as it names a model server.
+  printf '# pic machine v1\nPI_MODEL_URL=anthropic\n' > "$home/.pic/machine.env"
+  chmod 644 "$home/.pic/machine.env"
+  (cd "$t/project" && pi "$run_sh" config)
+  contains 'model_url  anthropic                  machine' "$(o)" "machine.env sets the provider"
+  contains "provider anthropic, $root/providers/anthropic.json" "$(o)" "config names the provider file"
+  contains 'models   api.anthropic.com with ANTHROPIC_API_KEY from the env file; Pi holds a placeholder' "$(o)" "config names host and key"
+  (cd "$t/project" && pi "$run_sh" config --json)
+  eq 'anthropic ["api.anthropic.com"] ANTHROPIC_API_KEY ANTHROPIC_API_KEY pi-proxy-placeholder null' \
+    "$(o | jq -c -r '"\(.provider.name) \(.provider.hosts | tojson) \(.provider.key) \(.provider.key_name) \(.provider.placeholder) \(.model_context)"')" "config --json names the provider"
+  (cd "$t/project" && pi "$run_sh" --model-url http://gateway:8090 config --json)
+  eq 'openrouter null OPENROUTER_API_KEY sk-or-v1-placeholder' \
+    "$(o | jq -c -r '"\(.provider.name) \(.provider.key) \(.provider.key_name) \(.provider.placeholder)"')" "a model server takes Pi's openrouter calls, keyless"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --allow-egress pi)
+  expect_status 0 "--allow-egress with a provider"
+  contains 'ANTHROPIC_API_KEY=sk-ant-real' "$(cat "$cfg/private/egress.env")" "egress.env has the provider's key"
+  not_contains 'OPENROUTER_API_KEY' "$(cat "$cfg/private/egress.env")" "egress.env has no other key"
+  contains 'the container gets the real ANTHROPIC_API_KEY' "$(e)" "egress names the provider's key"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --egress offline pi)
+  expect_status 2 "offline refuses a provider"
+  contains 'provider anthropic is refused offline' "$(e)" "offline names the provider"
+  # A tunnel host the provider intercepts is refused, for that provider only.
+  mkdir -p "$cfg/egress"
+  printf '{"v":1,"tunnel":["api.anthropic.com"],"model_url":"any","github_token":false}\n' > "$cfg/egress/lab.json"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --egress lab pi)
+  expect_status 2 "a tunnel the provider intercepts is refused"
+  contains 'egress lab tunnels api.anthropic.com, which provider anthropic intercepts to add its key' "$(e)" "the overlap is named"
+  (cd "$t/project" && pi "$run_sh" --egress lab --model-url openrouter config)
+  expect_status 0 "the same tunnel with another provider"
+  case_env="PI_EXTRA_TUNNEL=api.anthropic.com"
+  (cd "$t/project" && pi "$run_sh" config)
+  expect_status 2 "an extra tunnel the provider intercepts is refused"
+  contains 'egress standard with PI_EXTRA_TUNNEL tunnels api.anthropic.com' "$(e)" "the extra tunnel is named"
+  case_env=""
+  rm -rf "$cfg/egress"
+  # A provider of your own, named for Pi's provider id.
+  mkdir -p "$cfg/providers"
+  printf '{"v":1,"hosts":["api.deepseek.com"],"key":"DEEPSEEK_API_KEY","header":"Authorization","prefix":"Bearer "}\n' > "$cfg/providers/deepseek.json"
+  printf 'DEEPSEEK_API_KEY=sk-ds-real\n' >> "$cfg/env"
+  rm -f "$world/containers/pi-proxy.json"
+  : > "$logfile"
+  (cd "$t/project" && PI_PROXY_WAIT=0 pi "$run_sh" --model-url deepseek pi)
+  log_has "-e PI_PROXY_ROUTE=deepseek -e PI_PROXY_ROUTE_HOSTS=api.deepseek.com -e PI_PROXY_KEY_NAME=DEEPSEEK_API_KEY -e PI_PROXY_AUTH_HEADER=Authorization -e PI_PROXY_AUTH_PREFIX=Bearer\\  -e PI_PROXY_PLACEHOLDER=pi-proxy-placeholder" "a user provider reaches pi-proxy"
+  eq "DEEPSEEK_API_KEY=sk-ds-real" "$(cat "$cfg/private/proxy.env")" "a user provider's key goes to pi-proxy"
+  printf '{"v":1,"hosts":["api.deepseek.com"],"key":"GITHUB_TOKEN","header":"Authorization"}\n' > "$cfg/providers/deepseek.json"
+  : > "$logfile"
+  (cd "$t/project" && pi "$run_sh" --model-url deepseek pi)
+  expect_status 2 "a bad provider file is refused"
+  contains "deepseek.json key cannot be GITHUB_TOKEN" "$(e)" "the bad file names why"
+  log_lacks "CALL run" "a bad provider file starts nothing"
+  (cd "$t/project" && pi "$run_sh" --model-url mistral config)
+  expect_status 2 "an unknown provider is refused"
+  contains "model_url \"mistral\" is neither a built-in provider (openrouter anthropic openai google), $cfg/providers/mistral.json, nor http://HOST:PORT" "$(e)" "the unknown provider is named"
+  (cd "$t/project" && pi "$run_sh" --model-url Anthropic config)
+  expect_status 2 "a bad provider name is refused"
+  contains "--model-url must be a provider (openrouter anthropic openai google, or NAME for $cfg/providers/NAME.json) or http://HOST:PORT" "$(e)" "the forms are named"
+  rm -rf "$cfg/providers"
+  proxy_running_json > "$world/containers/pi-proxy.json"
+  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
+  # check asks pi-proxy which route it holds and the provider through it.
+  fake_vm_curl "$t/vmbin"
+  printf 'standard\n' > "$t/vmbin/egress"
+  printf 'anthropic\n' > "$t/vmbin/route"
+  printf 200 > "$t/vmbin/connect"
+  # No token, so check runs no gh against the real GitHub.
+  sed -i.bak '/^GITHUB_TOKEN=/d' "$cfg/env" && rm -f "$cfg/env.bak"
+  mkdir -p "$t/disk"
+  : > "$logfile"
+  (
+    cd "$t/project" || exit 1
+    export FAKE_CONTAINER_EXEC="$t/disk" FAKE_CONTAINER_PATH="$t/vmbin"
+    pi "$run_sh" check
+  )
+  contains 'Pi has the placeholder in ANTHROPIC_API_KEY' "$(o)" "check sees the placeholder"
+  contains 'pi-proxy routes anthropic' "$(o)" "check confirms the proxy's route"
+  contains 'Pi has anthropic models' "$(o)" "check sees Pi's models for the provider"
+  contains 'api.anthropic.com answers /v1/models (HTTP 200) with the key pi-proxy adds' "$(o)" "check asks the provider"
+  contains 'anthropic-version: 2023-06-01' "$(cat "$t/vmbin/headers")" "check sends the provider's check headers"
+  not_contains 'FAIL: pi-proxy' "$(o)" "check sees the route"
+  printf 401 > "$t/vmbin/provider"
+  printf 'openrouter\n' > "$t/vmbin/route"
+  printf 'provider model\nopenrouter x/y\n' > "$t/vmbin/pi-models"
+  : > "$logfile"
+  (
+    cd "$t/project" || exit 1
+    export FAKE_CONTAINER_EXEC="$t/disk" FAKE_CONTAINER_PATH="$t/vmbin"
+    pi "$run_sh" check
+  )
+  contains 'FAIL: api.anthropic.com refused the key pi-proxy adds (HTTP 401); check ANTHROPIC_API_KEY in the env file' "$(o)" "check fails on a refused key"
+  contains "FAIL: pi-proxy reports route 'openrouter', not anthropic" "$(o)" "check fails on another route"
+  contains 'FAIL: Pi lists no anthropic models' "$(o)" "check fails when Pi has no model for the provider"
+  [ "$(s)" != 0 ] && pass || fail "a failed provider check exits nonzero"
+  rm -f "$home/.pic/machine.env"
+}
+
 for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_check case_pack_missing_pi \
          case_egress_run case_egress_clone case_egress_refusals case_egress_requires_key \
          case_network_nat_refused case_network_escaped_subnet \
@@ -2146,7 +2305,7 @@ for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_c
          case_netlock_modes case_netlock_capability case_proxy_running_no_addr case_model_url \
          case_config_command case_images_command \
          case_min case_enforcer_check_script case_offline_run case_offline_refusals case_offline_check \
-         case_local_model_no_key case_no_env_file case_machine_env case_stale_image case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities; do
+         case_local_model_no_key case_no_env_file case_machine_env case_stale_image case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities case_provider_route; do
   "$c"
 done
 

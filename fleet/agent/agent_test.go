@@ -109,8 +109,8 @@ func dumped(t *testing.T, dump string) string {
 }
 
 // TestArgsAndResume: the first turn names the session dir and a new id, a
-// later turn resumes by file, --model is passed only when set, and usage
-// adds up across turns.
+// later turn resumes by file, --model is passed only when set, with the
+// node's provider (openrouter when unset), and usage adds up across turns.
 func TestArgsAndResume(t *testing.T) {
 	bin := fakePi(t)
 	c, dump := cfg(t, bin, "")
@@ -129,13 +129,20 @@ func TestArgsAndResume(t *testing.T) {
 	_, end = s.turn("two")
 	got = dumped(t, dump)
 	if s.err != nil || !strings.Contains(got, "ARG --session\nARG ") || strings.Contains(got, "ARG --session-id") ||
-		!strings.Contains(got, "ARG --model\nARG thinkingmachines/inkling-2-small") {
+		!strings.Contains(got, "ARG --provider\nARG openrouter\nARG --model\nARG thinkingmachines/inkling-2-small") {
 		t.Fatalf("second turn: %v\n%s", s.err, got)
+	}
+	c.Model, c.Provider = "test-model", "anthropic"
+	s.c = c
+	_, end = s.turn("three")
+	got = dumped(t, dump)
+	if s.err != nil || !strings.Contains(got, "ARG --provider\nARG anthropic\nARG --model\nARG test-model") {
+		t.Fatalf("third turn (anthropic): %v\n%s", s.err, got)
 	}
 	var nat native
 	b, _ := os.ReadFile(filepath.Join(c.State, "agent.json"))
 	json.Unmarshal(b, &nat)
-	if end["turn"] != 2.0 || nat.Turns != 2 || nat.Total.Input != 6 || nat.Kind != "pi" {
+	if end["turn"] != 3.0 || nat.Turns != 3 || nat.Total.Input != 9 || nat.Kind != "pi" {
 		t.Fatalf("turn_end = %v, agent.json = %+v", end, nat)
 	}
 }

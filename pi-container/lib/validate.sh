@@ -53,12 +53,19 @@ pi_pi_pack_valid() { # pack
   return 1
 }
 
-# model_url: "openrouter", or http://HOST:PORT with no path, where HOST is
-# `gateway`, a dotted-quad IPv4 address, or a DNS name. For http prints
-# "HOST PORT".
+# A model provider name: a built-in (openrouter, anthropic, openai, google)
+# or NAME for $PI_CONFIG_DIR/providers/NAME.json, Pi's provider id.
+# lib/provider.sh finds and reads the file.
+pi_provider_name_valid() { # name
+  [[ ${1:-} =~ ^[a-z][a-z0-9-]{0,31}$ ]]
+}
+
+# model_url: a provider name (pi_provider_name_valid), or http://HOST:PORT
+# with no path, where HOST is `gateway`, a dotted-quad IPv4 address, or a DNS
+# name. For http prints "HOST PORT"; for a provider name prints nothing.
 pi_model_url_split() { # url
   local url=${1:-} rest host port
-  [ "$url" != openrouter ] || return 0
+  ! pi_provider_name_valid "$url" || return 0
   case $url in
     http://*) rest=${url#http://} ;;
     *) return 1 ;;
@@ -93,4 +100,10 @@ pi_offline_upstream_valid() { # host
 pi_model_context_valid() { # tokens
   case ${1:-} in ''|0*|*[!0-9]*) return 1 ;; esac
   [ "${#1}" -le 7 ] && [ "$1" -ge 32768 ] && [ "$1" -le 1048576 ]
+}
+
+# Whether model_url is a model server (http://...) rather than a provider.
+pi_model_url_is_http() { # url
+  case ${1:-} in http://*) return 0 ;; esac
+  return 1
 }

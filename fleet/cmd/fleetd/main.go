@@ -63,7 +63,8 @@ func main() {
 		log.Fatal(err)
 	}
 	// The one harness: Pi in pi-container, whose proxy holds the real key,
-	// so the turn never gets a copy from fleetd's environment.
+	// so the turn never gets a copy from fleetd's environment: none of the
+	// built-in providers' keys (pi-container/providers/*.json).
 	n, err := node.New(node.Config{
 		Name: *name, URL: *url, Data: data, Owners: owners,
 		Harnesses: map[string]node.Harness{"pi-ctr": node.Exec{
@@ -87,3 +88,7 @@ func main() {
 	}
 	n.Close()
 }
+
+// providerKeys are the env-file names of pi-container's built-in providers'
+// keys; pi-ctr refuses a real value in any of them.
+var providerKeys = []string{"OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"}
