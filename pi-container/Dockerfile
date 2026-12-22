@@ -153,7 +153,7 @@ FROM core AS agent
 ARG PI_VERSION
 RUN npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}"
 # run.sh gives each of these the model server's window with an http model_url
-# (docs/configuration.md#model_url); the file must match the pinned Pi.
+# (docs/configuration.md#model-context); the file must match the pinned Pi.
 COPY pi-container/pi-openrouter-models.txt /usr/local/share/pi-container/pi-openrouter-models.txt
 RUN home=$(mktemp -d) \
     && HOME="$home" PI_OFFLINE=1 OPENROUTER_API_KEY=sk-or-v1-placeholder pi --list-models openrouter \
@@ -172,7 +172,7 @@ FROM base AS min
 ARG PI_VERSION
 RUN npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}"
 # run.sh gives each of these the model server's window with an http model_url
-# (docs/configuration.md#model_url); the file must match the pinned Pi.
+# (docs/configuration.md#model-context); the file must match the pinned Pi.
 COPY pi-container/pi-openrouter-models.txt /usr/local/share/pi-container/pi-openrouter-models.txt
 RUN home=$(mktemp -d) \
     && HOME="$home" PI_OFFLINE=1 OPENROUTER_API_KEY=sk-or-v1-placeholder pi --list-models openrouter \

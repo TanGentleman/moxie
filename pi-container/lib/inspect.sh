@@ -83,16 +83,6 @@ pi_image_source_hash_from_json() {
   ' 2>/dev/null
 }
 
-# Is an image built from these sources? fresh, stale (another hash) or
-# nohash (none recorded: built before build.sh recorded one, or not by
-# build.sh). Callers report nohash apart from stale: it is not known to be
-# older, only not known to be current.
-pi_image_freshness() { # recorded hash, wanted hash
-  if [ -z "$1" ]; then printf 'nohash\n'
-  elif [ "$1" = "$2" ]; then printf 'fresh\n'
-  else printf 'stale\n'; fi
-}
-
 # Classify a network inspect payload:
 #   ok             configuration.mode is hostOnly
 #   not-host-only  a different mode is present

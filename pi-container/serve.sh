@@ -35,9 +35,6 @@ root=$(CDPATH= cd -- "$here/.." && pwd -P)
 . "$here/lib/egress.sh"
 . "$here/lib/provider.sh"
 . "$here/lib/config.sh"
-pi_overrides_load "$(pi_pic_home)/overrides.env" || { echo "pic serve: $pi_overrides_error" >&2; exit 2; }
-legacy=$(pi_legacy_message "${PI_BACKUP_DIR:-}")
-[ -z "$legacy" ] || { echo "pic serve: $legacy" >&2; exit 2; }
 cfg="${PI_CONFIG_DIR:-$(pi_default_config_dir)}"
 env_file="${PI_ENV_FILE:-$cfg/env}"
 env_show=$(pi_show "$env_file")
@@ -108,7 +105,7 @@ elif ! image_json=$("$cli" image inspect "$image" 2>/dev/null); then
 else
   caps=$(printf '%s\n' "$image_json" | pi_image_capabilities_from_json)
   if [ -z "$caps" ]; then
-    no "image $image has no capability metadata, so it predates the egress lock; run: $here/build.sh $pack_name"
+    no "image $image has no capability metadata, so it may lack the egress lock; run: $here/build.sh $pack_name"
   else
     image_ok=1
     for c in pi netlock; do
@@ -118,12 +115,9 @@ else
       esac
     done
     # Fleet turns never get PI_ALLOW_STALE_IMAGE, so a stale image fails here.
-    case $(pi_image_freshness "$(printf '%s\n' "$image_json" | pi_image_source_hash_from_json)" \
-          "$(pi_pack_source_hash "$pack_name" "$root" || true)") in
-      fresh) ;;
-      nohash) no "image $image records no source hash (built before build.sh recorded one, or not by build.sh), so every turn would refuse it; run: $here/build.sh stale"; image_ok=0 ;;
-      *) no "image $image is built from other sources than this checkout, so every turn would refuse it; run: $here/build.sh stale"; image_ok=0 ;;
-    esac
+    if [ "$(printf '%s\n' "$image_json" | pi_image_source_hash_from_json)" != "$(pi_pack_source_hash "$pack_name" "$root" || echo none)" ]; then
+      no "image $image is stale: not built from this checkout, so every turn would refuse it; run: $here/build.sh stale"; image_ok=0
+    fi
     [ "$image_ok" = 0 ] || ok "image $image is built from this checkout, with Pi and the egress lock"
   fi
 fi

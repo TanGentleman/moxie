@@ -70,7 +70,7 @@ repo_name=${repo#*/}
 export PI_CONFIG_DIR=$cfg PI_ENV_FILE=$cfg/env PI_BACKUP_DIR=$root/backups PI_INSTANCE=e2e
 unset PI_AGENT_VOLUME PI_SETTINGS_FILE PI_CLONE OPENROUTER_API_KEY PI_IMAGE PI_EGRESS PI_MODEL_URL
 unset PI_NVIM_CONFIG PI_NVIM_DATA PI_NVIM_STATE PI_NVIM_CACHE
-unset PI_PROXY_NAME PI_NETWORK_NAME PI_PROXY_IMAGE PI_LOCKED_SUBNET
+unset PI_NETWORK_NAME PI_PROXY_IMAGE PI_LOCKED_SUBNET
 if [ -n "$repo" ] && [ "$src_env" != "$PI_ENV_FILE" ]; then
   [ -f "$src_env" ] || die "no env file at $src_env"
   # umask before cp: the token must never exist at a wider mode.
@@ -106,8 +106,13 @@ has() { printf '%s\n' "$out" | grep -qF -- "$1"; }
 lacks() { ! has "$1"; }
 in_dir() { (d=$1; shift; cd "$d" && "$@"); }
 
-proxy_state() { "${CONTAINER_CLI:-container}" inspect "$1" 2>/dev/null | pi_proxy_state_from_json; }
-started() { "${CONTAINER_CLI:-container}" inspect "$1" 2>/dev/null | jq -r '.[0].status.startedDate // empty'; }
+# Each of a profile's proxies with its state and start time.
+proxies() { # cfg
+  local p
+  for p in $(pi_profile_proxies "${CONTAINER_CLI:-container}" "$1"); do
+    "${CONTAINER_CLI:-container}" inspect "$p" 2>/dev/null | jq -r '.[0] | "\(.id) \(.status.state) \(.status.startedDate)"'
+  done
+}
 vol_label() { "${CONTAINER_CLI:-container}" volume inspect "$1" 2>/dev/null | pi_volume_label_from_json "$2"; }
 vol_exists() { "${CONTAINER_CLI:-container}" volume list -q 2>/dev/null | grep -qx "$1"; }
 image_exists() { "${CONTAINER_CLI:-container}" image inspect "$1" >/dev/null 2>&1; }
@@ -179,7 +184,7 @@ phase_auto() {
   email=$(envval GIT_AUTHOR_EMAIL)
   [ -n "$key" ] || die "$src_env has no OPENROUTER_API_KEY"
   image_exists pi-full:local || die "pi-full:local is missing; run the build phase"
-  default_started=$(started "$(pi_proxy_name "$(pi_default_config_dir)")")
+  default_started=$(proxies "$(pi_default_config_dir)")
   proj=$work/project
   rm -rf "$proj" && mkdir -p "$proj"
 
@@ -199,10 +204,9 @@ phase_auto() {
   check "no DNS answer from Tailscale's resolver" has "no DNS answer from 100.100.100.100"
   check "the real key is not in the check output" sh -c '! grep -qF -- "$1" "$2"' sh "$key" "$log"
   check "env file is mode 600" is "$(mode_of "$PI_ENV_FILE")" 600
-  check "private/proxy.env holds only OPENROUTER_API_KEY" \
-    sh -c '[ "$(cut -d= -f1 "$1" | sort -u)" = OPENROUTER_API_KEY ]' sh "$cfg/private/proxy.env"
-  check "pi.env has no OpenRouter key" sh -c '! grep -q OPENROUTER "$1" && ! grep -qF -- "$2" "$1"' sh "$cfg/pi.env" "$key"
-  check "default profile's proxy untouched" is "$(started "$(pi_proxy_name "$(pi_default_config_dir)")")" "$default_started"
+  check "proxy.env holds only OPENROUTER_API_KEY" is "$(cut -d= -f1 "$cfg"/proxies/*/private/proxy.env | sort -u)" OPENROUTER_API_KEY
+  check "the run's env file has no OpenRouter key" sh -c '! grep -qF -- "$1" "$2"/run-*.env' sh "$key" "$cfg/private"
+  check "default profile's proxies untouched" is "$(proxies "$(pi_default_config_dir)")" "$default_started"
 
   section "Config and images"
   step config in_dir "$proj" "$run" config
@@ -269,7 +273,7 @@ phase_auto() {
   check "egress reaches example.com" has egress-ok
   step egress-key in_dir "$proj" "$run" --allow-egress sh -c 'test -n "$OPENROUTER_API_KEY" && [ "$OPENROUTER_API_KEY" != sk-or-v1-placeholder ] && echo real-key-in-vm'
   check "egress passes the real key" has real-key-in-vm
-  check "private/egress.env is mode 600" is "$(mode_of "$cfg/private/egress.env")" 600
+  check "its env file is mode 600" is "$(mode_of "$(ls "$cfg"/private/run-*.env)")" 600
   local a
   for a in check proxy proxy-stop --manual; do
     step "egress-refuse-${a#--}" in_dir "$proj" "$run" --allow-egress "$a"
@@ -294,7 +298,16 @@ phase_auto() {
     "$2" --instance c2 true & p2=$!
     wait $p1 && wait $p2' sh "$proj" "$run"
   check "two instances start at once after proxy-stop" is "$code" 0
-  check "proxy is running again" is "$(proxy_state "$(pi_proxy_name "$cfg")")" running
+  check "proxy is running again" is "$(proxies "$cfg" | awk '{print $2}')" running
+  # A second route starts while the first run is up; the first keeps its own.
+  step two-routes sh -c 'cd "$1" || exit 1
+    "$2" --instance c1 bash -c "sleep 30; for h in example.com api.github.com; do curl -sS -m 10 -o /dev/null -w \"\$h %{http_connect}\\n\" https://\$h/; done" & p=$!
+    sleep 5
+    PI_EXTRA_TUNNEL=example.com "$2" --instance c2 curl -fsS -m 15 -o /dev/null https://example.com && echo second-ok
+    wait $p' sh "$proj" "$run"
+  check "a run with another route gets its own proxy" has second-ok
+  check "the first run still cannot reach the second's host" has "example.com 403"
+  check "and keeps its own route" has "api.github.com 200"
   step enforcer-on in_dir "$proj" "$run" bash -c 'enforcer on && test -f /root/.pi/agent/extensions/enforcer.ts && echo installed'
   check "enforcer on writes into the agent volume" has installed
   step enforcer-off in_dir "$proj" "$run" bash -c 'enforcer off && test ! -e /root/.pi/agent/extensions/enforcer.ts && echo removed'
@@ -358,8 +371,7 @@ phase_auto() {
     skip "commit identity: GIT_AUTHOR_NAME or GIT_AUTHOR_EMAIL unset"
   fi
   step public-clone env PI_ENV_FILE="$cfg/none" PI_CLONE=TanGentleman/tan-toolchains "$run" --manual --instance e2epub sh -c 'git log -1 --format=%H'
-  check "a public manual clone works without pi.env" is "$code" 0
-  check "manual clone without the env file removes pi.env" test ! -e "$cfg/pi.env"
+  check "a public manual clone works without an env file" is "$code" 0
   "$clear" nuke clones --instance e2epub --yes >/dev/null 2>&1 </dev/null
 
   section "Zig, ZLS and zigpeek"
@@ -404,12 +416,12 @@ phase_auto() {
   step wide-env sh -c 'chmod 644 "$1" && "$2" true; c=$?; chmod 600 "$1"; exit $c' sh "$PI_ENV_FILE" "$run"
   check "an env file at mode 644 is refused" test "$code" -ne 0
 
-  check "default profile's proxy still untouched" is "$(started "$(pi_proxy_name "$(pi_default_config_dir)")")" "$default_started"
+  check "default profile's proxies still untouched" is "$(proxies "$(pi_default_config_dir)")" "$default_started"
 }
 
 phase_cleanup() {
   local host_env host_settings cfg2 vol2 vol2x cvol default_started
-  default_started=$(started "$(pi_proxy_name "$(pi_default_config_dir)")")
+  default_started=$(proxies "$(pi_default_config_dir)")
   host_env=$(hash_of "$(pi_default_config_dir)/env")
   host_settings=$(hash_of "$(pi_default_config_dir)/settings.json")
   cfg2=$(pi_pic_home)/profiles/e2e-test2
@@ -438,9 +450,9 @@ phase_cleanup() {
   step nuke-all "$clear" nuke all --yes
   check "nuke all exits 0" is "$code" 0
   check "nuke all deletes pi-full:local" sh -c '! "${CONTAINER_CLI:-container}" image inspect pi-full:local >/dev/null 2>&1'
-  check "nuke all deletes this profile's proxy" sh -c '! "${CONTAINER_CLI:-container}" inspect "$1" >/dev/null 2>&1' sh "$(pi_proxy_name "$cfg")"
+  check "nuke all deletes this profile's proxy" is "$(proxies "$cfg")" ""
   check "other profile's agent volume stays" vol_exists "$vol2"
-  check "default profile's proxy untouched" is "$(started "$(pi_proxy_name "$(pi_default_config_dir)")")" "$default_started"
+  check "default profile's proxies untouched" is "$(proxies "$(pi_default_config_dir)")" "$default_started"
   step nuke-agent-noimage env PI_CONFIG_DIR="$cfg2" PI_INSTANCE=default "$clear" nuke agent --yes
   check "nuke agent without the image skips the backup" has "without a session backup"
   check "and deletes the volume" sh -c '! "${CONTAINER_CLI:-container}" volume list -q | grep -qx "$1"' sh "$vol2"
@@ -449,7 +461,7 @@ phase_cleanup() {
   check "clear.sh list marks the gone profile (missing)" has "(missing)"
   step nuke-profile2 env PI_CONFIG_DIR="$cfg2" "$clear" nuke profile --yes
   check "nuke profile reaps the gone profile's volumes" sh -c '! "${CONTAINER_CLI:-container}" volume list -q | grep -qx "$1"' sh "$vol2x"
-  check "nuke profile reaps the gone profile's proxy" sh -c '! "${CONTAINER_CLI:-container}" inspect "$1" >/dev/null 2>&1' sh "$(pi_proxy_name "$cfg2")"
+  check "nuke profile reaps the gone profile's proxy" is "$(proxies "$cfg2")" ""
   step missing-image in_dir "$proj" "$run" true
   check "run.sh reports the missing image" has "cannot inspect image pi-full:local"
   check "run.sh did not pull from Docker Hub" sh -c '! "${CONTAINER_CLI:-container}" image inspect pi-full:local >/dev/null 2>&1'
@@ -458,15 +470,15 @@ phase_cleanup() {
   step recheck in_dir "$proj" "$run" check "$repo"
   check "run.sh check passes after the rebuild" sh -c '[ "$1" = 0 ] && ! grep -q FAIL "$2"' sh "$code" "$log"
   step nuke-profile "$clear" nuke profile --yes
-  check "nuke profile deletes the e2e proxy" sh -c '! "${CONTAINER_CLI:-container}" inspect "$1" >/dev/null 2>&1' sh "$(pi_proxy_name "$cfg")"
+  check "nuke profile deletes the e2e proxy" is "$(proxies "$cfg")" ""
   check "the shared image stays" image_exists pi-full:local
-  check "default profile's proxy untouched" is "$(started "$(pi_proxy_name "$(pi_default_config_dir)")")" "$default_started"
+  check "default profile's proxies untouched" is "$(proxies "$(pi_default_config_dir)")" "$default_started"
   check "host env file unchanged" is "$(hash_of "$(pi_default_config_dir)/env")" "$host_env"
   check "host settings.json unchanged" is "$(hash_of "$(pi_default_config_dir)/settings.json")" "$host_settings"
   check "Neovim paths survive" test -f "$cfg/nvim/init.lua"
 }
 
-echo "mac-e2e.sh: profile $cfg ($(pi_proxy_name "$cfg")), logs in $logs"
+echo "mac-e2e.sh: profile $cfg, logs in $logs"
 for p in $phases; do "phase_$p"; done
 
 echo
@@ -482,9 +494,7 @@ Still manual (E2E.md, needs the Pi TUI): /model, /quit, /login not needed,
 settings.json hash unchanged after /settings and Ctrl+S saves, a host
 settings.json edit applies, the enforcer warning on a ghp_ prompt in the
 TUI, `pi` in --manual reports no models, `./run.sh proxy` follows logs,
-and fleet's fleet/docs/macos.md step 8. Also by hand, outside the TUI:
-`nohash` for images built before this branch (before the builds) and the
-`~/.pic/machine.env` mode refusal.
+fleet's fleet/docs/macos.md step 8, and the `~/.pic/machine.env` mode refusal.
 EOF
   ;;
 esac

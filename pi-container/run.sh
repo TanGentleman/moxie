@@ -14,7 +14,6 @@ here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib/provider.sh"
 . "$here/lib/lock.sh"
 . "$here/lib/netlock.sh"
-pi_overrides_load "$(pi_pic_home)/overrides.env" || { pi_show "run.sh: $pi_overrides_error" >&2; exit 2; }
 pi_machine_load "$(pi_pic_home)/machine.env" || { pi_show "run.sh: $pi_machine_error" >&2; exit 2; }
 cfg="${PI_CONFIG_DIR:-$(pi_default_config_dir)}"
 env_file="${PI_ENV_FILE:-$cfg/env}"
@@ -23,18 +22,13 @@ nvim_config="${PI_NVIM_CONFIG:-$cfg/nvim}"
 nvim_data="${PI_NVIM_DATA:-$cfg/nvim-data}"
 nvim_state="${PI_NVIM_STATE:-$cfg/nvim-state}"
 nvim_cache="${PI_NVIM_CACHE:-$cfg/nvim-cache}"
-ca_file="$cfg/certs/ca.pem"
-proxy_env="$cfg/private/proxy.env"
-egress_env="$cfg/private/egress.env"
-port="${PI_PROXY_PORT:-8888}"
 cli="${CONTAINER_CLI:-container}"
-proxy_name="${PI_PROXY_NAME:-$(pi_proxy_name "$cfg")}"
 network_name="${PI_NETWORK_NAME:-$(pi_network_name "$cfg")}"
 locked_subnet="${PI_LOCKED_SUBNET:-$(pi_locked_subnet "$cfg")}"
 proxy_image="${PI_PROXY_IMAGE:-$(pi_proxy_image "$cfg")}"
 lock_dir="$(pi_lock_dir)"
-# pi-proxy's model route and egress profile; set_model_upstream fills it.
-upstream_env=()
+# This run's pi-proxy; set_route fills these.
+route_env=() route_dir="" proxy_name="" port=""
 
 usage() {
   cat <<'EOF'
@@ -59,9 +53,9 @@ Run Pi inside Apple's container, on a host-only network.
                                              and where each came from
   run.sh images                           packs, their tags, which are built, capabilities
   run.sh serve [--check] [FLEETD FLAGS]   run fleetd (harness pi-ctr) behind tailscale serve
-  run.sh migrate                          move v7 files into ~/.pic, once (migrate.sh --help)
-  run.sh proxy                            follow the proxy container's logs
-  run.sh proxy-stop                       stop the proxy container
+  run.sh proxy                            follow the logs of this route's proxy
+  run.sh proxy-stop                       delete this profile's proxies; the next
+                                             run starts its own again
   run.sh --help                           show this text
 
 Run options:
@@ -79,8 +73,8 @@ Run options:
                       the current folder is still mounted
 
 An image built from other sources than this checkout (Dockerfile, enforcer,
-zigpeek), or that records no source hash, is refused; rebuild with build.sh
-stale, or run it once as it is with PI_ALLOW_STALE_IMAGE=1.
+zigpeek) is refused; rebuild with build.sh stale, or run it once as it is with
+PI_ALLOW_STALE_IMAGE=1.
 
 PI_EXTRA_TUNNEL=HOST[,HOST...] (or https://HOST), in the shell or the env file,
 adds hosts to the profile's tunnel for runs behind pi-proxy.
@@ -180,7 +174,6 @@ case "${1:-}" in
     shift
     exec "$here/serve.sh" "$@"
     ;;
-  migrate) shift; exec "$here/migrate.sh" "$@" ;;
 esac
 
 if [ -n "$flag_image" ] && ! pi_pack_tag "$flag_image" >/dev/null; then
@@ -197,11 +190,6 @@ if [ -n "$flag_model_url" ] && ! pi_model_url_split "$flag_model_url" >/dev/null
   exit 2
 fi
 command -v jq >/dev/null 2>&1 || { pi_show "run.sh: jq not found; macOS 26 ships /usr/bin/jq, so check PATH (Linux: apt-get install jq)" >&2; exit 1; }
-legacy=$(pi_legacy_message "${PI_BACKUP_DIR:-}")
-if [ -n "$legacy" ]; then
-  pi_show "run.sh: $legacy" >&2
-  exit 2
-fi
 # Where a value came from, for messages: "" from the shell, else machine.env.
 from_machine() { # name
   [ "$(pi_machine_source "$1")" = env ] || printf ' (in %s)' "$(pi_show "$(pi_pic_home)/machine.env")"
@@ -337,7 +325,7 @@ case "${1:-}" in
     ;;
   images)
     [ $# -eq 1 ] || { pi_show "run.sh: images takes no arguments" >&2; exit 2; }
-    runtime=1 stale=0 nohash=0
+    runtime=1 stale=0
     command -v "$cli" >/dev/null 2>&1 && "$cli" system status >/dev/null 2>&1 || runtime=0
     printf '  %-7s %-16s %-6s %s\n' PACK TAG BUILT CAPABILITIES
     for p in $pi_pack_names; do
@@ -347,12 +335,8 @@ case "${1:-}" in
       if [ "$runtime" = 0 ]; then
         built='?'
       elif json=$("$cli" image inspect "$tag" 2>/dev/null); then
-        case $(pi_image_freshness "$(printf '%s\n' "$json" | pi_image_source_hash_from_json)" \
-                 "$(pi_pack_source_hash "$p" "$here/.." || true)") in
-          fresh) built=yes ;;
-          nohash) built=nohash; nohash=1 ;;
-          *) built=stale; stale=1 ;;
-        esac
+        if [ "$(printf '%s\n' "$json" | pi_image_source_hash_from_json)" = "$(pi_pack_source_hash "$p" "$here/.." || echo none)" ]; then built=yes
+        else built=stale; stale=1; fi
         c=$(printf '%s\n' "$json" | pi_image_capabilities_from_json)
         [ -z "$c" ] || caps=$c
       fi
@@ -361,8 +345,7 @@ case "${1:-}" in
       printf '%s %-7s %-16s %-6s %s\n' "$mark" "$p" "$tag" "$built" "$caps"
     done
     printf '* the effective image (%s); build one with: %s/build.sh PACK\n' "$pack_source" "$here"
-    [ "$stale" = 0 ] || printf 'stale: built from other sources than this checkout; run.sh refuses it. Rebuild: %s/build.sh stale\n' "$here"
-    [ "$nohash" = 0 ] || printf 'nohash: records no source hash (built before build.sh recorded one, or not by build.sh); run.sh refuses it. Rebuild: %s/build.sh stale\n' "$here"
+    [ "$stale" = 0 ] || printf 'stale: not built from this checkout; run.sh refuses it. Rebuild: %s/build.sh stale\n' "$here"
     [ "$runtime" = 1 ] || pi_show "run.sh: '$cli' is not answering, so BUILT is unknown; run 'container system start'" >&2
     exit 0
     ;;
@@ -420,11 +403,8 @@ if [ -n "$clone" ]; then
   fi
 fi
 
-if ! pi_port_valid "$port"; then
-  case $port in
-    ''|*[!0-9]*) pi_show "run.sh: PI_PROXY_PORT must be a number" >&2 ;;
-    *) pi_show "run.sh: PI_PROXY_PORT must be between 1 and 65535" >&2 ;;
-  esac
+if [ -n "${PI_PROXY_PORT:-}" ] && ! pi_port_valid "$PI_PROXY_PORT"; then
+  pi_show "run.sh: PI_PROXY_PORT must be a number between 1 and 65535" >&2
   exit 2
 fi
 
@@ -488,23 +468,15 @@ require_agent_image() {
   exit 1
 }
 
-# An image built from other sources than this checkout is refused: after a
-# pull moves a pin, the Dockerfile or the enforcer, it would run what the
-# checkout no longer describes. No run builds an image (a fleet turn must not
-# start a build); the refusal names the command. An image that records no
-# hash is refused too, with its own reason: it is not known to be current.
-# PI_ALLOW_STALE_IMAGE=1 runs either as it is.
+# Refuse an image not built from this checkout's sources, or that does not say
+# so. No run builds one: a fleet turn must not start a build.
 require_fresh_image() {
-  local json have want
+  local have want
   [ "${PI_ALLOW_STALE_IMAGE:-}" != 1 ] || return 0
-  json=$("$cli" image inspect "$image" 2>/dev/null) || return 0  # require_agent_image refused already
-  have=$(printf '%s\n' "$json" | pi_image_source_hash_from_json)
+  have=$("$cli" image inspect "$image" 2>/dev/null | pi_image_source_hash_from_json || true)
   want=$(pi_pack_source_hash "$pack" "$here/..") || { pi_show "run.sh: cannot hash the sources of the $pack pack below $here/.." >&2; exit 2; }
-  case $(pi_image_freshness "$have" "$want") in
-    fresh) return 0 ;;
-    nohash) pi_show "run.sh: image $image records no source hash (built before build.sh recorded one, or not by build.sh); rebuild: $here/build.sh stale" >&2 ;;
-    *) pi_show "run.sh: image $image is stale: built from other sources than this checkout ($(pi_pack_sources "$pack" | tr '\n' ' ' | sed 's/ $//')); rebuild: $here/build.sh stale" >&2 ;;
-  esac
+  [ "$have" != "$want" ] || return 0
+  pi_show "run.sh: image $image is stale: not built from this checkout ($(pi_pack_sources "$pack" | tr '\n' ' ' | sed 's/ $//')); rebuild: $here/build.sh stale" >&2
   pi_show "run.sh: or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" >&2
   exit 2
 }
@@ -532,7 +504,7 @@ clone_boot_script() {
   cat <<'EOF'
 d="/work/${PI_CLONE#*/}"
 if [ -e "$d" ] && [ ! -d "$d/.git" ]; then
-  pi_show "run.sh: $d exists but is not a git clone; delete the clone volume and retry" >&2
+  echo "run.sh: $d exists but is not a git clone; delete the clone volume and retry" >&2
   exit 1
 fi
 src="https://github.com/$PI_CLONE.git"
@@ -593,7 +565,7 @@ require_env_file() {
 # file holds only secrets, so a run that needs no key works without one; a
 # file that exists must still be private.
 require_env() {
-  local hint=""
+  local hint="" key
   # --allow-egress has no model server route.
   [ "$egress" = 1 ] || hint=", or send model calls to a model server on this Mac with --model-url http://gateway:8090 (or PI_MODEL_URL)"
   if [ ! -e "$env_file" ] && [ ! -L "$env_file" ]; then
@@ -603,26 +575,12 @@ require_env() {
   fi
   require_env_file
   [ -n "$model_key" ] || return 0
-  if ! grep -q "^$model_key=." "$env_file"; then
+  key=$(pi_env_value "$env_file" "$model_key" | sed 's/[[:space:]]*$//')
+  if [ -z "$key" ]; then
     pi_show "run.sh: set $model_key in $env_file$hint" >&2
     exit 1
   fi
-  if grep -q "^$model_key=$model_placeholder[[:space:]]*\$" "$env_file"; then
-    pi_show "run.sh: $model_key is still the placeholder" >&2
-    exit 1
-  fi
-}
-
-# Write the model key's last env-file line to $1, or remove $1 and exit.
-write_model_key() { # file
-  grep "^$model_key=" "$env_file" | tail -n 1 | tr -d '\r' > "$1" || true
-  if ! grep -q "^$model_key=." "$1"; then
-    rm -f "$1"
-    pi_show "run.sh: $model_key is empty" >&2
-    exit 1
-  fi
-  if grep -q "^$model_key=$model_placeholder[[:space:]]*\$" "$1"; then
-    rm -f "$1"
+  if [ "$key" = "$model_placeholder" ]; then
     pi_show "run.sh: $model_key is still the placeholder" >&2
     exit 1
   fi
@@ -675,78 +633,32 @@ ensure_network() {
   "$cli" network create --internal "$network_name" --subnet "$locked_subnet"
 }
 
-# A file keeps the key out of `container inspect pi-proxy`. With a model_url
-# that needs no key the file is empty, so no key lingers in pi-proxy.
-write_proxy_env() {
-  local old_umask tmp
-  mkdir -p "$cfg/private"
-  chmod 700 "$cfg/private"
-  old_umask=$(umask)
-  umask 077
-  tmp=$(mktemp "${proxy_env}.XXXXXX")
-  umask "$old_umask"
-  if [ -n "$model_key" ]; then write_model_key "$tmp"; fi
-  if [ -f "$proxy_env" ] && cmp -s "$tmp" "$proxy_env"; then
-    rm -f "$tmp"
-  else
-    mv "$tmp" "$proxy_env"
-  fi
-  chmod 600 "$proxy_env"
-  rm -f "$cfg/proxy.env" # old location
-}
-
-# Egress mode has no proxy to add the key, so the container gets a private file
-# with the real key plus the filtered pi.env values. It lives in private/ and is
-# mounted only in egress mode; normal and manual mode still never see the key.
-write_egress_env() {
-  local old_umask tmp
-  mkdir -p "$cfg/private"
-  chmod 700 "$cfg/private"
-  old_umask=$(umask)
-  umask 077
-  tmp=$(mktemp "${egress_env}.XXXXXX")
-  umask "$old_umask"
-  write_model_key "$tmp"
-  if [ -s "$cfg/pi.env" ]; then cat "$cfg/pi.env" >> "$tmp"; fi
-  if [ -f "$egress_env" ] && cmp -s "$tmp" "$egress_env"; then
-    rm -f "$tmp"
-  else
-    mv "$tmp" "$egress_env"
-  fi
-  chmod 600 "$egress_env"
-}
-
-# Pi gets only the GitHub token and commit identity; a profile with
-# github_token false (offline) drops the token. A token is optional: an empty result removes the generated file so a
-# removed host token cannot linger.
-write_pi_env() {
-  local old_umask tmp found=0 line value
-  mkdir -p "$cfg"
-  if [ ! -e "$env_file" ]; then rm -f "$cfg/pi.env"; return 0; fi
-  old_umask=$(umask)
-  umask 077
-  tmp=$(mktemp "${cfg}/pi.env.XXXXXX")
-  umask "$old_umask"
-  : > "$tmp"
-  for name in GITHUB_TOKEN GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL; do
-    if [ "$name" = GITHUB_TOKEN ] && [ "$pi_gets_token" != 1 ]; then continue; fi
-    line=$(grep "^${name}=" "$env_file" | tail -n 1 | tr -d '\r' || true)
-    value=${line#*=}
-    if [ -n "$value" ]; then
-      printf '%s\n' "$line" >> "$tmp"
-      found=1
-    fi
+# NAME=VALUE from the env file for each name that has a value.
+env_lines() { # names...
+  local name value
+  for name in "$@"; do
+    value=$(pi_env_value "$env_file" "$name")
+    [ -z "$value" ] || printf '%s=%s\n' "$name" "$value"
   done
-  if [ "$found" = 0 ]; then
-    rm -f "$tmp" "$cfg/pi.env"
-    return 0
-  fi
-  if [ -f "$cfg/pi.env" ] && cmp -s "$tmp" "$cfg/pi.env"; then
-    rm -f "$tmp"
-  else
-    mv "$tmp" "$cfg/pi.env"
-  fi
-  chmod 600 "$cfg/pi.env"
+}
+
+# This run's own env file, since `container run` reads it after the host lock
+# is released: commit identity, the GitHub token when Pi gets one, and the
+# provider's key only with --allow-egress. It is named by PID, which exec
+# keeps; each start removes the files of runs that have ended.
+write_run_env() {
+  local f pid names="GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL"
+  mkdir -p "$cfg/private"
+  chmod 700 "$cfg/private"
+  for f in "$cfg/private"/run-*.env; do
+    pid=${f##*/run-} pid=${pid%.env}
+    [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null || rm -f "$f"
+  done
+  [ "$pi_gets_token" != 1 ] || names="GITHUB_TOKEN $names"
+  [ "$egress" != 1 ] || names="$model_key $names"
+  run_env="$cfg/private/run-$$.env"
+  # shellcheck disable=SC2086
+  (umask 077; env_lines $names > "$run_env")
 }
 
 ensure_nvim_mounts() {
@@ -775,7 +687,7 @@ image_capabilities() {
 require_image_capability() { # capabilities, name
   local caps=$1 name=$2
   if [ -z "$caps" ]; then
-    pi_show "run.sh: image $image has no capability metadata, so it predates the egress lock; run: $here/build.sh $pack" >&2
+    pi_show "run.sh: image $image has no capability metadata, so it may lack the egress lock; run: $here/build.sh $pack" >&2
     exit 1
   fi
   case ",$caps," in
@@ -889,8 +801,6 @@ guard_fleet_state() {
   fleet_state=$dir_phys
 }
 
-addr_file() { printf '%s\n' "$cfg/private/proxy.addr"; }
-
 # Read the proxy container's state. The shape handling lives in lib/inspect.sh.
 # Return "absent" only when inspect itself failed; an existing container whose
 # state we cannot parse is "unknown" and must be recreated, not reused.
@@ -925,19 +835,22 @@ add_zig_cache_args() { # project path
     -e "ZIG_LOCAL_CACHE_DIR=/root/.cache/zig-local/$key")
 }
 
-# pi-proxy's egress profile and model route: the provider's hosts, which it
+# This run's route: the egress profile, the provider's hosts, which pi-proxy
 # intercepts, and how it adds the key; with an http model_url, the model
 # server those calls go to instead, with no key. gateway is the default
 # network's gateway: the Mac side of the container bridge.
-set_model_upstream() {
-  local hostport host port gw
-  upstream_env=(-e "PI_PROXY_EGRESS=$egress_mode" -e "PI_PROXY_TUNNEL=$egress_tunnel" -e "PI_PROXY_MODEL_RULE=$egress_model_rule"
+#
+# Each route has its own proxy, so no run changes another's egress. Its port
+# comes from the route too: a running VM is locked to one address and port, so
+# it cannot use another route's proxy that takes over the address.
+set_route() {
+  local hostport host gw id
+  route_env=(-e "PI_PROXY_EGRESS=$egress_mode" -e "PI_PROXY_TUNNEL=$egress_tunnel" -e "PI_PROXY_MODEL_RULE=$egress_model_rule"
     -e "PI_PROXY_ROUTE=$provider" -e "PI_PROXY_ROUTE_HOSTS=$provider_hosts" -e "PI_PROXY_KEY_NAME=$provider_key"
     -e "PI_PROXY_AUTH_HEADER=$provider_header" -e "PI_PROXY_AUTH_PREFIX=$provider_prefix" -e "PI_PROXY_PLACEHOLDER=$model_placeholder")
   if pi_model_url_is_http "$model_url"; then
     hostport=$(pi_model_url_split "$model_url")
     host=${hostport% *}
-    port=${hostport#* }
     if [ "$host" = gateway ]; then
       gw=$("$cli" network inspect default 2>/dev/null | pi_network_gateway_from_json || true)
       if ! valid_ip "$gw"; then
@@ -950,67 +863,63 @@ set_model_upstream() {
         exit 1
       fi
     fi
-    upstream_env+=(-e "PI_PROXY_MODEL_HOST=$host" -e "PI_PROXY_MODEL_PORT=$port")
+    route_env+=(-e "PI_PROXY_MODEL_HOST=$host" -e "PI_PROXY_MODEL_PORT=${hostport#* }")
   fi
+  id=$(printf '%s\n' "${route_env[@]}" "$locked_subnet" "$network_name" "$proxy_image" "${PI_PROXY_PORT:-}" | pi_sha256 | cut -c1-8)
+  port=${PI_PROXY_PORT:-$((20000 + 16#$id % 40000))}
+  proxy_name="$(pi_proxy_prefix "$cfg")-$id"
+  route_dir="$cfg/proxies/$id"
 }
 
+ensure_proxy_image() { # source hash
+  local built="$cfg/private/proxy-image"
+  [ "$(cat "$built" 2>/dev/null)" = "$1" ] && "$cli" image inspect "$proxy_image" >/dev/null 2>&1 && return 0
+  "$cli" build -t "$proxy_image" -f "$here/Dockerfile.proxy" "$here"
+  printf '%s\n' "$1" > "$built"
+}
+
+# Start or reuse the route's proxy. Its stamp is the proxy source and the key
+# it was started with; when either changes, it is replaced.
 ensure_proxy() {
-  local stamp image_hash config_hash old_image old_config image_stale config_stale state
-  mkdir -p "$cfg/certs" "$cfg/private"
-  chmod 700 "$cfg/private"
-  write_proxy_env
-  stamp="$cfg/proxy.stamp"
-  image_hash=$(hash_files "$here/proxy.py" "$here/Dockerfile.proxy")
-  config_hash=$( { cat "$proxy_env" 2>/dev/null || true; printf '%s\n' "$port" "$locked_subnet" "$network_name" "$proxy_image" ${upstream_env[@]+"${upstream_env[@]}"}; } | pi_sha256 | awk '{print $1}' )
-  old_image=""
-  old_config=""
-  if [ -f "$stamp" ]; then read -r old_image old_config < "$stamp" || true; fi
-  image_stale=0
-  config_stale=0
-  [ "$old_image" = "$image_hash" ] || image_stale=1
-  [ "$old_config" = "$config_hash" ] || config_stale=1
-  if ! "$cli" image inspect "$proxy_image" >/dev/null 2>&1; then
-    image_stale=1
+  local source want state addr="$route_dir/private/proxy.addr"
+  mkdir -p "$route_dir/certs" "$route_dir/private"
+  chmod 700 "$cfg/proxies" "$route_dir/private"
+  source=$(hash_files "$here/proxy.py" "$here/Dockerfile.proxy")
+  ensure_proxy_image "$source"
+  want="$source $(env_lines $model_key | pi_sha256 | awk '{print $1}')"
+  state=$(proxy_state)
+  if [ "$state" != absent ] && [ "$(cat "$route_dir/stamp" 2>/dev/null)" != "$want" ]; then
+    [ "$state" != running ] || pi_show "run.sh: the key or proxy.py changed; replacing $proxy_name, so runs using it lose their connection" >&2
+    state=stale
   fi
-  if [ "$image_stale" = 1 ] || [ "$config_stale" = 1 ]; then
-    "$cli" delete --force "$proxy_name" >/dev/null 2>&1 || true
-    if [ "$image_stale" = 1 ]; then
-      "$cli" build -t "$proxy_image" -f "$here/Dockerfile.proxy" "$here"
-    fi
-    printf '%s %s\n' "$image_hash" "$config_hash" > "$stamp"
-  fi
-  state=$(proxy_state || true)
-  case "$state" in
+  case $state in
     running)
-      # proxy.py publishes its address once, when it starts. A running proxy
-      # without the file would leave proxy_ip waiting for nothing.
-      [ -f "$(addr_file)" ] && return
+      # proxy.py publishes its address once, when it starts.
+      [ ! -f "$addr" ] || return 0
       pi_show "run.sh: $proxy_name is running but published no address; restarting it" >&2
       "$cli" stop "$proxy_name" >/dev/null 2>&1 || true
       "$cli" start "$proxy_name"
       return ;;
     stopped|stopping)
-      rm -f "$(addr_file)"
+      rm -f "$addr"
       "$cli" start "$proxy_name"
       return ;;
-    absent)
-      ;;
-    *)
-      # Unknown/unparseable state: recreate to avoid a name collision.
-      "$cli" delete --force "$proxy_name" >/dev/null 2>&1 || true
-      ;;
+    absent) ;;
+    *) "$cli" delete --force "$proxy_name" >/dev/null 2>&1 || true ;;
   esac
-  # Drop a stale address; proxy.py publishes only after binding.
-  rm -f "$(addr_file)"
+  rm -f "$addr" "$route_dir/stamp"
+  # A file keeps the key out of `container inspect`.
+  (umask 077; env_lines $model_key > "$route_dir/private/proxy.env")
   "$cli" run -d --name "$proxy_name" --init \
     --cpus 1 --memory 1G \
     --network default --network "$network_name" \
     -e "PI_PROXY_PORT=$port" \
     -e "PI_PROXY_LOCKED_CIDR=$locked_subnet" \
     -e PI_ENV_FILE=/private/proxy.env \
-    ${upstream_env[@]+"${upstream_env[@]}"} \
-    -v "$cfg/private:/private" -v "$cfg/certs:/certs" \
+    "${route_env[@]}" \
+    -v "$route_dir/private:/private" -v "$route_dir/certs:/certs" \
     "$proxy_image" >/dev/null
+  printf '%s\n' "$want" > "$route_dir/stamp"
 }
 
 # Ask from inside pi-proxy, the same path Pi uses.
@@ -1025,7 +934,7 @@ raise SystemExit(0 if body == b"pi-container-proxy\n" else 1)' \
 
 proxy_ip() {
   local file ip i tries
-  file=$(addr_file)
+  file="$route_dir/private/proxy.addr"
   ip=""
   i=0
   tries="${PI_PROXY_WAIT:-90}"
@@ -1059,13 +968,14 @@ trap release_host_lock EXIT
 
 if [ "${1:-}" = proxy-stop ]; then
   acquire_host_lock
-  "$cli" stop "$proxy_name" >/dev/null 2>&1 || true
-  release_host_lock
+  proxies=$(pi_profile_proxies "$cli" "$cfg") || { pi_show "run.sh: cannot list containers; run 'container system start'" >&2; exit 1; }
+  for p in $proxies; do "$cli" delete --force "$p"; done
+  rm -rf "$cfg/proxies"
   exit 0
 fi
 
-# Runs before the clone boot script in normal mode and, when pi.env is
-# available, in manual clone mode. Keep GIT_AUTHOR_* sufficient for both
+# Runs before the clone boot script in normal mode and, with an env
+# file, in manual clone mode. Keep GIT_AUTHOR_* sufficient for both
 # identities so the documented env file works for commits.
 read -r -d '' prep <<'EOF' || true
 if [ -n "${HTTPS_PROXY:-}" ]; then
@@ -1100,21 +1010,11 @@ if [ "$manual" = 1 ]; then
     pi_show "run.sh: clone volume: $clone_vol" >&2
     boot=$(clone_boot_script)
     args+=(-v "$clone_vol:/work" -w /work -e "PI_CLONE=$clone")
-    # Refresh the filtered env from the host file so a removed token cannot
-    # linger in a generated pi.env from an earlier run.
-    if [ -f "$env_file" ]; then
-      require_env_file
-      write_pi_env
-    else
-      rm -f "$cfg/pi.env"
-    fi
-    manual_pi_env=0
-    if [ -s "$cfg/pi.env" ]; then
-      manual_pi_env=1
-      args+=(--env-file "$cfg/pi.env")
-    fi
+    [ ! -e "$env_file" ] || require_env_file
+    write_run_env
     set -- bash -c "$boot" boot "$@"
-    if [ "$manual_pi_env" = 1 ]; then
+    if [ -s "$run_env" ]; then
+      args+=(--env-file "$run_env")
       set -- bash -c "$prep" prep "$@"
     fi
   else
@@ -1153,33 +1053,28 @@ if [ "${1:-}" != proxy ]; then
   [ "$egress" = 1 ] || require_image_capability "$image_caps" netlock
 fi
 acquire_host_lock
-write_pi_env
+write_run_env
 ensure_settings
 run_network=$network_name
 if [ "$egress" = 1 ]; then
   # No proxy, CA, or locked network: this mode is deliberately unsandboxed.
   run_network=default
-  write_egress_env
   ensure_volume "$agent_volume" agent
   release_host_lock
 else
-  if [ "${PI_SKIP_HOST_SETUP:-}" = 1 ]; then
-    proxy_ip_value="${PI_SKIP_PROXY_IP:-${locked_subnet%/*}}"
-    proxy_ip_value="${proxy_ip_value%.*}.2"
-  else
-    ensure_network
-    set_model_upstream
-    ensure_proxy
-    if [ "${1:-}" = proxy ]; then
-      release_host_lock
-      exec "$cli" logs -f "$proxy_name"
-    fi
-    proxy_ip_value=$(proxy_ip)
+  ensure_network
+  set_route
+  ensure_proxy
+  if [ "${1:-}" = proxy ]; then
+    release_host_lock
+    exec "$cli" logs -f "$proxy_name"
   fi
+  proxy_ip_value=$(proxy_ip)
   release_host_lock
   proxy_url="http://${proxy_ip_value}:${port}"
-  if [ "${1:-}" != proxy ] && [ -z "$fleet_state" ] && [ "$scratch" = 0 ]; then ensure_volume "$agent_volume" agent; fi
-  [ -f "$ca_file" ] || { pi_show "run.sh: missing $ca_file; start the proxy or unset PI_SKIP_HOST_SETUP" >&2; exit 1; }
+  ca_file="$route_dir/certs/ca.pem"
+  if [ -z "$fleet_state" ] && [ "$scratch" = 0 ]; then ensure_volume "$agent_volume" agent; fi
+  [ -f "$ca_file" ] || { pi_show "run.sh: missing $ca_file; run: $here/run.sh proxy-stop" >&2; exit 1; }
 fi
 
 args=(run --rm -i --init --network "$run_network"
@@ -1189,7 +1084,6 @@ args=(run --rm -i --init --network "$run_network"
   -e GH_TELEMETRY=0
   -e PI_CODING_AGENT_DIR=/root/.pi/agent)
 if [ "$egress" = 1 ]; then
-  args+=(--env-file "$egress_env")
   pi_show "run.sh: egress mode: default network; the container gets the real $model_key" >&2
 else
   args+=(-e "$provider_key=$model_placeholder"
@@ -1213,7 +1107,7 @@ fi
 [ -n "$fleet_state" ] || [ "$scratch" = 1 ] || args+=(-v "$agent_volume:/root/.pi/agent")
 args+=(-v "$settings_file:/root/.pi/agent/settings.json:ro")
 if [ -n "$model_context" ]; then args+=(-v "$(write_models_json "$@"):/root/.pi/agent/models.json:ro"); fi
-if [ "$egress" != 1 ] && [ -s "$cfg/pi.env" ]; then args+=(--env-file "$cfg/pi.env"); fi
+if [ -s "$run_env" ]; then args+=(--env-file "$run_env"); fi
 if [ -n "$clone" ]; then
   add_zig_cache_args "/work/${clone#*/}"
 else

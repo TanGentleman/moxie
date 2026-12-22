@@ -73,8 +73,6 @@ pi_mirror_ready() { # path
   [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/HEAD" ] && [ -d "$1/objects" ] && [ -d "$1/refs" ]
 }
 
-# The v7 locations pic migrate moves into $PIC_HOME. Prints each that still
-# exists, except the backup dir in use (kept by overrides.env or PI_BACKUP_DIR).
 # Paths below the home folder as $HOME/..., so messages and generated files
 # don't spell out the user's home folder.
 pi_show() { # text
@@ -86,30 +84,4 @@ pi_show() { # text
     s=${s#*"$h/"}
   done
   printf '%s\n' "$out$s"
-}
-
-# The v7 paths still present, as one $HOME/... line.
-pi_legacy_message() { # backup dir in use
-  local legacy
-  legacy=$(pi_legacy_paths "$1" | tr '\n' ' ')
-  [ -n "$legacy" ] || return 0
-  pi_show "pi-container now keeps its files in $(pi_pic_home); run pic migrate to move ${legacy% }"
-}
-
-pi_legacy_paths() { # backup dir in use
-  local h=${HOME%/} p
-  for p in "$h/.config/pi-container" "$h/pi-backups" "$h/.fleet"; do
-    [ -e "$p" ] || [ -L "$p" ] || continue
-    [ "$p" = "${1%/}" ] && continue
-    printf '%s\n' "$p"
-  done
-}
-
-# Device number, to refuse a move that would copy across filesystems.
-pi_path_dev() { # path
-  if stat -c %d "$1" >/dev/null 2>&1; then
-    stat -c %d "$1"
-  else
-    stat -f %d "$1"
-  fi
 }

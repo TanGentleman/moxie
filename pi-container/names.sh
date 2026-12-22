@@ -2,7 +2,7 @@
 #
 # An instance isolates Pi's agent volume within a profile. A profile is a
 # PI_CONFIG_DIR: the default profile keeps the original names, while another
-# config directory gets its own proxy, network, subnet, agent volumes, and
+# config directory gets its own proxies, network, subnet, agent volumes, and
 # clone volumes. The agent image and builder cache stay shared; each profile has
 # its own proxy image.
 
@@ -10,7 +10,7 @@ pi_default_instance=default
 
 # Everything pi-container and fleetd write lives below one root: the default
 # profile in config/, other profiles in profiles/<name>, clear.sh backups in
-# backups/, fleetd data in fleet/, the lock, and overrides.env.
+# backups/, fleetd data in fleet/, the lock, and machine.env.
 pi_pic_home() {
   local h=${PIC_HOME:-${HOME%/}/.pic}
   printf '%s\n' "${h%/}"
@@ -60,10 +60,18 @@ pi_profile_label() { # cfg
   printf '%s\n' "${id:-default}"
 }
 
-pi_proxy_name() { # cfg
+# A profile's proxies are PREFIX-<8 hex>, one per route (run.sh set_route).
+pi_proxy_prefix() { # cfg
   local id
   id=$(pi_profile_id "$1")
   printf 'pi-proxy%s\n' "${id:+-$id}"
+}
+
+# Status 1 when the runtime does not answer.
+pi_profile_proxies() { # cli, cfg
+  local names
+  names=$("$1" list -a -q 2>/dev/null) || return 1
+  printf '%s\n' "$names" | grep -E "^$(pi_proxy_prefix "$2")-[0-9a-f]{8}\$" || true
 }
 
 pi_network_name() { # cfg

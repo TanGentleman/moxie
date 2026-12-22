@@ -28,7 +28,7 @@ cfg=${PI_CONFIG_DIR:-$(pi_default_config_dir)}
 out="$here/fixtures/container"
 image=$(bash "$root/run.sh" config --json | jq -r .tag)
 network=${PI_NETWORK_NAME:-$(pi_network_name "$cfg")}
-proxy=${PI_PROXY_NAME:-$(pi_proxy_name "$cfg")}
+proxy=$(pi_profile_proxies "$cli" "$cfg" | head -n 1)
 provenance="$out/provenance.txt"
 vol=""
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/pi-fixtures.XXXXXX")
@@ -106,7 +106,7 @@ say "## Proxy container"
 if "$cli" inspect "$proxy" 2>/dev/null | jq -e '.[0].status.state == "running"' >/dev/null 2>&1; then
   capture inspect/proxy-running.json "$cli" inspect "$proxy"
 else
-  say "kept inspect/proxy-running.json  ($proxy is not running; start it and re-run)"
+  say "kept inspect/proxy-running.json  (no proxy is running; start one and re-run)"
   status=1
 fi
 say ""

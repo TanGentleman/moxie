@@ -151,21 +151,21 @@ pi_config_json() { # image, image-source, egress, egress-source, model_url, mode
       + (if $extra == "" then {} else {extra_tunnel: ($extra | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))} end)'
 }
 
-# The pic NAME=value files, overrides.env and machine.env. Line 1 is
-# "# pic KIND v1" (text after a comma is a note); then blank lines, "#"
-# comments, and NAME=value lines, each NAME from KEYS and set once. A value is
-# the rest of its line, carriage returns removed: no quotes, no expansion.
+# Read machine.env. Line 1 is "# pic machine v1" (text after a comma is a
+# note); then blank lines, "#" comments, and NAME=value lines, each NAME from
+# KEYS and set once. A value is the rest of its line, carriage returns
+# removed: no quotes, no expansion.
 # Names that look like secrets are refused: secrets stay in the env file.
 # Prints "LINE<tab>NAME<tab>VALUE" per setting, or the problem, returning 1.
-pi_kv_read() { # file, kind, keys
-  local f=$1 kind=$2 keys=$3 line n=0 k v seen=" "
+pi_kv_read() { # file, keys
+  local f=$1 keys=$2 line n=0 k v seen=" "
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     line=${line%$'\r'}
     if [ "$n" -eq 1 ]; then
       case $line in
-        "# pic $kind v1"|"# pic $kind v1,"*) continue ;;
-        *) printf '%s: line 1 must start "# pic %s v1"; this pic reads only v1\n' "$f" "$kind"; return 1 ;;
+        "# pic machine v1"|"# pic machine v1,"*) continue ;;
+        *) printf '%s: line 1 must start "# pic machine v1"\n' "$f"; return 1 ;;
       esac
     fi
     case $line in ''|'#'*) continue ;; esac
@@ -184,40 +184,11 @@ pi_kv_read() { # file, kind, keys
     seen="$seen$k "
     printf '%d\t%s\t%s\n' "$n" "$k" "$v"
   done < "$f"
-  [ "$n" -gt 0 ] || { printf '%s is empty; line 1 must start "# pic %s v1"\n' "$f" "$kind"; return 1; }
+  [ "$n" -gt 0 ] || { printf '%s is empty; line 1 must start "# pic machine v1"\n' "$f"; return 1; }
 }
 
-# $PIC_HOME/overrides.env holds the paths pic migrate left in place
-# (pi_kv_read, kind "overrides"): absolute paths, or paths that start with
-# $HOME. An env var of the same name wins. Sets pi_overrides_error and returns
-# 1 on a symlink, a group/world-readable file, or a bad line.
-pi_overrides_keys="PI_BACKUP_DIR PI_ENV_FILE"
-pi_overrides_error=""
-
-pi_overrides_load() { # file
-  local f=$1 lines n k v
-  pi_overrides_error=""
-  [ -e "$f" ] || [ -L "$f" ] || return 0
-  if [ -L "$f" ] || [ ! -f "$f" ]; then pi_overrides_error=$(printf '%s must be a regular file' "$f"); return 1; fi
-  case $(pi_file_mode "$f") in
-    600|400) ;;
-    *) pi_overrides_error=$(printf '%s must be mode 600 (chmod 600)' "$f"); return 1 ;;
-  esac
-  lines=$(pi_kv_read "$f" overrides "$pi_overrides_keys") || { pi_overrides_error=$lines; return 1; }
-  while IFS=$'\t' read -r n k v; do
-    [ -n "$k" ] || continue
-    case $v in
-      /*) ;;
-      '$HOME'|'$HOME/'*) v=${HOME%/}${v#\$HOME} ;;
-      *) pi_overrides_error=$(printf '%s:%d: %s must be an absolute path or start with $HOME' "$f" "$n" "$k"); return 1 ;;
-    esac
-    [ -n "${!k:-}" ] || printf -v "$k" '%s' "$v"
-  done <<<"$lines"
-}
-
-# $PIC_HOME/machine.env holds what differs between Macs (pi_kv_read, kind
-# "machine"): the run settings and the local model server's. You write it; no
-# tool does. Each name the shell leaves empty takes the file's value, so the
+# $PIC_HOME/machine.env holds what differs between Macs: the run settings and
+# the local model server's. You write it; no tool does. Each name the shell leaves empty takes the file's value, so the
 # order is a flag, the shell, machine.env, the default. run.sh checks the PI_*
 # values as it checks the shell's; spikes/local-model's model reads LOCAL_*.
 # PI_MODEL_URL sends every prompt, and the code Pi reads, to the host it names,
@@ -247,7 +218,7 @@ pi_machine_load() { # file
   if [ $((8#$mode & 022)) -ne 0 ]; then
     pi_machine_error=$(printf '%s is mode %s, so group or others can change where Pi sends prompts; run: chmod go-w %s' "$(pi_show "$f")" "$mode" "$(pi_show "$f")"); return 1
   fi
-  lines=$(pi_kv_read "$f" machine "$pi_machine_keys") || { pi_machine_error=$lines; return 1; }
+  lines=$(pi_kv_read "$f" "$pi_machine_keys") || { pi_machine_error=$lines; return 1; }
   while IFS=$'\t' read -r n k v; do
     [ -n "$k" ] && [ -n "$v" ] && [ -z "${!k:-}" ] || continue
     printf -v "$k" '%s' "$v"

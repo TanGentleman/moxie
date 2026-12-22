@@ -103,28 +103,7 @@ eq "min machine" "$(pi_config_pick "" min full machine)" "pick names machine.env
 eq "zig flag" "$(pi_config_pick zig min full machine)" "a flag beats machine.env"
 
 
-o="$tmp/overrides.env"
-load() { # content -> "status|PI_BACKUP_DIR|PI_ENV_FILE|error"
-  printf '%b' "$1" > "$o"; chmod 600 "$o"
-  (unset PI_BACKUP_DIR PI_ENV_FILE; ${2:+export PI_ENV_FILE=$2}
-   pi_overrides_load "$o"; printf '%s|%s|%s|%s' "$?" "${PI_BACKUP_DIR:-}" "${PI_ENV_FILE:-}" "$pi_overrides_error")
-}
-eq "0|/b|/e|" "$(load '# pic overrides v1, written x\n# moved a -> b\n\nPI_BACKUP_DIR=/b\nPI_ENV_FILE=/e\n')" "overrides set path keys"
-eq "0|/b|/mine|" "$(load '# pic overrides v1\nPI_BACKUP_DIR=/b\nPI_ENV_FILE=/e' /mine)" "an env var beats overrides.env"
-eq "0|||" "$(pi_overrides_load "$tmp/absent"; printf '%s|||' "$?")" "no overrides.env is fine"
-for bad in '# pic overrides v2\n' '' 'PI_BACKUP_DIR=/b\n' '# pic overrides v1\nPI_IMAGE=/min\n' \
-           '# pic overrides v1\nPI_BACKUP_DIR=rel\n' '# pic overrides v1\nPI_BACKUP_DIR\n' '# pic overrides v10\n'; do
-  case $(load "$bad") in 1*) pass ;; *) fail "overrides.env accepted [$bad]" ;; esac
-done
-printf '# pic overrides v1\n' > "$o"; chmod 644 "$o"
-pi_overrides_load "$o" && fail "a mode-644 overrides.env was read" || pass
-ln -s "$o" "$tmp/link.env"
-pi_overrides_load "$tmp/link.env" && fail "a symlinked overrides.env was read" || pass
-eq "0|$HOME/b|$HOME|" "$(load '# pic overrides v1\nPI_BACKUP_DIR=$HOME/b\nPI_ENV_FILE=$HOME\n')" "overrides.env expands a leading \$HOME"
-case $(load '# pic overrides v1\nPI_BACKUP_DIR=$HOMEX/b\n') in 1*) pass ;; *) fail "overrides.env accepted \$HOMEX" ;; esac
-contains "only PI_BACKUP_DIR PI_ENV_FILE may be set here" "$(load '# pic overrides v1\nPI_IMAGE=/min\n')" "overrides.env takes no machine.env name"
-
-# machine.env: the same reader, its own names, no secrets.
+# machine.env: a fixed list of names, no secrets.
 m="$tmp/machine.env"
 mload() { # content -> "status|PI_IMAGE|PI_MODEL_URL|LOCAL_MODEL_CONTEXT|names|error"
   printf '%b' "$1" > "$m"; chmod 644 "$m"
@@ -143,8 +122,7 @@ mbad() { # content, error part
 }
 mbad '' 'is empty; line 1 must start "# pic machine v1"'
 mbad 'PI_IMAGE=min\n' 'line 1 must start "# pic machine v1"'
-mbad '# pic machine v2\n' 'this pic reads only v1'
-mbad '# pic overrides v1\n' 'line 1 must start "# pic machine v1"'
+mbad '# pic machine v2\n' 'line 1 must start "# pic machine v1"'
 mbad '# pic machine v1\nPI_BACKUP_DIR=/b\n' 'machine.env:2: only PI_IMAGE PI_EGRESS PI_MODEL_URL PI_MODEL_CONTEXT LOCAL_MODEL LOCAL_MODEL_CONTEXT LOCAL_MODEL_REQUESTS LOCAL_MODEL_SERVER_ARGS may be set here'
 mbad '# pic machine v1\nOPENROUTER_API_KEY=sk\n' 'machine.env:2: OPENROUTER_API_KEY looks like a secret; secrets go in the env file'
 mbad '# pic machine v1\nGITHUB_TOKEN=x\n' 'GITHUB_TOKEN looks like a secret'

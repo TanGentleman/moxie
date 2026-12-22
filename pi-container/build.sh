@@ -101,18 +101,14 @@ if [ "$pack" = all ]; then
     build_pack "$p" "$@"
   done
 elif [ "$pack" = stale ]; then
-  # Packs that are not built stay unbuilt; an image with no recorded hash
-  # is rebuilt too, as run.sh refuses it.
+  # Packs that are not built stay unbuilt.
   "$cli" system status >/dev/null 2>&1 || { echo "build.sh: '$cli' is not answering; run 'container system start'" >&2; exit 1; }
   rebuilt=""
   for p in $pi_pack_names; do
     json=$("$cli" image inspect "$(pi_pack_tag "$p")" 2>/dev/null) || continue
     want=$(pi_pack_source_hash "$p" "$here/..") || { echo "build.sh: cannot hash the sources of $p" >&2; exit 1; }
-    case $(pi_image_freshness "$(printf '%s\n' "$json" | pi_image_source_hash_from_json)" "$want") in
-      fresh) continue ;;
-      nohash) echo "build.sh: $p records no source hash (built before build.sh recorded one, or not by build.sh)" >&2 ;;
-      *) echo "build.sh: $p is stale: built from other sources than this checkout" >&2 ;;
-    esac
+    [ "$(printf '%s\n' "$json" | pi_image_source_hash_from_json)" != "$want" ] || continue
+    echo "build.sh: $p is stale: not built from this checkout" >&2
     build_pack "$p" "$@"
     rebuilt="$rebuilt $p"
   done

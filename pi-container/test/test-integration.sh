@@ -23,9 +23,9 @@ chmod +x "$fake" "$run_sh" "$clear_sh"
 # The test runner may itself be running inside pi (PI_CLONE, PI_INSTANCE, ...),
 # so clear every variable run.sh and clear.sh read before any case runs. Cases
 # set what they need explicitly.
-unset PI_INSTANCE PI_CLONE PI_PROXY_PORT PI_PROXY_NAME PI_NETWORK_NAME \
+unset PI_INSTANCE PI_CLONE PI_PROXY_PORT PI_NETWORK_NAME \
   PI_PROXY_IMAGE PI_LOCKED_SUBNET PI_AGENT_VOLUME PI_SETTINGS_FILE \
-  PI_SKIP_HOST_SETUP PI_SKIP_PROXY_IP PI_BACKUP_DIR PI_CONFIG_DIR PI_ENV_FILE \
+  PI_BACKUP_DIR PI_CONFIG_DIR PI_ENV_FILE \
   PI_NVIM_CONFIG PI_NVIM_DATA PI_NVIM_STATE PI_NVIM_CACHE \
   PI_CPUS PI_MEMORY PI_PROXY_WAIT PI_LOCK_WAIT PI_SOURCE_ONLY TZ COLORTERM PIC_HOME \
   PI_EXTRA_TUNNEL PI_EGRESS PI_IMAGE PI_MODEL_URL
@@ -90,10 +90,9 @@ new_case() { # name
   world="$t/world"
   logfile="$t/log"
   case_env=""
-  mkdir -p "$home" "$cfg/certs" "$cfg/private" \
+  mkdir -p "$home" "$cfg" \
     "$world/images" "$world/networks" "$world/containers" "$world/volumes" \
     "$t/project"
-  : > "$cfg/certs/ca.pem"
   printf 'OPENROUTER_API_KEY=sk-or-v1-real\nGITHUB_TOKEN=ghp_test\nGIT_AUTHOR_NAME=Test\nGIT_AUTHOR_EMAIL=test@example.com\n' > "$cfg/env"
   chmod 600 "$cfg/env"
 }
@@ -146,9 +145,12 @@ network_json() { # subnet [mode]
     "$mode" "$subnet" "$subnet"
 }
 
-proxy_running_json() {
-  printf '[{"id":"pi-proxy","configuration":{"name":"pi-proxy"},"status":{"state":"running"}}]'
-}
+# From the log: each proxy started, and the env file and proxy of the last run.
+proxies() { sed -n 's/^CALL run -d --name \([^ ]*\) .*/\1/p' "$logfile"; }
+proxy_dir() { printf '%s/proxies/%s\n' "$cfg" "$(proxies | tail -n 1 | sed 's/.*-//')"; }
+run_env() { sed -n 's/^CALL run --rm .*--env-file \([^ ]*\) .*/\1/p' "$logfile" | tail -n 1; }
+run_env_text() { local f; f=$(run_env); [ -z "$f" ] || cat "$f"; }
+mode_of() { stat -Lc %a "$1" 2>/dev/null || stat -Lf %Lp "$1"; }
 
 # Run a pi-container script in the isolated world. The default profile is used,
 # so PI_CONFIG_DIR stays unset and cfg resolves to $HOME/.pic/config.
@@ -169,8 +171,6 @@ case_normal_run() {
   image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   (
     cd "$t/project" || exit 1
     pi "$run_sh" pi
@@ -180,7 +180,6 @@ case_normal_run() {
   log_has "pi-full:local" "agent image named"
   log_has "volume create" "agent volume created"
   log_has "build -t pi-proxy:local" "proxy image built on first run"
-  log_has "delete --force pi-proxy" "stale proxy deleted before rebuild"
   log_has "exec pi-proxy" "proxy health checked from inside"
   log_has "/root/.pi/agent/settings.json:ro" "settings mounted read-only"
   log_lacks "network create" "existing host-only network reused"
@@ -191,13 +190,11 @@ case_normal_run() {
   contains 'lastChangelogVersion' "$settings" "settings seeds lastChangelogVersion"
   contains "\"$pi_now\"" "$settings" "settings version comes from image env"
   contains 'deepseek/deepseek-v4.1-flash-1214' "$settings" "default model seeded"
-  [ -f "$cfg/private/proxy.env" ] && pass || fail "proxy.env was not written"
-  [ -f "$cfg/pi.env" ] && pass || fail "pi.env was not written"
-  eq 600 "$(stat -Lc %a "$cfg/pi.env" 2>/dev/null || stat -Lf %Lp "$cfg/pi.env")" "pi.env is mode 600"
-  eq 600 "$(stat -Lc %a "$cfg/private/proxy.env" 2>/dev/null || stat -Lf %Lp "$cfg/private/proxy.env")" "proxy.env is mode 600"
-  contains "OPENROUTER_API_KEY=sk-or-v1-real" "$(cat "$cfg/private/proxy.env")" "proxy.env has the real OpenRouter key"
-  not_contains OPENROUTER_API_KEY "$(cat "$cfg/pi.env")" "pi.env omits the OpenRouter key"
-  contains "GITHUB_TOKEN=ghp_test" "$(cat "$cfg/pi.env")" "pi.env has the GitHub token"
+  eq 600 "$(mode_of "$(run_env)")" "the run's env file is mode 600"
+  eq 600 "$(mode_of "$(proxy_dir)/private/proxy.env")" "proxy.env is mode 600"
+  eq "OPENROUTER_API_KEY=sk-or-v1-real" "$(cat "$(proxy_dir)/private/proxy.env")" "proxy.env has only the real OpenRouter key"
+  not_contains OPENROUTER_API_KEY "$(run_env_text)" "the run's env file omits the OpenRouter key"
+  contains "GITHUB_TOKEN=ghp_test" "$(run_env_text)" "the run's env file has the GitHub token"
   log_has "pi.kind=agent" "agent volume carries the kind label"
   log_has "pi.instance=default" "agent volume carries the instance label"
   log_lacks "OPENROUTER_API_KEY=sk-or-v1-real" "real key never appears in argv"
@@ -211,7 +208,7 @@ case_no_capabilities() {
     pi "$run_sh" pi
   )
   expect_status 1 "an image without capability metadata is refused"
-  contains "has no capability metadata, so it predates the egress lock" "$(e)" "the refusal says to rebuild"
+  contains "has no capability metadata, so it may lack the egress lock" "$(e)" "the refusal says to rebuild"
   log_lacks "run --" "nothing starts"
 }
 
@@ -221,8 +218,6 @@ case_scratch() {
   image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   (
     cd "$t/project" || exit 1
     pi "$run_sh" --scratch pi -p hi
@@ -255,8 +250,6 @@ case_check_enforcer() {
   image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   (
     cd "$t/project" || exit 1
     pi "$run_sh" check owner/repo
@@ -276,12 +269,8 @@ case_tokenless_run() {
   image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' > "$cfg/env"
   chmod 600 "$cfg/env"
-  printf 'GITHUB_TOKEN=stale\n' > "$cfg/pi.env"
-  chmod 600 "$cfg/pi.env"
   (
     cd "$t/project" || exit 1
     run_it env HOME="$home" PI_ENV_FILE="$cfg/env" \
@@ -291,8 +280,7 @@ case_tokenless_run() {
   expect_status 0 "tokenless agent pack runs"
   contains 'instance=default image=pi-min:local pack=min' "$(e)" "normal run names the instance and pack"
   contains 'capabilities=netlock,pi egress=standard model_url=openrouter' "$(e)" "normal run names the capabilities and route"
-  log_lacks "--env-file" "tokenless run does not mount pi.env"
-  [ -e "$cfg/pi.env" ] && fail "stale pi.env was not removed" || pass
+  log_lacks "--env-file" "a run with no token or identity gets no env file"
 }
 
 case_tokenless_check() {
@@ -301,8 +289,6 @@ case_tokenless_check() {
   image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' > "$cfg/env"
   chmod 600 "$cfg/env"
   (
@@ -313,7 +299,7 @@ case_tokenless_check() {
   )
   expect_status 0 "tokenless check succeeds without gh or zig"
   contains 'image=pi-min:local pack=min' "$(e)" "check names the image it verifies"
-  log_lacks "--env-file" "tokenless check does not mount pi.env"
+  log_lacks "--env-file" "nor does its check"
   contains 'image      min (pi-min:local)' "$(o)" "check starts with the config summary"
   contains 'flag' "$(o)" "check names the image's source"
 }
@@ -353,16 +339,11 @@ case_egress_run() {
   log_lacks "exec pi-proxy" "egress does not ask the proxy for an address"
   log_lacks "HTTP_PROXY=" "egress sets no proxy variables"
   log_lacks "/etc/pi-proxy-ca" "egress mounts no CA"
-  log_has "private/egress.env" "egress passes its private env file"
   contains 'mode=allow-egress' "$(e)" "egress announces the mode"
   contains 'the container gets the real OPENROUTER_API_KEY' "$(e)" "egress warns about the key"
-  [ -f "$cfg/private/egress.env" ] && pass || fail "egress.env was not written"
-  local mode
-  mode=$(stat -Lc %a "$cfg/private/egress.env" 2>/dev/null || stat -Lf %Lp "$cfg/private/egress.env")
-  eq 600 "$mode" "egress.env is mode 600"
-  contains 'OPENROUTER_API_KEY=sk-or-v1-real' "$(cat "$cfg/private/egress.env")" "egress.env has the real key"
-  contains 'GITHUB_TOKEN=ghp_test' "$(cat "$cfg/private/egress.env")" "egress.env has the filtered token"
-  not_contains OPENROUTER_API_KEY "$(cat "$cfg/pi.env")" "pi.env still omits the key"
+  eq 600 "$(mode_of "$(run_env)")" "the env file is mode 600"
+  contains 'OPENROUTER_API_KEY=sk-or-v1-real' "$(run_env_text)" "the env file has the real key"
+  contains 'GITHUB_TOKEN=ghp_test' "$(run_env_text)" "and the GitHub token"
   log_lacks "OPENROUTER_API_KEY=sk-or-v1-real" "real key never appears in argv"
 }
 
@@ -413,7 +394,6 @@ case_egress_requires_key() {
   expect_status 1 "egress requires the OpenRouter key"
   contains 'set OPENROUTER_API_KEY' "$(e)" "egress names the missing key"
   log_lacks "run --" "missing key starts no container"
-  [ -e "$cfg/private/egress.env" ] && fail "egress.env was written without a key" || pass
 }
 
 # ------------------------------------------------------ network shape guards
@@ -437,8 +417,6 @@ case_network_escaped_subnet() {
   image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0\/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   (
     cd "$t/project" || exit 1
     pi "$run_sh" pi
@@ -464,7 +442,7 @@ case_manual_clone() {
   log_has "-w /work" "clone workdir set"
   log_has "ZIG_LOCAL_CACHE_DIR=/root/.cache/zig-local/" "zig local cache redirected"
   log_has "/root/.config/nvim" "nvim config mounted"
-  log_lacks "--env-file" "no pi.env mounted when absent"
+  log_lacks "--env-file" "no env file, none mounted"
   [ -f "$cfg/nvim/init.lua" ] && pass || fail "nvim init.lua was not seeded"
 }
 
@@ -477,7 +455,7 @@ case_manual_clone_env() {
   )
   expect_status 0 "manual clone with env succeeds"
   log_has "--env-file" "manual clone mounts filtered env when present"
-  [ -f "$cfg/pi.env" ] && pass || fail "manual clone did not write pi.env"
+  contains GITHUB_TOKEN=ghp_test "$(run_env_text)" "it holds the token"
 }
 
 case_manual_clone_env_mode() {
@@ -625,9 +603,6 @@ case_export_import() {
   expect_status 0 "import succeeds"
   log_has "--label pi.kind=agent" "agent kind label restored"
   log_has "--label pi.repo=owner/repo" "clone repo label restored"
-  log_has "--label pi.config=$home/.pic/config --label" "v7 config label points at ~/.pic/config"
-  log_has "--label pi.settings=$home/.pic/config/settings.json" "v7 settings label points at ~/.pic/config"
-  log_lacks "pi.config=$home/.config/pi-container" "no v7 path survives the import"
   log_has "--label pi.config=$cfg" "config label restored"
   log_has "pi-clone_default_owner-repo-abcdef12" "clone volume created"
   log_has "run --rm -i --user 0 -v pi-agent-home:/v pi-full:local tar -C /v --numeric-owner -xf -" "agent volume restored as root"
@@ -689,7 +664,6 @@ case_nuke_profile() {
   image_json "$pi_now" > "$world/images/pi-proxy-${id}_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked-$id.json"
   printf 'pi-locked-%s\n' "$id" > "$world/networks.list"
-  proxy_running_json | sed "s/pi-proxy/pi-proxy-$id/g" > "$world/containers/pi-proxy-$id.json"
   printf 'pi-agent-home\npi-agent-%s-work\npi-agent-%s-other\npi-clone_%s_work_owner-repo-abcdef12\n' \
     "$id" "$id" "$id" > "$world/volumes.list"
   vol_json pi-agent-home agent default "$cfg" "$cfg/settings.json" \
@@ -700,10 +674,17 @@ case_nuke_profile() {
     > "$world/volumes/pi-agent-$id-other.json"
   vol_json "pi-clone_${id}_work_owner-repo-abcdef12" clone work "$deadcfg" "$deadcfg/settings.json" \
     owner/repo "$id" > "$world/volumes/pi-clone_${id}_work_owner-repo-abcdef12.json"
+  for p in "pi-proxy-$id-aaaaaaaa" "pi-proxy-$id-bbbbbbbb" pi-proxy-cccccccc; do echo '[]' > "$world/containers/$p.json"; done
   mkdir -p "$t/stream/sessions"
   printf '{"session":1}\n' > "$t/stream/sessions/a.jsonl"
   tar -C "$t/stream" -cf "$t/stream.tar" sessions
   cp "$t/stream.tar" "$world/run.stdout"
+  touch "$world/fail/list" 2>/dev/null || { mkdir -p "$world/fail"; touch "$world/fail/list"; }
+  run_it env HOME="$home" PI_CONFIG_DIR="$deadcfg" CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" \
+    FAKE_CONTAINER_LOG="$logfile" bash "$clear_sh" nuke profile --yes
+  expect_status 1 "nuke profile stops when it cannot list the proxies"
+  log_lacks "volume delete" "and deletes nothing"
+  rm "$world/fail/list"
   run_it env -u PI_CONFIG_DIR HOME="$home" PI_CONFIG_DIR="$deadcfg" PI_BACKUP_DIR="$t/backups" \
     CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" FAKE_CONTAINER_LOG="$logfile" \
     bash "$clear_sh" nuke profile --yes
@@ -711,11 +692,12 @@ case_nuke_profile() {
   log_has "volume delete pi-agent-$id-work" "work agent volume deleted"
   log_has "volume delete pi-agent-$id-other" "other agent volume deleted"
   log_has "volume delete pi-clone_${id}_work_owner-repo-abcdef12" "clone volume deleted"
-  log_has "delete --force pi-proxy-$id" "profile proxy deleted"
+  log_has "delete --force pi-proxy-$id-aaaaaaaa" "the profile's proxies deleted"
+  log_has "delete --force pi-proxy-$id-bbbbbbbb" "each of them"
   log_has "network delete pi-locked-$id" "profile network deleted"
   log_has "image delete pi-proxy-${id}:local" "profile proxy image deleted"
   log_lacks "volume delete pi-agent-home" "another profile's agent volume kept"
-  log_lacks_line "CALL delete --force pi-proxy" "the default profile's proxy kept"
+  [ -e "$world/containers/pi-proxy-cccccccc.json" ] && pass || fail "the default profile's proxy was deleted"
   log_lacks_line "CALL network delete pi-locked" "the default profile's network kept"
   log_lacks "image delete pi-full:local" "the shared agent image kept"
   log_lacks "builder delete" "the builder cache kept"
@@ -797,23 +779,18 @@ case_mount_guards() {
 case_proxy_running_no_addr() {
   new_case noaddr
   fleet_world
-  rm -f "$cfg/private/proxy.addr"
-  (
-    cd "$t/project" || exit 1
-    run_it env HOME="$home" PI_ENV_FILE="$cfg/env" PI_PROXY_WAIT=1 \
-      CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" FAKE_CONTAINER_LOG="$logfile" \
-      bash "$run_sh" true
-  )
-  contains "pi-proxy is running but published no address; restarting it" "$(e)" "missing address explained"
-  log_has "CALL stop pi-proxy" "proxy stopped"
-  log_has "CALL start pi-proxy" "proxy started again"
-  local stop_line start_line
-  stop_line=$(grep -n '^CALL stop pi-proxy$' "$logfile" | head -n 1 | cut -d: -f1)
-  start_line=$(grep -n '^CALL start pi-proxy$' "$logfile" | head -n 1 | cut -d: -f1)
-  [ "${stop_line:-0}" -gt 0 ] && [ "$stop_line" -lt "${start_line:-0}" ] && pass || fail "stop comes before start"
-  # The fake never publishes an address, so the run then fails, saying so.
-  expect_status 1 "fake proxy publishes nothing"
-  contains "did not report an address" "$(e)" "a proxy that still publishes nothing is reported"
+  local p calls
+  (cd "$t/project" && pi "$run_sh" true)
+  p=$(proxies)
+  rm -f "$(proxy_dir)/private/proxy.addr"
+  : > "$logfile"
+  (cd "$t/project" && PI_PROXY_WAIT=1 pi "$run_sh" true)
+  contains "$p is running but published no address; restarting it" "$(e)" "missing address explained"
+  calls=$(grep -E '^CALL (stop|start) ' "$logfile" | tr '\n' ' ')
+  eq "CALL stop $p CALL start $p " "$calls" "proxy stopped, then started again"
+  # The fake publishes no address on start, so the run then fails, saying so.
+  expect_status 1 "a restarted proxy that publishes nothing"
+  contains "did not report an address" "$(e)" "is reported"
 }
 
 # ------------------------------------------------------------- egress lock
@@ -826,7 +803,7 @@ expect_locked() { # label
   local line lock_at prep_at
   line=$(run_line)
   contains "--cap-add NET_ADMIN" "$line" "$1: NET_ADMIN added"
-  contains " netlock 172.30.240.2 8888 bash -c " "$line" "$1: lock gets the proxy address and port"
+  contains " netlock 172.30.240.2 $(printf '%s' "$line" | grep -o 'HTTPS_PROXY=http://172.30.240.2:[0-9]*' | sed 's/.*://') bash -c " "$line" "$1: lock gets the proxy address and port"
   contains "setpriv --bounding-set=-net_admin,-net_raw" "$line" "$1: lock drops NET_ADMIN and NET_RAW"
   lock_at=${line%%netlock 172.30.240.2*}
   prep_at=${line%% prep *}
@@ -904,8 +881,6 @@ fleet_world() {
   image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
 }
 
 case_fleet_state() {
@@ -935,7 +910,7 @@ case_fleet_state() {
   not_contains " -t " "$(grep '^CALL run ' "$logfile")" "no terminal for a headless turn"
   log_lacks "sk-or-v1-real" "real key never appears in argv"
   log_lacks "-v $t/project:" "current folder is not mounted"
-  log_lacks "--name" "an unnamed fleet turn gets no container name"
+  not_contains "--name" "$(grep '^CALL run --rm' "$logfile")" "an unnamed fleet turn gets no container name"
 
   : > "$logfile"
   (
@@ -980,7 +955,7 @@ case_fleet_state() {
 # only when the container is confirmed gone.
 case_pi_ctr_stop() {
   new_case pictrstop
-  stop() { run_it env FLEET_SID="$1" CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" FAKE_CONTAINER_LOG="$logfile" FAKE_CONTAINER_DELETE_REMOVES=1 \
+  stop() { run_it env FLEET_SID="$1" CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" FAKE_CONTAINER_LOG="$logfile" \
     bash "$root/pi-ctr" --stop; }
   printf '[{"id":"fleet-s1","status":{"state":"running"}}]' > "$world/containers/fleet-s1.json"
   stop s1
@@ -1024,28 +999,64 @@ case_proxy_unknown_state() {
   image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   (
     cd "$t/project" || exit 1
     pi "$run_sh" pi
   )
-  expect_status 0 "first run establishes the proxy stamp"
-
+  expect_status 0 "first run starts the proxy"
+  local p
+  p=$(proxies)
   # The container still exists, but inspect no longer exposes a state. That is
   # "unknown", not "absent": run.sh must delete it before creating a new one.
-  printf '[{"id":"pi-proxy","configuration":{"name":"pi-proxy"}}]' \
-    > "$world/containers/pi-proxy.json"
+  printf '[{"id":"%s"}]' "$p" > "$world/containers/$p.json"
   : > "$logfile"
-  export PI_PROXY_WAIT=0
-  (
-    cd "$t/project" || exit 1
-    pi "$run_sh" pi
-  )
-  unset PI_PROXY_WAIT
-  expect_status 1 "unknown proxy state does not reuse the container"
-  log_has "delete --force pi-proxy" "unknown proxy state is recreated"
-  contains 'did not report an address' "$(e)" "failure is the address wait, not a name collision"
+  (cd "$t/project" && pi "$run_sh" pi)
+  expect_status 0 "unknown proxy state is recovered from"
+  log_has "delete --force $p" "the proxy is deleted"
+  eq "$p" "$(proxies)" "and started again"
+}
+
+# ------------------------------------------------------ one proxy per route
+# A run never touches another route's proxy, and its env file is its own.
+case_proxy_per_route() {
+  offline_world routes
+  local std off std_port off_port std_env
+  (cd "$t/project" && case_env="" pi "$run_sh" pi)
+  expect_status 0 "standard run"
+  std=$(proxies) std_env=$(run_env)
+  std_port=$(grep -o 'PI_PROXY_PORT=[0-9]*' "$logfile")
+  # Hold the first run's env file open to a live PID, as a running VM would.
+  mv "$std_env" "$cfg/private/run-$$.env"
+  : > "$logfile"
+  offline_pi pi
+  expect_status 0 "offline run beside it"
+  off=$(proxies)
+  off_port=$(grep -o 'PI_PROXY_PORT=[0-9]*' "$logfile")
+  neq "$std" "$off" "another route, another proxy"
+  neq "$std_port" "$off_port" "on another port"
+  log_lacks "delete --force" "the first proxy is left alone"
+  not_contains TOKEN "$(run_env_text)" "the offline run's env file has no token"
+  contains GITHUB_TOKEN "$(cat "$cfg/private/run-$$.env")" "a live run keeps its own env file"
+  : > "$cfg/private/run-$$.env"
+  mv "$cfg/private/run-$$.env" "$cfg/private/run-999999999.env"
+  : > "$logfile"
+  offline_pi --instance other pi
+  eq "" "$(proxies)" "the same route reuses its proxy"
+  log_lacks "delete --force" "and replaces nothing"
+  [ ! -e "$cfg/private/run-999999999.env" ] && pass || fail "an ended run's env file was kept"
+  # A new key replaces only its own route's proxy.
+  sed -i.bak 's/sk-or-v1-real/sk-or-v1-new/' "$cfg/env"; rm -f "$cfg/env.bak"
+  : > "$logfile"
+  (cd "$t/project" && case_env="" pi "$run_sh" pi)
+  eq "CALL delete --force $std" "$(grep 'delete --force' "$logfile")" "a new key replaces the proxy that held the old one"
+  contains "the key or proxy.py changed; replacing $std" "$(e)" "and says so"
+  eq "OPENROUTER_API_KEY=sk-or-v1-new" "$(cat "$(proxy_dir)/private/proxy.env")" "with the new key"
+  : > "$logfile"
+  pi "$run_sh" proxy-stop
+  expect_status 0 "proxy-stop"
+  log_has "delete --force $std" "proxy-stop deletes each proxy"
+  log_has "delete --force $off" "proxy-stop deletes each proxy"
+  [ ! -e "$cfg/proxies" ] && pass || fail "proxy-stop left the proxies' keys"
 }
 
 # ------------------------------------------------ option and help guards
@@ -1075,7 +1086,7 @@ case_option_guards() {
   contains '[COMMAND [ARG...]]' "$(o)" "help documents normal-mode commands"
   contains '--image PACK' "$(o)" "help documents the image flag"
   contains 'PI_IMAGE, PI_EGRESS, PI_MODEL_URL' "$(o)" "help documents the config env vars"
-  contains 'zigpeek), or that records no source hash, is refused' "$(o)" "help names both stale-image refusals"
+  contains 'zigpeek) is refused; rebuild with build.sh stale' "$(o)" "help names the stale-image refusal"
   contains 'machine.env, for this Mac, must be yours and not
 writable by group or others' "$(o)" "help documents who may write machine.env"
   log_lacks "network create" "help has no side effects"
@@ -1093,7 +1104,6 @@ case_nuke_all() {
   image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
   printf 'pi-agent-home\n%s\n%s\npi-agent-x1-home\n' "$work" "$clone" > "$world/volumes.list"
   vol_json pi-agent-home agent default "$cfg" "$cfg/settings.json" \
     > "$world/volumes/pi-agent-home.json"
@@ -1101,7 +1111,9 @@ case_nuke_all() {
   vol_json "$clone" clone work "$cfg" "$cfg/settings.json" owner/repo > "$world/volumes/$clone.json"
   vol_json pi-agent-x1-home agent default "$t/othercfg" "$t/othercfg/settings.json" "" x1 \
     > "$world/volumes/pi-agent-x1-home.json"
-  mkdir -p "$world/fail"; : > "$world/fail/builder"
+  mkdir -p "$world/fail" "$cfg/proxies/cccccccc"; : > "$world/fail/builder"
+  echo '[]' > "$world/containers/pi-proxy-cccccccc.json"
+  echo '[]' > "$world/containers/pi-proxy-0123abcd-cccccccc.json"
   mkdir -p "$t/stream/sessions"
   printf '{"session":1}\n' > "$t/stream/sessions/a.jsonl"
   tar -C "$t/stream" -cf "$t/stream.tar" sessions
@@ -1116,7 +1128,9 @@ case_nuke_all() {
   log_has "volume delete $work" "every instance's agent volume deleted"
   log_has "volume delete $clone" "the profile's clone volumes deleted"
   log_lacks "volume delete pi-agent-x1-home" "another profile's agent volume kept"
-  log_has "delete --force pi-proxy" "profile proxy deleted"
+  log_has "delete --force pi-proxy-cccccccc" "profile proxy deleted"
+  [ -e "$world/containers/pi-proxy-0123abcd-cccccccc.json" ] && pass || fail "another profile's proxy was deleted"
+  [ ! -e "$cfg/proxies" ] && pass || fail "the proxies' keys were left behind"
   log_has "network delete pi-locked" "profile network deleted"
   log_has "image delete pi-proxy:local" "profile proxy image deleted"
   log_has "image delete pi-full:local" "the agent image deleted"
@@ -1137,8 +1151,6 @@ case_model_url() {
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   default_network_json > "$world/networks/default.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 0 "run with the default model_url"
   contains 'egress=standard model_url=openrouter' "$(e)" "default route announced"
@@ -1148,27 +1160,25 @@ case_model_url() {
   expect_status 0 "run with model_url from PI_MODEL_URL"
   contains 'egress=standard model_url=http://gateway:8090' "$(e)" "env model_url announced"
   log_has "network inspect default" "gateway is read from the default network"
-  log_has "delete --force pi-proxy" "changing model_url recreates the proxy"
+  log_lacks "delete --force" "another model_url leaves the first proxy alone"
   log_lacks "build -t pi-proxy" "changing model_url does not rebuild the image"
   log_has "run --rm -i --init --network pi-locked" "Pi still runs on the locked network"
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" pi)
-  log_lacks "delete --force pi-proxy" "same model_url keeps the proxy"
+  eq "" "$(proxies)" "same model_url reuses the proxy"
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --model-url openrouter pi)
   expect_status 0 "flag overrides PI_MODEL_URL"
   contains 'model_url=openrouter' "$(e)" "flag model_url announced"
-  log_has "delete --force pi-proxy" "flag model_url recreates the proxy"
-  # Absent proxy: the new one gets the route. The fake publishes no
-  # address, so the run then fails on the address wait.
-  rm -f "$world/containers/pi-proxy.json"
+  eq "" "$(proxies)" "the first route's proxy is still there"
   : > "$logfile"
-  (cd "$t/project" && export PI_PROXY_WAIT=0 && pi "$run_sh" --model-url http://10.0.0.5:8000 pi)
+  (cd "$t/project" && pi "$run_sh" --model-url http://10.0.0.5:8000 pi)
   log_has "-e PI_PROXY_MODEL_HOST=10.0.0.5 -e PI_PROXY_MODEL_PORT=8000 -v" "an IPv4 model_url reaches the proxy"
   log_has '-e PI_PROXY_EGRESS=standard -e PI_PROXY_TUNNEL=github.com\,api.github.com\,' "standard egress passes its profile"
   log_has "-e PI_PROXY_MODEL_RULE=any -e PI_PROXY_ROUTE=openrouter -e PI_PROXY_ROUTE_HOSTS=openrouter.ai\\,\\*.openrouter.ai -e PI_PROXY_KEY_NAME=OPENROUTER_API_KEY -e PI_PROXY_AUTH_HEADER=Authorization -e PI_PROXY_AUTH_PREFIX=Bearer\\  -e PI_PROXY_PLACEHOLDER=sk-or-v1-placeholder -e PI_PROXY_MODEL_HOST=10.0.0.5" "standard egress allows any model_url"
+  pi "$run_sh" proxy-stop
   : > "$logfile"
-  (cd "$t/project" && export PI_PROXY_WAIT=0 && pi "$run_sh" pi)
+  (cd "$t/project" && pi "$run_sh" pi)
   log_has "-e PI_PROXY_MODEL_HOST=192.168.64.1 -e PI_PROXY_MODEL_PORT=8090 -v" "gateway resolves to the default network's gateway"
   rm -f "$world/networks/default.json"
   : > "$logfile"
@@ -1316,8 +1326,6 @@ offline_world() { # name
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   default_network_json > "$world/networks/default.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   printf 'GH_TOKEN=ghp_other\nGITHUB_PAT=ghp_pat\n' >> "$cfg/env"
   case_env="PI_MODEL_URL=http://gateway:8090"
 }
@@ -1330,12 +1338,12 @@ case_offline_run() {
   offline_world offline
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 0 "local model_url run without offline"
-  contains "GITHUB_TOKEN=ghp_test" "$(cat "$cfg/pi.env")" "standard pi.env has the GitHub token"
+  contains "GITHUB_TOKEN=ghp_test" "$(run_env_text)" "a standard run has the GitHub token"
   : > "$logfile"
   offline_pi pi
   expect_status 0 "offline run succeeds"
   contains 'egress=offline model_url=http://gateway:8090' "$(e)" "offline run announces the route"
-  log_has "delete --force pi-proxy" "turning offline on recreates the proxy"
+  log_has "-e PI_PROXY_EGRESS=offline -e PI_PROXY_TUNNEL= -e PI_PROXY_MODEL_RULE=private -e PI_PROXY_ROUTE=openrouter -e PI_PROXY_ROUTE_HOSTS=openrouter.ai\\,\\*.openrouter.ai -e PI_PROXY_KEY_NAME=OPENROUTER_API_KEY -e PI_PROXY_AUTH_HEADER=Authorization -e PI_PROXY_AUTH_PREFIX=Bearer\\  -e PI_PROXY_PLACEHOLDER=sk-or-v1-placeholder -e PI_PROXY_MODEL_HOST=192.168.64.1 -e PI_PROXY_MODEL_PORT=8090" "offline reaches the proxy"
   log_lacks "build -t pi-proxy" "turning offline on does not rebuild the proxy image"
   log_lacks "build -t pi-full" "turning offline on does not build the agent image"
   log_has "run --rm -i --init --network pi-locked" "offline Pi runs on the locked network"
@@ -1343,32 +1351,14 @@ case_offline_run() {
   log_has "OPENROUTER_API_KEY=sk-or-v1-placeholder" "offline Pi gets the placeholder key"
   log_lacks "sk-or-v1-real" "real key never appears in argv offline"
   log_lacks "ghp_" "no GitHub token in argv offline"
-  [ -f "$cfg/pi.env" ] && pass || fail "offline pi.env was not written"
-  eq 600 "$(stat -Lc %a "$cfg/pi.env" 2>/dev/null || stat -Lf %Lp "$cfg/pi.env")" "offline pi.env is mode 600"
-  not_contains "ghp_" "$(cat "$cfg/pi.env")" "offline pi.env has no GitHub credential"
-  not_contains "TOKEN" "$(cat "$cfg/pi.env")" "offline pi.env has no token variable"
-  contains "GIT_AUTHOR_NAME=Test" "$(cat "$cfg/pi.env")" "offline pi.env keeps the commit identity"
+  not_contains "TOKEN" "$(run_env_text)" "the offline run's env file has no token"
+  contains "GIT_AUTHOR_NAME=Test" "$(run_env_text)" "it keeps the commit identity"
   : > "$logfile"
   case_env="PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090"
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 0 "offline from PI_EGRESS"
   contains 'egress=offline' "$(e)" "env egress announced"
-  log_lacks "delete --force pi-proxy" "same offline settings keep the proxy"
-  # Absent proxy: the new one gets the profile and the route. The fake
-  # publishes no address, so the run then fails on the address wait.
-  rm -f "$world/containers/pi-proxy.json"
-  : > "$logfile"
-  (cd "$t/project" && export PI_PROXY_WAIT=0 && pi "$run_sh" pi)
-  log_has "-e PI_PROXY_EGRESS=offline -e PI_PROXY_TUNNEL= -e PI_PROXY_MODEL_RULE=private -e PI_PROXY_ROUTE=openrouter -e PI_PROXY_ROUTE_HOSTS=openrouter.ai\\,\\*.openrouter.ai -e PI_PROXY_KEY_NAME=OPENROUTER_API_KEY -e PI_PROXY_AUTH_HEADER=Authorization -e PI_PROXY_AUTH_PREFIX=Bearer\\  -e PI_PROXY_PLACEHOLDER=sk-or-v1-placeholder -e PI_PROXY_MODEL_HOST=192.168.64.1 -e PI_PROXY_MODEL_PORT=8090" "offline reaches the proxy"
-  log_lacks "build -t pi-proxy" "a new offline proxy reuses the image"
-  # Back to standard: the proxy is recreated without the profile, the token returns.
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  : > "$logfile"
-  (cd "$t/project" && export PI_PROXY_WAIT=0 && pi "$run_sh" --egress standard pi)
-  log_has "delete --force pi-proxy" "turning offline off recreates the proxy"
-  log_lacks "PI_PROXY_EGRESS=offline" "standard proxy gets no offline profile"
-  log_lacks "build -t pi-proxy" "turning offline off does not rebuild the proxy image"
-  contains "GITHUB_TOKEN=ghp_test" "$(cat "$cfg/pi.env")" "standard pi.env has the GitHub token again"
+  eq "" "$(proxies)" "same offline settings reuse the proxy"
 }
 
 case_offline_refusals() {
@@ -1420,11 +1410,6 @@ case_offline_refusals() {
   expect_status 0 "user profile config"
   eq 'lab ["pypi.org"] false' "$(o | jq -r '"\(.egress) \(.egress_profile.tunnel | tojson) \(.egress_profile.github_token)"')" "user profile in config --json"
   rm -rf "$cfg/egress"
-  # The pre-config variables are gone: setting them changes nothing.
-  : > "$logfile"
-  (cd "$t/project" && export PI_PROXY_OPENROUTER_HOST=10.0.0.9 && pi "$run_sh" pi)
-  expect_status 0 "a removed variable is ignored"
-  log_lacks "10.0.0.9" "PI_PROXY_OPENROUTER_HOST is ignored"
   : > "$logfile"
   (cd "$t/project" && export PI_IMAGE=pi-min:local && pi "$run_sh" pi)
   expect_status 2 "PI_IMAGE takes a pack name, not a tag"
@@ -1563,7 +1548,7 @@ case_tokenless_clone() {
   log_has "check owner/repo offline" "check with PI_CLONE and no mirror still runs"
   contains 'WARN: no mirror for owner/repo, so --clone owner/repo is refused. Make it with: git clone --mirror https://github.com/owner/repo.git "$HOME/.pic/config/mirrors/owner/repo.git"' "$(o)" "check names a required missing mirror"
   : > "$logfile"
-  (cd "$t/project" && PI_CLONE=owner/repo PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 PI_PROXY_WAIT=0 pi "$run_sh" proxy-stop)
+  (cd "$t/project" && PI_CLONE=owner/repo PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090 pi "$run_sh" proxy-stop)
   not_contains 'needs a local mirror' "$(e)" "proxy-stop ignores PI_CLONE"
   : > "$logfile"
   (
@@ -1604,7 +1589,7 @@ case_tokenless_clone() {
   (cd "$t/project" && pi "$run_sh" --image min --clone owner/repo pi)
   expect_status 0 "min --clone with a token runs"
   log_has "PI_CLONE_SOURCE=$cfg/mirrors/owner/repo.git -e PI_CLONE_PUSH=0" "min clones the mirror and pushes nothing"
-  not_contains GITHUB_TOKEN "$(cat "$cfg/pi.env" 2>/dev/null)" "min gets no GitHub token"
+  not_contains GITHUB_TOKEN "$(run_env_text)" "min gets no GitHub token"
   (cd "$t/project" && pi "$run_sh" --image min config)
   contains 'nothing is pushed: the min pack has no gh, so Pi gets no GitHub token' "$(o)" "config says min cannot push"
   contains 'token    none: the min pack has no gh' "$(o)" "config says min gets no token"
@@ -1624,7 +1609,7 @@ case_tokenless_clone() {
   expect_status 0 "--clone with a token runs"
   log_lacks "-e PI_CLONE_SOURCE=" "with a token, --clone clones from GitHub"
   log_lacks "PI_CLONE_PUSH" "with a token, the run may push"
-  contains GITHUB_TOKEN=ghp_test "$(cat "$cfg/pi.env")" "full gets the GitHub token"
+  contains GITHUB_TOKEN=ghp_test "$(run_env_text)" "full gets the GitHub token"
   (cd "$t/project" && pi "$run_sh" config)
   contains 'clone    --clone O/R from GitHub; Pi can push' "$(o)" "config says --clone uses GitHub"
   # A profile that gives no token uses the mirror even with one in the env file.
@@ -1675,6 +1660,10 @@ case_clone_boot_origin() {
   git -C "$t/work/repo" remote remove origin
   (cd "$t" && HOME="$t/home" PI_CLONE=owner/repo bash -c "$d" boot true)
   eq https://github.com/owner/repo.git "$(git -C "$t/work/repo" remote get-url origin 2>/dev/null)" "a kept volume with no origin gets one"
+  rm -rf "$t/work/repo"; mkdir "$t/work/repo"
+  (cd "$t" && HOME="$t/home" PI_CLONE=owner/repo run_it bash -c "$d" boot true)
+  expect_status 1 "a folder that is no clone is refused"
+  eq "run.sh: $t/work/repo exists but is not a git clone; delete the clone volume and retry" "$(e)" "with the fix"
 }
 
 # With an http model_url, Pi's models.json gives the models it may name the
@@ -1806,10 +1795,11 @@ case_local_model_no_key() {
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 0 "local model_url runs with no OpenRouter key"
   contains 'egress=standard model_url=http://gateway:8090' "$(e)" "keyless run announces the local route"
-  [ -f "$cfg/private/proxy.env" ] && [ ! -s "$cfg/private/proxy.env" ] && pass || fail "keyless proxy.env is not an empty file"
-  eq 600 "$(stat -Lc %a "$cfg/private/proxy.env" 2>/dev/null || stat -Lf %Lp "$cfg/private/proxy.env")" "keyless proxy.env is mode 600"
+  local penv
+  penv="$(proxy_dir)/private/proxy.env"
+  [ -f "$penv" ] && [ ! -s "$penv" ] && pass || fail "keyless proxy.env is not an empty file"
   log_has "OPENROUTER_API_KEY=sk-or-v1-placeholder" "keyless Pi gets the placeholder key"
-  contains "GITHUB_TOKEN=ghp_test" "$(cat "$cfg/pi.env")" "keyless standard run keeps the GitHub token"
+  contains "GITHUB_TOKEN=ghp_test" "$(run_env_text)" "keyless standard run keeps the GitHub token"
   (cd "$t/project" && pi "$run_sh" config)
   contains "models   model_url only (Pi's openrouter calls); no cloud key" "$(o)" "config says the route needs no key"
   # A key left in the env file does not reach pi-proxy on the local route.
@@ -1817,12 +1807,11 @@ case_local_model_no_key() {
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --model-url openrouter pi)
   expect_status 0 "openrouter run with the key"
-  contains "OPENROUTER_API_KEY=sk-or-v1-real" "$(cat "$cfg/private/proxy.env")" "openrouter proxy.env has the key"
+  contains "OPENROUTER_API_KEY=sk-or-v1-real" "$(cat "$(proxy_dir)/private/proxy.env")" "openrouter proxy.env has the key"
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 0 "back to the local route"
-  [ ! -s "$cfg/private/proxy.env" ] && pass || fail "the key lingered in proxy.env on the local route"
-  log_has "delete --force pi-proxy" "dropping the key recreates the proxy"
+  [ ! -s "$penv" ] && pass || fail "the key reached the local route's proxy"
   # check on the local route: no credit warning, header names model_url.
   sed -i.bak '/^OPENROUTER_API_KEY=/d' "$cfg/env" && rm -f "$cfg/env.bak"
   fake_vm_curl "$t/vmbin"
@@ -1842,7 +1831,7 @@ case_local_model_no_key() {
 }
 
 # An image built from other sources than this checkout is refused, with the
-# command to rebuild; an image that records no hash too. PI_ALLOW_STALE_IMAGE=1
+# command to rebuild; so is one that records no hash. PI_ALLOW_STALE_IMAGE=1
 # runs it once as it is.
 case_stale_image() {
   offline_world stale
@@ -1858,7 +1847,7 @@ case_stale_image() {
     # shellcheck disable=SC2086
     (cd "$t/project" && pi "$run_sh" $cmd)
     expect_status 2 "stale: $cmd refused"
-    contains "image pi-full:local is stale: built from other sources than this checkout (pi-container/Dockerfile pi-container/pi-openrouter-models.txt enforcer); rebuild: $root/build.sh stale" "$(e)" "stale: $cmd names the rebuild"
+    contains "image pi-full:local is stale: not built from this checkout (pi-container/Dockerfile pi-container/pi-openrouter-models.txt enforcer); rebuild: $root/build.sh stale" "$(e)" "stale: $cmd names the rebuild"
     contains "or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" "$(e)" "stale: $cmd names the escape"
     log_lacks "CALL run " "stale: $cmd starts no container"
     log_lacks "CALL build" "stale: $cmd builds nothing"
@@ -1867,9 +1856,7 @@ case_stale_image() {
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 2 "an image with no source hash is refused"
-  contains "image pi-full:local records no source hash (built before build.sh recorded one, or not by build.sh); rebuild: $root/build.sh stale" "$(e)" "no hash names build.sh stale"
-  not_contains "is stale" "$(e)" "an image with no hash is not called stale"
-  contains "or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" "$(e)" "no hash names the escape"
+  contains "image pi-full:local is stale" "$(e)" "no hash is stale"
   log_lacks "CALL run " "no hash starts no container"
   : > "$logfile"
   case_env="PI_ALLOW_STALE_IMAGE=1"
@@ -1882,27 +1869,19 @@ case_stale_image() {
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 2 "only PI_ALLOW_STALE_IMAGE=1 is the escape"
   case_env=""
-  # images tells stale from no hash, and names the command for each.
   image_json "$pi_now" "netlock,pi" > "$world/images/pi-min_local.json"
   (cd "$t/project" && pi "$run_sh" images)
   expect_status 0 "images lists a stale pack"
   contains "* full    pi-full:local    stale" "$(o)" "images marks the stale pack"
   contains "  min     pi-min:local     yes" "$(o)" "images marks a current pack as built"
-  contains "stale: built from other sources than this checkout; run.sh refuses it. Rebuild: $root/build.sh stale" "$(o)" "images names the rebuild"
-  not_contains "nohash" "$(o)" "no nohash line without such a pack"
+  contains "stale: not built from this checkout; run.sh refuses it. Rebuild: $root/build.sh stale" "$(o)" "images names the rebuild"
   image_json "$pi_now" "zig,zigpeek,enforcer,netlock,pi,gh,nvim,zls" - > "$world/images/pi-zig_local.json"
   (cd "$t/project" && pi "$run_sh" images)
-  contains "  zig     pi-zig:local     nohash" "$(o)" "images marks a pack with no hash as nohash, not stale"
-  contains "* full    pi-full:local    stale" "$(o)" "images marks the stale pack next to a nohash one"
-  contains "nohash: records no source hash (built before build.sh recorded one, or not by build.sh); run.sh refuses it. Rebuild: $root/build.sh stale" "$(o)" "images explains nohash and names the rebuild"
+  contains "  zig     pi-zig:local     stale" "$(o)" "images marks a pack with no hash as stale"
   image_json "$pi_now" > "$world/images/pi-full_local.json"
-  (cd "$t/project" && pi "$run_sh" images)
-  not_contains "stale:" "$(o)" "no stale line when no pack is stale"
-  contains "nohash: records no source hash" "$(o)" "the nohash line stands alone"
   rm -f "$world/images/pi-zig_local.json"
   (cd "$t/project" && pi "$run_sh" images)
   not_contains "stale" "$(o)" "no stale line when every pack is current"
-  not_contains "nohash" "$(o)" "no nohash line when every pack is current"
 }
 
 # machine.env: below the shell and the flags, above the defaults; one
@@ -1991,13 +1970,10 @@ case_no_env_file() {
   not_contains "$home/" "$(e)" "run.sh shows no path below the home folder in full"
   not_contains "gateway:8090" "$(e)" "--allow-egress offers no local route"
   : > "$logfile"
-  printf 'GITHUB_TOKEN=ghp_stale\n' > "$cfg/pi.env"
   case_env="PI_MODEL_URL=http://gateway:8090"
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 0 "a local model_url runs without an env file"
   [ ! -e "$cfg/env" ] && pass || fail "run.sh created an env file"
-  [ -f "$cfg/private/proxy.env" ] && [ ! -s "$cfg/private/proxy.env" ] && pass || fail "proxy.env is not an empty file"
-  [ ! -e "$cfg/pi.env" ] && pass || fail "a stale pi.env survived a run without an env file"
   log_has "OPENROUTER_API_KEY=sk-or-v1-placeholder" "Pi gets the placeholder key"
   log_lacks "--env-file" "no env file is mounted"
   (cd "$t/project" && pi "$run_sh" config)
@@ -2015,133 +1991,30 @@ case_no_env_file() {
 # ---------------------------------------------------------------- ~/.pic
 case_pic_home() {
   new_case pichome
-  local old
-  for old in .config/pi-container pi-backups .fleet; do
-    mkdir -p "$home/$old"
-    pi "$run_sh" config
-    expect_status 2 "run.sh refuses a leftover ~/$old"
-    contains "run pic migrate to move \$HOME/$old" "$(e)" "the refusal names \$HOME/$old"
-    not_contains "$home" "$(e)" "the refusal does not spell out the home folder"
-    pi "$clear_sh" list
-    expect_status 1 "clear.sh refuses a leftover ~/$old"
-    contains "pic migrate" "$(e)" "clear.sh names pic migrate for ~/$old"
-    rmdir "$home/$old"
-  done
-  mkdir -p "$home/pi-backups"
-  printf '# pic overrides v1, written x by pic migrate at y\nPI_BACKUP_DIR=%s\n' "$home/pi-backups" > "$home/.pic/overrides.env"
-  chmod 600 "$home/.pic/overrides.env"
-  pi "$run_sh" config
-  expect_status 0 "backups kept by overrides.env are not refused"
-  chmod 644 "$home/.pic/overrides.env"
-  pi "$run_sh" config
-  expect_status 2 "a group-readable overrides.env is refused"
-  contains "overrides.env must be mode 600" "$(e)" "the refusal names the mode"
-  pi "$clear_sh" list
-  expect_status 2 "clear.sh refuses it too"
-  printf '# pic overrides v2\n' > "$home/.pic/overrides.env"
-  chmod 600 "$home/.pic/overrides.env"
-  pi "$run_sh" config
-  expect_status 2 "another overrides.env version is refused"
-  contains "reads only v1" "$(e)" "the refusal names the version"
-  rm -f "$home/.pic/overrides.env" && rmdir "$home/pi-backups"
   mkdir -p "$home/.pic/profiles/x/proj"
   (cd "$home/.pic/profiles/x/proj" && pi "$run_sh" pi)
   expect_status 1 "refuses to mount a folder in ~/.pic"
   contains "holds every profile's keys" "$(e)" "the mount refusal names ~/.pic"
 }
 
-# A v7 layout: the default profile, backups, fleet data and profile "dev".
-v7_home() { # name
-  t="$tmp/$1" home="$t/home" world="$t/world" logfile="$t/log"
-  mkdir -p "$home/.config/pi-container/private" "$home/pi-backups/20260101" "$home/.fleet/sessions/s1" \
-    "$home/.config/pi-container-dev" "$world/images" "$world/networks" "$world/containers" "$world/volumes"
-  printf 'OPENROUTER_API_KEY=sk-or-v1-real\n' > "$home/.config/pi-container/env"
-  chmod 600 "$home/.config/pi-container/env"
-  : > "$home/pi-backups/20260101/s.jsonl"
-}
-
-migrate() { # answers
-  printf '%b' "$1" | run_it env HOME="$home" CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" \
-    FAKE_CONTAINER_LOG="$logfile" bash "$run_sh" migrate
-}
-
-case_migrate() {
-  v7_home migrate
-  # profile, backups, keep?, fleet, another profile, move dev?, go ahead?
-  migrate "\\n\\nn\\n\\n$home/.config/pi-container-dev/\\nrel\\n$home/nope\\n\\033[D$home\\n-\\ny\\ny\\n"
-  expect_status 0 "migrate moves a v7 layout"
-  contains "is already listed" "$(e)" "a found profile typed again is listed once"
-  contains "rel is not an absolute path" "$(e)" "a relative profile path is asked again"
-  contains "\$HOME/nope is not a directory" "$(e)" "a missing profile path is asked again"
-  contains "control characters" "$(e)" "a path with an arrow-key escape is asked again"
-  eq 1 "$(e | grep -c 'move profile')" "one question per profile"
-  [ -f "$home/.pic/config/env" ] && pass || fail "the env file moved with the default profile"
-  [ -f "$home/.pic/backups/20260101/s.jsonl" ] && pass || fail "backups moved"
-  [ -d "$home/.pic/fleet/sessions/s1" ] && pass || fail "fleet data moved"
-  [ -d "$home/.pic/profiles/dev" ] && pass || fail "profile dev moved"
-  [ ! -e "$home/.config/pi-container" ] && [ ! -e "$home/pi-backups" ] && [ ! -e "$home/.fleet" ] &&
-    [ ! -e "$home/.config/pi-container-dev" ] && pass || fail "a v7 path is left behind"
-  eq 700 "$(pi_file_mode "$home/.pic")" "~/.pic is mode 700"
-  eq 600 "$(pi_file_mode "$home/.pic/overrides.env")" "overrides.env is mode 600"
-  contains "# pic overrides v1, written " "$(head -n 1 "$home/.pic/overrides.env")" "overrides.env has the v1 header"
-  contains "# moved \$HOME/.config/pi-container-dev -> \$HOME/.pic/profiles/dev" "$(cat "$home/.pic/overrides.env")" "overrides.env records the moves"
-  not_contains "$home" "$(o)$(e)$(cat "$home/.pic/overrides.env")" "migrate never spells out the home folder"
-  not_contains "PI_BACKUP_DIR" "$(cat "$home/.pic/overrides.env")" "nothing kept, nothing overridden"
-  not_contains "sk-or-v1-real" "$(o)$(e)" "migrate prints no key"
-  run_it env HOME="$home" PI_ENV_FILE="$home/.pic/config/env" bash "$run_sh" config
-  expect_status 0 "run.sh runs after the migration"
-  migrate '\n'
-  expect_status 1 "a second migrate exits early"
-  contains "already exists" "$(e)" "it names the existing ~/.pic"
-
-  v7_home migrate-keep
-  migrate '\n\ny\n\n-\nn\ny\n'
-  expect_status 0 "migrate keeps the backups when asked"
-  [ -f "$home/pi-backups/20260101/s.jsonl" ] && pass || fail "kept backups stay"
-  contains "PI_BACKUP_DIR=\$HOME/pi-backups" "$(cat "$home/.pic/overrides.env")" "overrides.env names the kept backups"
-  [ -d "$home/.config/pi-container-dev" ] && pass || fail "a declined profile stays"
-  run_it env HOME="$home" PI_ENV_FILE="$home/.pic/config/env" bash "$run_sh" config
-  expect_status 0 "kept backups don't block run.sh"
-
-  v7_home migrate-abort
-  migrate '\n\nn\n\n-\nn\nn\n'
-  expect_status 1 "declining the plan aborts"
-  [ ! -e "$home/.pic" ] && [ -d "$home/.config/pi-container" ] && pass || fail "an aborted migrate changed something"
-
-  v7_home migrate-proxy
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  migrate '\n\nn\n\n-\ny\ny\n'
-  expect_status 1 "migrate refuses while pi-proxy runs"
-  contains "stop pi-proxy" "$(e)" "the refusal says how to stop it"
-  [ ! -e "$home/.pic" ] && pass || fail "a refused migrate created ~/.pic"
-
-  v7_home migrate-v2
-  mkdir -p "$home/.pic"
-  migrate '\n'
-  expect_status 1 "migrate exits early when ~/.pic exists"
-  [ -d "$home/.config/pi-container" ] && pass || fail "an early exit moved something"
-}
-
-# PI_EXTRA_TUNNEL adds hosts to the profile's tunnel; a changed set recreates
-# the shared proxy, and a bad entry starts nothing.
+# PI_EXTRA_TUNNEL adds hosts to the profile's tunnel; another set gets
+# its own proxy, and a bad entry starts nothing.
 case_extra_tunnel() {
   new_case extratunnel
   image_json "$pi_now" > "$world/images/pi-full_local.json"
   image_json "$pi_now" > "$world/images/pi-proxy_local.json"
   network_json "172.30.240.0/24" > "$world/networks/pi-locked.json"
   printf 'pi-locked\n' > "$world/networks.list"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 0 "run without an extra tunnel"
   : > "$logfile"
   case_env="PI_EXTRA_TUNNEL=https://a.convex.site"
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 0 "run with PI_EXTRA_TUNNEL"
-  log_has "delete --force pi-proxy" "an extra tunnel recreates the proxy"
+  log_has 'PI_PROXY_TUNNEL=github.com\,api.github.com\,codeload.github.com\,objects.githubusercontent.com\,raw.githubusercontent.com\,uploads.github.com\,a.convex.site -e' "a proxy gets the merged tunnel"
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" pi)
-  log_lacks "delete --force pi-proxy" "the same extra tunnel keeps the proxy"
+  eq "" "$(proxies)" "the same extra tunnel reuses the proxy"
   (cd "$t/project" && pi "$run_sh" config)
   contains 'extra    https://a.convex.site (PI_EXTRA_TUNNEL, env)' "$(o)" "config names the extra tunnel"
   printf 'PI_EXTRA_TUNNEL=b.convex.site\n' >> "$cfg/env"
@@ -2156,11 +2029,6 @@ case_extra_tunnel() {
   expect_status 2 "a bad extra tunnel is refused"
   contains 'PI_EXTRA_TUNNEL (env) entry "http://a.convex.site" is not' "$(e)" "the bad entry is named"
   log_lacks "CALL run" "a bad extra tunnel starts nothing"
-  rm -f "$world/containers/pi-proxy.json"
-  : > "$logfile"
-  case_env="PI_EXTRA_TUNNEL=a.convex.site PI_PROXY_WAIT=0"
-  (cd "$t/project" && pi "$run_sh" pi)
-  log_has 'PI_PROXY_TUNNEL=github.com\,api.github.com\,codeload.github.com\,objects.githubusercontent.com\,raw.githubusercontent.com\,uploads.github.com\,a.convex.site -e' "the proxy gets the merged tunnel"
 }
 
 # model_url names a provider (providers/*.json, or $cfg/providers/NAME.json):
@@ -2176,19 +2044,13 @@ case_provider_route() {
   log_lacks "CALL run" "a missing key starts nothing"
   printf 'ANTHROPIC_API_KEY=sk-ant-real\n' >> "$cfg/env"
   rm -f "$cfg/settings.json"
-  # Absent proxy: the new one gets the route; the fake publishes no address.
-  rm -f "$world/containers/pi-proxy.json"
-  : > "$logfile"
-  (cd "$t/project" && PI_PROXY_WAIT=0 pi "$run_sh" --model-url anthropic pi)
-  log_has "-e PI_PROXY_ROUTE=anthropic -e PI_PROXY_ROUTE_HOSTS=api.anthropic.com -e PI_PROXY_KEY_NAME=ANTHROPIC_API_KEY -e PI_PROXY_AUTH_HEADER=x-api-key -e PI_PROXY_AUTH_PREFIX= -e PI_PROXY_PLACEHOLDER=pi-proxy-placeholder" "pi-proxy gets the provider's route"
-  log_lacks "PI_PROXY_MODEL_HOST" "a provider has no model server"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --model-url anthropic pi)
+  log_has "-e PI_PROXY_ROUTE=anthropic -e PI_PROXY_ROUTE_HOSTS=api.anthropic.com -e PI_PROXY_KEY_NAME=ANTHROPIC_API_KEY -e PI_PROXY_AUTH_HEADER=x-api-key -e PI_PROXY_AUTH_PREFIX= -e PI_PROXY_PLACEHOLDER=pi-proxy-placeholder" "pi-proxy gets the provider's route"
+  log_lacks "PI_PROXY_MODEL_HOST" "a provider has no model server"
   expect_status 0 "anthropic run"
   contains 'egress=standard model_url=anthropic' "$(e)" "the run announces the provider"
-  eq "ANTHROPIC_API_KEY=sk-ant-real" "$(cat "$cfg/private/proxy.env")" "proxy.env holds only the provider's key"
+  eq "ANTHROPIC_API_KEY=sk-ant-real" "$(cat "$(proxy_dir)/private/proxy.env")" "proxy.env holds only the provider's key"
   log_has "-e ANTHROPIC_API_KEY=pi-proxy-placeholder" "Pi holds the placeholder in the provider's name"
   log_lacks "OPENROUTER_API_KEY=" "Pi gets no OpenRouter variable"
   log_lacks "sk-ant-real" "the real key never appears in argv"
@@ -2197,8 +2059,8 @@ case_provider_route() {
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --model-url openrouter pi)
   expect_status 0 "back to openrouter"
-  log_has "delete --force pi-proxy" "changing the provider recreates the proxy"
-  eq "OPENROUTER_API_KEY=sk-or-v1-real" "$(cat "$cfg/private/proxy.env")" "proxy.env follows the provider"
+  log_lacks "delete --force" "another provider leaves the first proxy alone"
+  eq "OPENROUTER_API_KEY=sk-or-v1-real" "$(cat "$(proxy_dir)/private/proxy.env")" "proxy.env follows the provider"
   # machine.env names the provider, as it names a model server.
   printf '# pic machine v1\nPI_MODEL_URL=anthropic\n' > "$home/.pic/machine.env"
   chmod 644 "$home/.pic/machine.env"
@@ -2215,8 +2077,8 @@ case_provider_route() {
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --allow-egress pi)
   expect_status 0 "--allow-egress with a provider"
-  contains 'ANTHROPIC_API_KEY=sk-ant-real' "$(cat "$cfg/private/egress.env")" "egress.env has the provider's key"
-  not_contains 'OPENROUTER_API_KEY' "$(cat "$cfg/private/egress.env")" "egress.env has no other key"
+  contains 'ANTHROPIC_API_KEY=sk-ant-real' "$(run_env_text)" "the env file has the provider's key"
+  not_contains 'OPENROUTER_API_KEY' "$(run_env_text)" "the env file has no other key"
   contains 'the container gets the real ANTHROPIC_API_KEY' "$(e)" "egress names the provider's key"
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --egress offline pi)
@@ -2241,11 +2103,10 @@ case_provider_route() {
   mkdir -p "$cfg/providers"
   printf '{"v":1,"hosts":["api.deepseek.com"],"key":"DEEPSEEK_API_KEY","header":"Authorization","prefix":"Bearer "}\n' > "$cfg/providers/deepseek.json"
   printf 'DEEPSEEK_API_KEY=sk-ds-real\n' >> "$cfg/env"
-  rm -f "$world/containers/pi-proxy.json"
   : > "$logfile"
-  (cd "$t/project" && PI_PROXY_WAIT=0 pi "$run_sh" --model-url deepseek pi)
+  (cd "$t/project" && pi "$run_sh" --model-url deepseek pi)
   log_has "-e PI_PROXY_ROUTE=deepseek -e PI_PROXY_ROUTE_HOSTS=api.deepseek.com -e PI_PROXY_KEY_NAME=DEEPSEEK_API_KEY -e PI_PROXY_AUTH_HEADER=Authorization -e PI_PROXY_AUTH_PREFIX=Bearer\\  -e PI_PROXY_PLACEHOLDER=pi-proxy-placeholder" "a user provider reaches pi-proxy"
-  eq "DEEPSEEK_API_KEY=sk-ds-real" "$(cat "$cfg/private/proxy.env")" "a user provider's key goes to pi-proxy"
+  eq "DEEPSEEK_API_KEY=sk-ds-real" "$(cat "$(proxy_dir)/private/proxy.env")" "a user provider's key goes to pi-proxy"
   printf '{"v":1,"hosts":["api.deepseek.com"],"key":"GITHUB_TOKEN","header":"Authorization"}\n' > "$cfg/providers/deepseek.json"
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --model-url deepseek pi)
@@ -2259,8 +2120,6 @@ case_provider_route() {
   expect_status 2 "a bad provider name is refused"
   contains "--model-url must be a provider (openrouter anthropic openai google, or NAME for $scfg/providers/NAME.json) or http://HOST:PORT" "$(e)" "the forms are named"
   rm -rf "$cfg/providers"
-  proxy_running_json > "$world/containers/pi-proxy.json"
-  printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
   # check asks pi-proxy which route it holds and the provider through it.
   fake_vm_curl "$t/vmbin"
   printf 'standard\n' > "$t/vmbin/egress"
@@ -2300,7 +2159,7 @@ case_provider_route() {
 for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_check case_pack_missing_pi \
          case_egress_run case_egress_clone case_egress_refusals case_egress_requires_key \
          case_network_nat_refused case_network_escaped_subnet \
-         case_proxy_unknown_state case_manual_clone case_manual_clone_env case_manual_clone_env_mode \
+         case_proxy_unknown_state case_proxy_per_route case_manual_clone case_manual_clone_env case_manual_clone_env_mode \
          case_clear_list case_clear_list_runtime_down case_clear_list_unlabelled_profile \
          case_clear_list_dead_profile \
          case_nuke_agent case_nuke_agent_without_image case_nuke_clones_scoped \
@@ -2309,7 +2168,7 @@ for c in case_normal_run case_check_enforcer case_tokenless_run case_tokenless_c
          case_netlock_modes case_netlock_capability case_proxy_running_no_addr case_model_url \
          case_config_command case_images_command \
          case_min case_enforcer_check_script case_offline_run case_offline_refusals case_offline_check \
-         case_local_model_no_key case_no_env_file case_machine_env case_stale_image case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_migrate case_extra_tunnel case_scratch case_no_capabilities case_provider_route; do
+         case_local_model_no_key case_no_env_file case_machine_env case_stale_image case_model_context case_tokenless_clone case_clone_boot_origin case_pic_home case_extra_tunnel case_scratch case_no_capabilities case_provider_route; do
   "$c"
 done
 

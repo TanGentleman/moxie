@@ -20,11 +20,9 @@ here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib/validate.sh"
 . "$here/lib/paths.sh"
 . "$here/lib/config.sh"
-pi_overrides_load "$(pi_pic_home)/overrides.env" || { pi_show "clear.sh: $pi_overrides_error" >&2; exit 2; }
 pi_machine_load "$(pi_pic_home)/machine.env" || { pi_show "clear.sh: $pi_machine_error" >&2; exit 2; }
 cli="${CONTAINER_CLI:-container}"
 cfg="${PI_CONFIG_DIR:-$(pi_default_config_dir)}"
-proxy_name="${PI_PROXY_NAME:-$(pi_proxy_name "$cfg")}"
 proxy_image="${PI_PROXY_IMAGE:-$(pi_proxy_image "$cfg")}"
 network_name="${PI_NETWORK_NAME:-$(pi_network_name "$cfg")}"
 profile=$(pi_profile_label "$cfg")
@@ -80,8 +78,6 @@ if [ -n "${PI_IMAGE:-}" ] && ! pi_pi_pack_valid "$PI_IMAGE"; then
   die "PI_IMAGE$([ "$(pi_machine_source PI_IMAGE)" = env ] || printf ' (in %s)' "$(pi_show "$(pi_pic_home)/machine.env")") must be min, full or zig"
 fi
 read -r pi_pack _ <<<"$(pi_config_pick "$flag_image" "${PI_IMAGE:-}" "$pi_config_default_image")"
-legacy=$(pi_legacy_message "$backup_root")
-[ -z "$legacy" ] || die "$legacy"
 pi_image=$(pi_pack_tag "$pi_pack")
 agent_volume="${PI_AGENT_VOLUME:-$(pi_agent_volume "$instance" "$cfg")}"
 
@@ -110,8 +106,8 @@ the default is '$pi_default_instance'. list shows every profile and instance.
 
   clear.sh nuke profile [--yes]
       Delete this profile: its agent volumes (every instance, sessions saved),
-      its clone volumes, its proxy ($proxy_name), its network
-      ($network_name), and its proxy image. The shared agent image, the
+      its clone volumes, its proxies, its network ($network_name),
+      and its proxy image. The shared agent image, the
       builder cache, other profiles, and the config directory stay. Set
       PI_CONFIG_DIR to target a profile even after its directory is gone. It
       takes no --instance: every instance goes.
@@ -128,8 +124,7 @@ the default is '$pi_default_instance'. list shows every profile and instance.
       again after importing. Run before uninstalling container with -d.
 
   clear.sh import DIR [--yes]
-      Recreate each exported volume with its labels and contents. Labels
-      naming v7's ~/.config/pi-container point at ~/.pic/config instead.
+      Recreate each exported volume with its labels and contents.
       Refuses if any of the volumes already exists.
 
 Host config stays at $cfg.
@@ -138,7 +133,6 @@ EOF
 
 volume_exists() { "$cli" volume list -q 2>/dev/null | grep -qx "$1"; }
 image_exists() { "$cli" image inspect "$1" >/dev/null 2>&1; }
-container_exists() { "$cli" inspect "$1" >/dev/null 2>&1; }
 network_exists() { "$cli" network list -q 2>/dev/null | grep -qx "$1"; }
 
 require_cli() {
@@ -232,15 +226,14 @@ profile_clone_volumes() { # [instance]
   return 0
 }
 
-# The proxy and network belong to the profile, not an instance, so `nuke all`
-# and `nuke profile` share this half.
-delete_profile_proxy() {
-  if container_exists "$proxy_name"; then
-    "$cli" delete --force "$proxy_name" >/dev/null 2>&1 || die "cannot delete $proxy_name"
-    say "deleted: $proxy_name"
-  else
-    say "no container: $proxy_name"
-  fi
+# The proxies hold the provider's key, and so does their state in $cfg/proxies.
+delete_profile_proxies() { # names...
+  local p
+  for p in "$@"; do
+    "$cli" delete --force "$p" >/dev/null 2>&1 || die "cannot delete $p"
+    say "deleted: $p"
+  done
+  rm -rf "$cfg/proxies"
   if network_exists "$network_name"; then
     "$cli" network delete "$network_name" >/dev/null 2>&1 || die "cannot delete $network_name"
     say "deleted: $network_name"
@@ -334,13 +327,8 @@ cmd_list() {
     [ -n "$vol_profile" ] || vol_profile=-
     size=$(session_size "$vol")
     config=$(volume_label "$vol" pi.config)
-    # The default profile's names don't depend on its folder, so its volumes
-    # outlive a move (pic migrate) and label the old path.
-    [ "$vol_profile" != default ] || config="${HOME%/}/.pic/config"
     if [ "$config" = "$cfg" ]; then
       settings=$settings_file
-    elif [ "$vol_profile" = default ]; then
-      settings=$(pi_settings_file "$config")
     else
       settings=$(volume_label "$vol" pi.settings)
     fi
@@ -352,7 +340,7 @@ cmd_list() {
         settings=-
       fi
     fi
-    # A profile whose config directory is gone still holds a running proxy, a
+    # A profile whose config directory is gone still holds running proxies, a
     # network, and an image. Flag it so `nuke profile` has a visible target.
     if [ -n "$config" ] && [ ! -d "$config" ]; then
       settings="$settings (missing)"
@@ -424,7 +412,7 @@ cmd_nuke_clones() {
 # proxy with a real provider key in its environment. `nuke all` also
 # deletes the shared agent image and the builder cache.
 nuke_profile() { # profile|all, options...
-  local what=$1 yes=0 vol agent_vols clone_vols
+  local what=$1 yes=0 vol agent_vols clone_vols proxies
   shift
   # --instance is parsed before dispatch, so it would otherwise be dropped and
   # this would quietly delete every instance in the profile.
@@ -432,21 +420,24 @@ nuke_profile() { # profile|all, options...
   parse_yes "$@"
   agent_vols=$(profile_agent_volumes)
   clone_vols=$(profile_clone_volumes)
+  proxies=$(pi_profile_proxies "$cli" "$cfg") || die "cannot list containers; run 'container system start'"
   say "profile $profile ($cfg)"
   say "agent volumes:"
   if [ -n "$agent_vols" ]; then printf '  %s\n' $agent_vols; else say "  none"; fi
   say "clone volumes (unpushed work in them is lost):"
   if [ -n "$clone_vols" ]; then printf '  %s\n' $clone_vols; else say "  none"; fi
+  say "proxies:"
+  if [ -n "$proxies" ]; then printf '  %s\n' $proxies; else say "  none"; fi
   if [ "$what" = all ]; then
-    confirm "Delete these, proxy $proxy_name, network $network_name, images $proxy_image and $pi_image, and the builder cache? Other profiles stay but must rebuild $pi_image."
+    confirm "Delete these, network $network_name, images $proxy_image and $pi_image, and the builder cache? Other profiles stay but must rebuild $pi_image."
   else
-    confirm "Delete these, proxy $proxy_name, network $network_name, and image $proxy_image? The shared image $pi_image, the builder cache, and other profiles stay."
+    confirm "Delete these, network $network_name, and image $proxy_image? The shared image $pi_image, the builder cache, and other profiles stay."
   fi
   for vol in $agent_vols; do
     backup_and_delete_agent_volume "$vol"
   done
   delete_clone_volumes $clone_vols
-  delete_profile_proxy
+  delete_profile_proxies $proxies
   delete_image "$proxy_image"
   if [ "$what" = all ]; then
     delete_image "$pi_image"
@@ -537,10 +528,7 @@ cmd_import() {
     labels=()
     while IFS= read -r f; do
       labels+=(--label "$f")
-    done < <(jq -r --arg old "${HOME%/}/.config/pi-container" --arg new "${HOME%/}/.pic/config" '
-      to_entries[]
-      | .value |= (if . == $old or startswith($old + "/") then $new + .[($old | length):] else . end)
-      | "\(.key)=\(.value)"' "$dir/$vol.labels.json")
+    done < <(jq -r 'to_entries[] | "\(.key)=\(.value)"' "$dir/$vol.labels.json")
     "$cli" volume create ${labels[@]+"${labels[@]}"} "$vol" >/dev/null || die "cannot create $vol"
     "$cli" run --rm -i --user 0 -v "$vol:/v" "$pi_image" \
       tar -C /v --numeric-owner -xf - < "$dir/$vol.tar" || die "cannot restore $vol"

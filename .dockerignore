@@ -10,6 +10,5 @@
 *.csr
 *.srl
 proxy.env
-pi.env
 env
 .DS_Store

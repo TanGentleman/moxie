@@ -30,14 +30,14 @@ profile_id=$(printf '%s' "$custom_cfg" | pi_sha256 | cut -c1-8)
 
 expect "" "$(pi_profile_id "$default_cfg")" "default profile id"
 expect default "$(pi_profile_label "$default_cfg")" "default profile label"
-expect "pi-proxy" "$(pi_proxy_name "$default_cfg")" "default proxy name"
+expect "pi-proxy" "$(pi_proxy_prefix "$default_cfg")" "default proxy prefix"
 expect "pi-proxy:local" "$(pi_proxy_image "$default_cfg")" "default proxy image"
 expect "pi-locked" "$(pi_network_name "$default_cfg")" "default network name"
 expect "172.30.240.0/24" "$(pi_locked_subnet "$default_cfg")" "default subnet"
 
 expect "$profile_id" "$(pi_profile_id "$custom_cfg")" "custom profile id"
 expect "$profile_id" "$(pi_profile_label "$custom_cfg")" "custom profile label"
-expect "pi-proxy-$profile_id" "$(pi_proxy_name "$custom_cfg")" "custom proxy name"
+expect "pi-proxy-$profile_id" "$(pi_proxy_prefix "$custom_cfg")" "custom proxy prefix"
 expect "pi-proxy-$profile_id:local" "$(pi_proxy_image "$custom_cfg")" "custom proxy image"
 expect "pi-locked-$profile_id" "$(pi_network_name "$custom_cfg")" "custom network name"
 case $(pi_locked_subnet "$custom_cfg") in

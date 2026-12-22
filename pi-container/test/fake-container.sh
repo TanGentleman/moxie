@@ -15,10 +15,10 @@
 #   run.stdout                      optional stdout for `run`
 #   fail/<key>                      presence forces exit 1 for that key
 #
-# With FAKE_CONTAINER_DELETE_REMOVES=1, `delete NAME` removes
-# containers/NAME.json, as the real CLI removes the container. Off by
-# default: run.sh's proxy recreation would then wait for an address the fake
-# never writes.
+# `run -d --name NAME` starts a proxy as run.sh expects one: it writes
+# containers/NAME.json and, into the folders mounted at /private and /certs,
+# proxy.addr (FAKE_PROXY_ADDR, default 172.30.240.2) and ca.pem. `delete NAME`
+# removes the container; `list` names those that exist.
 #
 # FAKE_CONTAINER_EXEC=DIR makes `run` execute its command on this machine
 # instead: each run gets a fresh DIR/run.N standing in for the container's
@@ -114,6 +114,22 @@ case $cmd in
     ;;
   run)
     fail_if run
+    if [ "${1:-}" = -d ]; then
+      need_world
+      while [ $# -gt 0 ]; do
+        case $1 in
+          --name) name=$2; shift ;;
+          -v) case $2 in
+                *:/private) printf '%s\n' "${FAKE_PROXY_ADDR:-172.30.240.2}" > "${2%:/private}/proxy.addr" ;;
+                *:/certs) : > "${2%:/certs}/ca.pem" ;;
+              esac; shift ;;
+        esac
+        shift
+      done
+      [ ! -e "$world/containers/$name.json" ] || { printf 'fake-container: %s exists\n' "$name" >&2; exit 1; }
+      printf '[{"id":"%s","configuration":{"name":"%s"},"status":{"state":"running"}}]' "$name" "$name" > "$world/containers/$name.json"
+      exit 0
+    fi
     if [ -n "${FAKE_CONTAINER_EXEC:-}" ]; then
       envs=() wd=/
       while [ $# -gt 0 ]; do
@@ -145,12 +161,16 @@ case $cmd in
     fi
     if [ -n "$world" ] && [ -f "$world/run.stdout" ]; then cat "$world/run.stdout"; fi
     ;;
+  list)
+    need_world; fail_if list
+    for f in "$world/containers"/*.json; do [ ! -e "$f" ] || basename "$f" .json; done
+    ;;
   exec) fail_if exec ;;
   system) fail_if system ;;
   delete)
     fail_if delete
     for a in "$@"; do
-      case $a in -*) ;; *) [ "${FAKE_CONTAINER_DELETE_REMOVES:-}" != 1 ] || [ -z "$world" ] || rm -f "$world/containers/$a.json" ;; esac
+      case $a in -*) ;; *) [ -z "$world" ] || rm -f "$world/containers/$a.json" ;; esac
     done
     ;;
   start|stop|build|builder|logs) fail_if "$cmd" ;;
