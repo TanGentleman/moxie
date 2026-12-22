@@ -21,8 +21,7 @@ go build -o "$tmp/fleetd" ./cmd/fleetd
 real=sk-or-v1-REALKEY0123456789
 token=testtoken-0123456789abcdef
 home=$tmp/home cfg=$tmp/home/.pic/config world=$tmp/world disk=$tmp/disk
-mkdir -p "$home/.pic/fleet" "$cfg/certs" "$cfg/private" "$world/images" "$world/networks" "$world/containers" "$disk" "$tmp/bin" "$tmp/gh/o"
-: > "$cfg/certs/ca.pem"
+mkdir -p "$home/.pic/fleet" "$cfg" "$world/images" "$world/networks" "$world/containers" "$disk" "$tmp/bin" "$tmp/gh/o"
 printf 'OPENROUTER_API_KEY=%s\nGITHUB_TOKEN=%s\nGIT_AUTHOR_NAME=Test\nGIT_AUTHOR_EMAIL=test@example.com\n' "$real" "$token" > "$cfg/env"
 chmod 600 "$cfg/env"
 # A current full image to run.sh: the pinned Pi and full's source hash.
@@ -33,8 +32,6 @@ printf '%s' "$img" > "$world/images/pi-full_local.json"
 printf '%s' "$img" > "$world/images/pi-proxy_local.json"
 printf '[{"configuration":{"name":"pi-locked","mode":"hostOnly","ipv4Subnet":"172.30.240.0/24"},"id":"pi-locked","status":{"ipv4Gateway":"172.30.240.1","ipv4Subnet":"172.30.240.0/24"}}]' > "$world/networks/pi-locked.json"
 printf 'pi-locked\n' > "$world/networks.list"
-printf '[{"id":"pi-proxy","configuration":{"name":"pi-proxy"},"status":{"state":"running"}}]' > "$world/containers/pi-proxy.json"
-printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
 
 git init -q --bare -b main "$tmp/gh/o/r.git"
 cp e2e/pi-ctr/pre-receive "$tmp/gh/o/r.git/hooks/pre-receive"
@@ -163,7 +160,9 @@ c3=$(tip "fleet/$sid")
 has "$sid" 'stopReason error' || fail "failed turn not reported as failed"
 
 # Guardrails: each refuses the push and fails the turn, leaving the branch.
-for p in token exact big workflow; do
+# commit-* are Pi's own commits: a token or big file in them, or removed again
+# by the next one, a token in a message or a merge.
+for p in token exact big workflow commit-token commit-undo commit-big commit-message commit-merge; do
   say "$sid" "g-$p" "$p"
   [ "$(tip "fleet/$sid")" = "$c3" ] || fail "$p: pushed anyway"
   [ "$(st "$sid" commit)" = "$c3" ] || fail "$p: exited recorded a commit"
@@ -171,6 +170,18 @@ for p in token exact big workflow; do
 done
 has "$sid" 'no Workflows permission' || fail "workflow rejection not explained"
 has "$sid" 'over the 1000 byte cap' || fail "size cap not explained"
+
+# Pi may leave another branch checked out, or commit an edit near a
+# token-shaped string that is already on GitHub: both are pushed.
+say "$sid" i-branch commit-branch
+c3=$(tip "fleet/$sid")
+[ "$(git -C "$tmp/gh/o/r.git" show "$c3:branch.txt")" = work ] || fail "work on another branch was not pushed"
+git clone -q "$tmp/gh/o/r.git" "$tmp/seed2"
+(cd "$tmp/seed2" && git checkout -q "fleet/$sid" && printf 'a\nghp_fixture\nb\n' > fixture.txt && git add -A &&
+  git -c user.name=t -c user.email=t@t commit -q -m fixture && git push -q origin "fleet/$sid")
+say "$sid" i-fixture commit-fixture
+[ "$(git -C "$tmp/gh/o/r.git" show "$(tip "fleet/$sid"):fixture.txt")" = a ] || fail "removing an old token was refused: $(events "$sid" | tail -3)"
+c3=$(tip "fleet/$sid")
 
 # Only agent.json and pi/sessions/*.jsonl survive into the checkpoint.
 say "$sid" i4 ext
@@ -193,7 +204,7 @@ say "$sid" i6 "write three"
 c4=$(tip "fleet/$sid")
 [ "$(git -C "$tmp/gh/o/r.git" rev-parse "$c4^")" = "$c3" ] || fail "turn after abort did not continue"
 [ "$(ls "$home/.pic/fleet/sessions/$sid/state/pi/sessions" | wc -l)" -eq 1 ] || fail "pi started a second session file"
-[ "$(grep -c '"type":"message"' "$home/.pic/fleet/sessions/$sid/state/pi/sessions/"*.jsonl)" = 9 ] || fail "transcript should hold 9 turns (the aborted one is dropped)"
+[ "$(grep -c '"type":"message"' "$home/.pic/fleet/sessions/$sid/state/pi/sessions/"*.jsonl)" = 16 ] || fail "transcript should hold 16 turns (the aborted one is dropped)"
 
 # A fork starts from the parent's last pushed commit, on its own branch.
 fid=$(api POST "/v1/sessions/$sid/fork" '{"key":"f1"}' | jq -r .sid)
@@ -270,6 +281,8 @@ say "$osid" off2 "write off2"
 o2=$(st "$osid" commit)
 [ "$(git -C "$tmp/gh/o/r.git" rev-parse -q --verify "$o2^" 2>/dev/null || git --git-dir="$cfg/mirrors/o/r.git" fetch -q "$b" "refs/heads/fleet/$osid:refs/b" 2>/dev/null && git --git-dir="$cfg/mirrors/o/r.git" rev-parse "refs/b^")" = "$o1" ] ||
   fail "offline turn 2 did not continue from the bundle"
+say "$osid" off3 commit-undo
+[ "$(st "$osid" commit)" = "$o2" ] || fail "a token Pi committed reached repo.bundle"
 has "$osid" '"egress":"offline"' || fail "offline turns do not record egress offline"
 
 # No GitHub token: a standard session clones the mirror and bundles; when a

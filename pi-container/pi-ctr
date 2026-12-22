@@ -9,10 +9,10 @@
 #
 # With $FLEET_REPO the turn clones it to /work/<repo>, checks out $FLEET_PUSH
 # (fleet/<sid>) if it exists, else $FLEET_BASE, else $FLEET_BRANCH (or the
-# default branch) and reports that commit as the base. After Pi it stages
-# everything, refuses to push files over PI_CTR_MAX_FILE_BYTES (default
-# 10 MiB) or anything that looks like a GitHub token, commits and pushes to
-# $FLEET_PUSH, and writes {"commit","base"} to $FLEET_RESULT, or {"error"}
+# default branch) and reports that commit as the base. After Pi it commits
+# what is left, then checks every commit GitHub lacks, Pi's own included: a
+# file over PI_CTR_MAX_FILE_BYTES (default 10 MiB) or what looks like a GitHub
+# token is refused. Then it pushes to $FLEET_PUSH, and writes {"commit","base"} to $FLEET_RESULT, or {"error"}
 # when it refuses. A failed Pi turn
 # is still pushed; an aborted one is not. When Pi cannot push (run.sh sets
 # PI_CLONE_PUSH=0: no GitHub route, no usable token), the turn keeps its
@@ -167,28 +167,34 @@ refuse() {
   exit 4
 }
 git add -A >&2 || refuse "git add failed"
-while IFS= read -r -d '' f; do
-  size=$(wc -c < "$f" 2>/dev/null | tr -d ' ') || continue
-  [ "$size" -le "$cap" ] || refuse "$f is $size bytes, over the $cap byte cap"
-done < <(git diff --cached --name-only -z --diff-filter=AMT)
-added=$(git diff --cached --no-color --no-ext-diff --text -U0 | grep '^+' | grep -v '^+++ ' || true)
-if [ -n "${GITHUB_TOKEN:-}" ] && printf '%s' "$added" | grep -qF -- "$GITHUB_TOKEN"; then
-  refuse "the staged changes contain GITHUB_TOKEN"
-fi
-if command -v enforcer >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-  rc=0
-  printf '%s' "$added" | jq -Rs '{prompt: .}' | enforcer hook >/dev/null 2>&1 || rc=$?
-  [ "$rc" != 2 ] || refuse "enforcer found a GitHub token in the staged changes"
-fi
-# enforcer's needle (ghp_) plus GitHub's other token prefixes.
-if printf '%s' "$added" | grep -qE 'ghp_|gh[ousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}'; then
-  refuse "the staged changes contain what looks like a GitHub token"
-fi
 git config user.name >/dev/null || git config user.name fleet
 git config user.email >/dev/null || git config user.email fleet@localhost
 if ! git diff --cached --quiet; then
   git commit -q -m "fleet: $push (pi exit $code)" >&2 || refuse "git commit failed"
 fi
+# Pi may have left another branch checked out; HEAD is the turn's work.
+git update-ref "refs/heads/$push" HEAD || refuse "cannot update $push"
+# Check every commit GitHub lacks, not just the last tree: a token or big
+# file that a later commit removes would still be pushed in the history.
+unpushed=(HEAD --not --remotes=origin)
+objects=$(set -o pipefail; git rev-list --objects "${unpushed[@]}" |
+  git cat-file --batch-check='%(objecttype) %(objectsize) %(rest)') || refuse "cannot list the new commits' files"
+big=$(printf '%s\n' "$objects" | awk -v cap="$cap" '$1 == "blob" && $2 > cap { n = $2; sub(/^[^ ]+ [^ ]+ /, ""); print $0 " is " n " bytes"; exit }')
+[ -z "$big" ] || refuse "$big, over the $cap byte cap"
+# Commit messages, then added lines; --cc adds what a merge itself changed.
+added=$(mktemp) || refuse "mktemp failed"
+git log --format=%B "${unpushed[@]}" > "$added" &&
+  git log --format= -p --cc --no-color --no-ext-diff --no-textconv --text -U0 "${unpushed[@]}" > "$added.diff" ||
+  refuse "cannot read the new commits"
+grep -aE '^ *\+' "$added.diff" >> "$added" || true
+if [ -n "${GITHUB_TOKEN:-}" ] && grep -aqF -- "$GITHUB_TOKEN" "$added"; then
+  refuse "the new commits contain GITHUB_TOKEN"
+fi
+# enforcer's needle (ghp_) plus GitHub's other token prefixes.
+if grep -aqE 'ghp_|gh[ousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}' "$added"; then
+  refuse "the new commits contain what looks like a GitHub token"
+fi
+rm -f "$added" "$added.diff"
 if [ "$offline" = 1 ]; then
   if [ -n "$(git rev-list -n 1 "$push" --not --remotes=origin)" ]; then
     git bundle create "$bundle.tmp" "refs/heads/$push" --not --remotes=origin 2>/dev/null && mv -f "$bundle.tmp" "$bundle" ||

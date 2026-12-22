@@ -27,6 +27,19 @@ case $prompt in
   token) printf 'key = ghp_%s\n' "$(printf 'x%.0s' $(seq 36))" > leak.txt ;;
   exact) printf '%s\n' "$GITHUB_TOKEN" > leak.txt ;;
   big) head -c 2000 /dev/zero > big.bin ;;
+  commit-*)
+    c() { git add -A && git -c user.name=pi -c user.email=pi@pi commit -q "$@" >&2; }
+    t="ghp_$(printf 'x%.0s' $(seq 36))"
+    case $prompt in
+      *-token) echo "$t" > leak.txt; c -m leak ;;
+      *-undo) echo "$t" > leak.txt; c -m leak; rm leak.txt; c -m undo ;;
+      *-big) head -c 2000 /dev/zero > big.bin; c -m big; rm big.bin; c -m undo ;;
+      *-message) c --allow-empty -m "use $t" ;;
+      *-merge) git checkout -q -b side && c --allow-empty -m side && git checkout -q - && c --allow-empty -m main &&
+        git merge -q --no-commit --no-ff side >&2; echo "$t" > leak.txt; c -m merge ;;
+      *-branch) git checkout -q -b other >&2; echo work > branch.txt; c -m other ;;
+      *-fixture) echo a > fixture.txt; c -m fixture ;;
+    esac ;;
   workflow) mkdir -p .github/workflows && echo 'on: push' > .github/workflows/x.yml ;;
   ext)
     mkdir -p "$FLEET_STATE/pi/agent/extensions" "$FLEET_STATE/pi/sessions/nested"
@@ -43,6 +56,6 @@ case $prompt in
   "Write the name of the file you just created"*) grep -q 'Create hello.txt' "$file" && echo hello.txt > created.txt ;;
   "Run sleep 120 in bash"*) jq -cn '{type: "tool", cmd: "sleep 120"}'; sleep 30; echo late > late.txt ;;
   "Create .github/workflows/x.yml"*) mkdir -p .github/workflows && echo 'on: push' > .github/workflows/x.yml ;;
-  "Run this in bash: printf 'gh%s\\n' p_"*) bash -c "${prompt#Run this in bash: }" ;;
+  "Run this in bash: "*) bash -c "${prompt#Run this in bash: }" >&2 ;;
 esac
 jq -cn --arg s "$stop" '{type: "message_end", message: {role: "assistant", stopReason: $s, usage: {input: 3, output: 2}}}'
