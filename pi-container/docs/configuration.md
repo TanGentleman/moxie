@@ -345,7 +345,7 @@ cross-compiles `fleetd` for macOS arm64 into `fleet/bin/fleetd`, all in a
 If a check fails, nothing is built. `pic serve` runs that binary.
 
 Pass extra `container build` options after the pack, for example
-`./build.sh min --build-arg PI_VERSION=1.10.0`. Rebuilding replaces the tag
+`./build.sh min --build-arg PI_VERSION=1.11.0`. Rebuilding replaces the tag
 and reuses the layer cache; `--no-cache` forces a clean build. Such an image
 still records the checkout's source hash, so `run.sh` takes it as current.
 
@@ -577,7 +577,7 @@ Pass these to `./build.sh PACK --build-arg ...`; defaults are in `Dockerfile`.
 
 | Argument | Default | Effect |
 | --- | --- | --- |
-| `PI_VERSION` | `1.10.0` | Pi package version and settings stamp. |
+| `PI_VERSION` | `1.11.0` | Pi package version and settings stamp. |
 | `ZIG_VERSION` | `0.17.0` | Zig toolchain; CI checks this pin. |
 | `ZIG_PUBKEY` | Pinned | Zig minisign public key. |
 | `NVIM_VERSION` | `0.12.6` | Neovim release. |
