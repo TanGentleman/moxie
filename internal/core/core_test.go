@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -29,9 +30,9 @@ func TestConfigRefusals(t *testing.T) {
 	good := string(defaultConfig)
 	for name, bad := range map[string]string{
 		"unknown field":       strings.Replace(good, `"allow"`, `"alow"`, 1),
-		"unknown service":     strings.Replace(good, `["local"]`, `["locol"]`, 1),
+		"unknown service":     strings.Replace(good, `"github-api"]`, `"gihtub-api"]`, 1),
 		"not a host":          strings.Replace(good, `"github.com"`, `"https://github.com"`, 1),
-		"model not a service": strings.Replace(good, `"local/local"`, `"openai/gpt"`, 1),
+		"model not a service": strings.Replace(good, `"openrouter/`, `"github/`, 1),
 		"no default":          strings.Replace(good, `"default"`, `"main"`, 1),
 		"bad memory":          strings.Replace(good, `"4G"`, `"lots"`, 1),
 	} {
@@ -61,8 +62,26 @@ func TestPolicyAddsSecrets(t *testing.T) {
 	if up := p.Services["anthropic"]; up.Header != "x-api-key" || up.Value != "key" {
 		t.Errorf("anthropic: %+v", up)
 	}
-	if up, ok := p.Services["openai"]; ok {
+	if up := p.Services["openai"]; up.Missing != "OPENAI_API_KEY" {
 		t.Errorf("openai has no key, yet goes out: %+v", up)
+	}
+}
+
+func TestAllow(t *testing.T) {
+	c := testCore(t)
+	before, _ := c.Config()
+	if err := c.Allow("default", "https://pypi.org"); err == nil {
+		t.Error("allowed something that is not a host")
+	}
+	if err := c.Allow("default", "pypi.org"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := c.Config()
+	if !slices.Contains(after.Profiles["default"].Allow, "pypi.org") {
+		t.Errorf("got %v", after.Profiles["default"].Allow)
+	}
+	if len(after.Services) != len(before.Services) || after.Services["openrouter"].Pi == nil || len(after.Profiles["open"].Allow) != 1 {
+		t.Errorf("the rest of the config changed: %+v", after)
 	}
 }
 

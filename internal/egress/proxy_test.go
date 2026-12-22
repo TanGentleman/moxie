@@ -18,7 +18,7 @@ func start(t *testing.T, upstream http.HandlerFunc) (*url.URL, *Policy, *[]Event
 	up := httptest.NewServer(upstream)
 	t.Cleanup(up.Close)
 	target, _ := url.Parse(up.URL + "/v1")
-	policy := &Policy{Profile: "test", Services: map[string]Upstream{"api": {target, "X-Api-Key", "real"}}}
+	policy := &Policy{Profile: "test", Services: map[string]Upstream{"api": {URL: target, Header: "X-Api-Key", Value: "real"}}}
 	log := &[]Event{}
 	srv := httptest.NewServer(&Proxy{
 		Policy: func() (Policy, error) { return *policy, nil },
@@ -52,6 +52,56 @@ func TestServiceSwapsCredentials(t *testing.T) {
 	}
 	if e := (*log)[0]; e.Verdict != "allow" || e.Service != "api" || e.Request != "POST /chat/a/b" {
 		t.Errorf("logged %+v", e)
+	}
+}
+
+// git and gh ask for the service's own host: git through http_proxy, gh by
+// speaking plain http down the socket.
+func TestServiceByHost(t *testing.T) {
+	u, policy, log := start(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer real" || r.URL.Path != "/o/r" {
+			t.Errorf("upstream got %s with %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+	})
+	host := *policy.Services["api"].URL
+	host.Path = ""
+	policy.Services["git"] = Upstream{URL: &host, Header: "Authorization", Value: "Bearer real"}
+	for _, line := range []string{"GET http://" + host.Host + "/o/r", "GET /o/r"} {
+		status := raw(t, u, line+" HTTP/1.1\r\nHost: "+host.Host+"\r\nAuthorization: token held-by-pic\r\n\r\n")
+		if e := (*log)[len(*log)-1]; !strings.Contains(status, " 200") || e.Service != "git" {
+			t.Errorf("%s: %q, logged %+v", line, status, e)
+		}
+	}
+	policy.Services["git"] = Upstream{URL: &host, Missing: "TOKEN"}
+	if status := raw(t, u, "GET /o/r HTTP/1.1\r\nHost: "+host.Host+"\r\n\r\n"); !strings.Contains(status, " 403") {
+		t.Errorf("without its key: %q", status)
+	}
+}
+
+func TestTunnelHalfClose(t *testing.T) {
+	site, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer site.Close()
+	go func() {
+		conn, _ := site.Accept()
+		io.ReadAll(conn) // answers only once the request has ended
+		io.WriteString(conn, "answer")
+		conn.Close()
+	}()
+	proxy := httptest.NewServer(&Proxy{
+		Policy: func() (Policy, error) { return Policy{Allow: []string{"a.com"}}, nil },
+		Log:    func(Event) {},
+		Dial:   func(context.Context, string, string) (net.Conn, error) { return net.Dial("tcp", site.Addr().String()) },
+	})
+	defer proxy.Close()
+	conn, err := net.Dial("tcp", proxy.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	io.WriteString(conn, "CONNECT a.com:443 HTTP/1.1\r\nHost: a.com:443\r\n\r\nrequest")
+	conn.(*net.TCPConn).CloseWrite()
+	if got, _ := io.ReadAll(conn); !strings.HasSuffix(string(got), "answer") {
+		t.Errorf("got %q", got)
 	}
 }
 
@@ -122,7 +172,7 @@ func TestAllowed(t *testing.T) {
 func TestPublic(t *testing.T) {
 	_, lan, _ := net.ParseCIDR("2001:db8:1::/64")
 	for ip, want := range map[string]bool{
-		"1.1.1.1": true, "2606:4700::1111": true, "2001:db8:1::5": false, "64:ff9b::a00:1": false, "240.0.0.1": false,
+		"1.1.1.1": true, "2606:4700::1111": true, "2001:db8:1::5": false, "64:ff9b::a00:1": false, "2002:a00:1::": false, "::10.0.0.1": false, "240.0.0.1": false,
 		"127.0.0.1": false, "192.168.1.1": false, "10.0.0.1": false, "169.254.1.1": false, "100.100.100.100": false,
 		"0.0.0.0": false, "::1": false, "fd00::1": false, "fe80::1": false, "::ffff:127.0.0.1": false,
 	} {

@@ -8,6 +8,13 @@ import (
 	"strings"
 )
 
+// MissingSecret says that a box cannot start before a secret is set.
+type MissingSecret struct{ Name, For string }
+
+func (e MissingSecret) Error() string {
+	return fmt.Sprintf("%s needs a key; set it with: pic secret %s", e.For, e.Name)
+}
+
 // secrets reads secrets.env: NAME=value lines, taken literally.
 func (c *Core) secrets() (map[string]string, error) {
 	path := c.path("secrets.env")

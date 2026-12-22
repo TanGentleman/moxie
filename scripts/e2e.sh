@@ -29,12 +29,10 @@ is() { # NAME, then a command that must succeed
 has() { grep -q -- "$1" "$2"; }
 soon() { for _ in $(seq 60); do "$@" >/dev/null 2>&1 && return; sleep 0.5; done; } # wait for a command to succeed
 pic() { "$root/pic" "$@" </dev/null; }
+box() { pic ls | awk '/^pic-pic-e2e-project-/ { print $1 }'; } # never yours
+running() { [ -n "$(box)" ]; }
 
-cat >"$PIC_HOME/config.json" <<'JSON'
-{"profiles": {"default": {"image": "pi", "model": "keyed/local", "services": ["keyed"], "allow": [], "cpus": 2, "memory": "2G"}},
- "services": {"keyed": {"upstream": "http://127.0.0.1:8090/v1", "auth": "Authorization: Bearer $CANARY",
-   "pi": {"api": "openai-completions", "models": [{"id": "local", "contextWindow": 65536, "maxTokens": 8192}]}}}}
-JSON
+cp scripts/test-config.json "$PIC_HOME/config.json"
 echo canary-in-the-coal-mine | "$root/pic" secret CANARY
 cd "$work"
 
@@ -44,6 +42,8 @@ echo "ok    built"
 
 echo "== the seal"
 pic check || bad=1
+is "a box with a network card refuses to run" sh -c "container run --rm -v '$root/internal/core/files:/files:ro' pic-pi:local \\
+  bash /files/boot.sh echo ran 2>&1 | grep -q 'not sealed'"
 
 echo "== Pi"
 pic run -- -p "say hi" >"$PIC_HOME/answer" 2>&1
@@ -61,20 +61,25 @@ pic sh sh -c 'exit 7'; is "exit status comes through" [ $? = 7 ]
 is "refuses to share the home folder" sh -c "! '$root/pic' sh -C '$HOME' true </dev/null"
 is "refuses to share pic's own folder" sh -c "! '$root/pic' sh -C '$PIC_HOME/runs' true </dev/null"
 pic sh sleep 60 &
-soon sh -c "'$root/pic' ls | grep pic-"
-box=$(pic ls | awk 'NR == 1 { print $1 }')
-is "ls shows a running box" [ -n "$box" ]
-pic stop "$box" >/dev/null; wait $!; is "stop ends it" [ -z "$(pic ls)" ]
+soon running; is "ls shows a running box" running
+pic stop "$(box)" >/dev/null; wait $!; is "stop ends it" [ -z "$(box)" ]
+"$root/pic" sh sleep 60 </dev/null >/dev/null 2>&1 &
+soon running
+kill -9 $!; wait $! 2>/dev/null
+is "a box outlives a killed pic" running
+pic sh true; is "the next box ends it" [ -z "$(box)" ]
 
 if [ -z "${OFFLINE:-}" ]; then
   echo "== egress"
   pic sh sh -c 'curl -s https://example.com -o /dev/null && echo early
     for i in $(seq 40); do curl -s -m 5 https://example.com -o /dev/null && echo opened && exit; sleep 0.5; done' >"$PIC_HOME/egress" 2>&1 &
   soon sh -c "grep -q example.com '$PIC_HOME'/runs/*/egress.jsonl"
-  sed -i.bak 's/"allow": \[\]/"allow": ["example.com"]/' "$PIC_HOME/config.json"
+  pic allow example.com
   wait $!
   is "a refused site stays refused until allowed" sh -c "! grep -q early '$PIC_HOME/egress'"
   is "allowing it reaches the running box" has opened "$PIC_HOME/egress"
+  pic check -p github | tee "$PIC_HOME/github" # git and gh, with no token in the box
+  is "gh works" has "gh reaches GitHub" "$PIC_HOME/github"
 fi
 
 [ $bad = 0 ] && echo "all good" || echo "something failed"

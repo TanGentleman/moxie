@@ -15,16 +15,19 @@ You need an Apple silicon Mac on macOS 26 with Apple's
 
 ```sh
 container system start
-git clone https://github.com/TanGentleman/pi-container && cd pi-container
-scripts/build.sh                 # builds ./pic, with Go or inside a container
-sudo ln -sf "$PWD/pic" /usr/local/bin/pic
-pic secret OPENROUTER_API_KEY    # or ANTHROPIC_, OPENAI_, GEMINI_
-pic secret GITHUB_TOKEN          # optional; without it Pi can only read public repos
-pic check                        # builds the image once, then proves the seal and the keys
+mkdir -p ~/.local/bin            # any folder on your PATH will do
+curl -fsSL https://github.com/TanGentleman/pi-container/releases/latest/download/pic-darwin-arm64 -o ~/.local/bin/pic
+chmod +x ~/.local/bin/pic
+cd ~/code/my-project && pic      # asks for your OpenRouter key, builds the image once, starts Pi
 ```
 
+For another provider, first run `pic secret ANTHROPIC_API_KEY` (or `OPENAI_`,
+`GEMINI_`) and change the profile's model in `pic ui`. For GitHub, run
+`pic secret GITHUB_TOKEN`; without it Pi can only read public repos. `pic check`
+proves the seal and the keys. From source: `scripts/build.sh`.
+
 Give keys a spending limit, and the GitHub token only the repos you need
-(fine-grained, *Contents: read and write*).
+(fine-grained; *Contents* and *Pull requests*: read and write).
 
 ## Use
 
@@ -33,8 +36,9 @@ cd ~/code/my-project
 pic                              # Pi here; its edits land in this folder
 pic run "fix the failing test"   # with a first prompt
 pic run -- --continue            # Pi's own flags go after --
-pic run -p offline               # another profile
+pic run -p open                  # another profile
 pic sh                           # a shell in the same kind of box
+pic allow pypi.org               # let boxes reach a site, running ones too
 pic ui                           # the GUI
 ```
 
@@ -43,13 +47,12 @@ session stay. `/login` inside a box is lost with it, so use `pic secret`.
 
 ## Profiles
 
-A profile is a kind of box and what it may reach. Three come ready:
+A profile is a kind of box and what it may reach. Two come ready:
 
 | Profile | Reaches |
 | --- | --- |
 | `default` | model providers you have a key for, and GitHub |
 | `open` | the same, and any public https site |
-| `offline` | only a model server on this Mac, `127.0.0.1:8090` |
 
 ![A profile: the box on the left, its way out on the right](docs/gui-profiles.png)
 
@@ -67,10 +70,17 @@ changes reach running boxes at once.
 
   `$NAME` is a secret. `pi` makes it a Pi model provider: `{}` for one Pi
   knows by that name, else its entry in Pi's
-  [`models.json`](https://pi.dev/docs/latest/models-configuration.md). For a
-  model on your Mac, change `local`.
-- **`env`** puts variables in the box. `{"GITHUB_TOKEN": "$GITHUB_TOKEN"}`
-  hands Pi the real token, which `gh` needs to open pull requests.
+  [`models.json`](https://pi.dev/docs/latest/models-configuration.md). A model
+  server on your Mac needs that:
+
+  ```json
+  "local": {"upstream": "http://127.0.0.1:8090/v1", "pi": {"api": "openai-completions", "models": [{"id": "local", "contextWindow": 65536, "maxTokens": 16384}]}}
+  ```
+
+  A profile with only that service, the model `local/local` and an empty
+  `allow` lets nothing leave the Mac.
+- **`env`** puts variables in the box. `{"NPM_TOKEN": "$NPM_TOKEN"}` hands Pi
+  the real secret, so use it only for what no service covers.
 
 ## Your files
 
@@ -98,7 +108,7 @@ It does not protect:
   build scripts included, and those run on your Mac when you use them. Review
   changes, or share a clone you only pull from.
 - **What Pi reads.** It can send it to any service or site you allow. GitHub
-  counts: anyone can own a repo there. Use `offline` when that matters.
+  counts: anyone can own a repo there. When that matters, use only a local model.
 - **What your keys allow.** Pi cannot copy a key, but it can use it while it runs.
 - **Your Mac's time and disk.** A box is limited in CPU and memory, not in how
   much it writes to the shared folder.
@@ -114,4 +124,4 @@ each instance. Then `cp ~/.pic/config/env ~/.pic/secrets.env` and
 `pic import` the `.jsonl` files it saved under `~/.pic/backups`. Work in clone
 volumes must be pushed first. Fleet, enforcer, zigpeek and the local-model
 server are not part of this project; they remain on
-`claude/trusting-thompson-3mde36`, and that model server works with `offline`.
+`claude/trusting-thompson-3mde36`, and that model server works as `local`, above.

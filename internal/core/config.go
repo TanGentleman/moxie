@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"regexp"
@@ -68,6 +69,33 @@ func (c *Core) SetConfig(data []byte) error {
 		return err
 	}
 	return writeFile(c.path("config.json"), append(pretty.Bytes(), '\n'))
+}
+
+// Allow adds a host to what a profile's boxes may reach, running ones too.
+func (c *Core) Allow(profile, host string) error {
+	cfg, err := c.Config()
+	if err != nil {
+		return err
+	}
+	p, err := cfg.profile(profile)
+	if err != nil || slices.Contains(p.Allow, host) {
+		return err
+	}
+	p.Allow = append(p.Allow, host)
+	cfg.Profiles[profile] = p
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	return c.SetConfig(data)
+}
+
+func (cfg Config) profile(name string) (Profile, error) {
+	p, ok := cfg.Profiles[name]
+	if !ok {
+		return p, fmt.Errorf("no profile %q; there are: %s", name, strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ", "))
+	}
+	return p, nil
 }
 
 var (
@@ -152,9 +180,9 @@ func (c *Core) policy(profile string) (egress.Policy, error) {
 	if err != nil {
 		return egress.Policy{}, err
 	}
-	p, ok := cfg.Profiles[profile]
-	if !ok {
-		return egress.Policy{}, fmt.Errorf("profile %q is gone", profile)
+	p, err := cfg.profile(profile)
+	if err != nil {
+		return egress.Policy{}, err
 	}
 	secrets, err := c.secrets()
 	if err != nil {
@@ -169,7 +197,7 @@ func (c *Core) policy(profile string) (egress.Policy, error) {
 			up.Header, up.Value, _ = strings.Cut(auth, ": ")
 			up.Value = encodeBase64(up.Value)
 		} else if !s.Git { // git reads public repos without a token
-			continue
+			up.Missing = missing[0]
 		}
 		policy.Services[name] = up
 	}

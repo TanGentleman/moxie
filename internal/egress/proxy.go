@@ -1,7 +1,8 @@
 // Package egress is a box's only way out. A box has no network card; it has
 // one Unix socket, and a Proxy answers it from the host. There are two doors:
 //
-//	/NAME/...         a service: forwarded to its upstream, credential added here
+//	plain http        to a service, as /NAME/... or by its host: forwarded to
+//	                  its upstream over https, credential added here
 //	CONNECT HOST:443  a tunnel: passed through untouched when HOST is allowed
 //
 // Everything else is refused, and every request is reported to Log.
@@ -9,10 +10,12 @@ package egress
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -36,6 +39,7 @@ type Policy struct {
 type Upstream struct {
 	URL           *url.URL
 	Header, Value string
+	Missing       string // a secret it needs and does not have
 }
 
 // Event is one line of a box's egress log.
@@ -62,6 +66,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	refuse := func(status int, verdict, why string) {
 		ev.Verdict, ev.Status, ev.Detail = verdict, status, why
 		p.Log(ev)
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") { // gh shows no other kind
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			json.NewEncoder(w).Encode(map[string]string{"message": "pic: " + why})
+			return
+		}
 		http.Error(w, "pic: "+why, status)
 	}
 	policy, err := p.Policy()
@@ -79,25 +89,26 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusForbidden, "deny", "only port 443 is tunnelled, not "+r.Host)
 		case !Allowed(policy.Allow, ev.Host):
 			refuse(http.StatusForbidden, "deny", fmt.Sprintf(
-				"%s is not allowed by profile %q; ask the user to allow it in `pic ui`, then retry", ev.Host, policy.Profile))
+				"%s is not allowed by profile %q; ask the user to run `pic allow -p %s %s`, then retry", ev.Host, policy.Profile, policy.Profile, ev.Host))
 		default:
 			p.tunnel(w, r, ev, refuse)
 		}
 		return
 	}
-	if r.URL.IsAbs() {
-		refuse(http.StatusForbidden, "deny", "plain http is not proxied; use https")
-		return
-	}
 
-	name, escaped, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	name, escaped := policy.route(r)
 	path, _ := url.PathUnescape(escaped)
 	up, ok := policy.Services[name]
 	if !ok {
-		refuse(http.StatusNotFound, "deny", fmt.Sprintf("profile %q has no service %q", policy.Profile, name))
+		refuse(http.StatusForbidden, "deny", fmt.Sprintf("profile %q has no service %q; other sites need https", policy.Profile, name))
 		return
 	}
 	ev.Host, ev.Service, ev.Request = up.URL.Host, name, r.Method+" /"+path
+	if up.Missing != "" {
+		refuse(http.StatusForbidden, "deny", fmt.Sprintf(
+			"service %q has no key; ask the user to run `pic secret %s`, then retry", name, up.Missing))
+		return
+	}
 	if strings.Contains("/"+path+"/", "/../") {
 		refuse(http.StatusBadRequest, "deny", "path leaves the service")
 		return
@@ -126,6 +137,21 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}).ServeHTTP(w, r)
 }
 
+// route finds the service a request is for, and the path to ask it for. Pi is
+// told to use /NAME/...; git and gh ask for the service's own host.
+func (p Policy) route(r *http.Request) (name, path string) {
+	for _, name := range slices.Sorted(maps.Keys(p.Services)) {
+		if u := p.Services[name].URL; u.Path == "" && strings.EqualFold(u.Host, r.Host) {
+			return name, strings.TrimPrefix(r.URL.EscapedPath(), "/")
+		}
+	}
+	if r.URL.IsAbs() {
+		return r.Host, ""
+	}
+	name, path, _ = strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	return name, path
+}
+
 func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, ev Event, refuse func(int, string, string)) {
 	dial := p.Dial
 	if dial == nil {
@@ -148,10 +174,16 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, ev Event, refuse 
 	ev.Verdict, ev.Status = "allow", http.StatusOK
 	p.Log(ev)
 	io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n")
-	done := make(chan struct{}, 2)
-	pipe := func(dst io.Writer, src io.Reader) { io.Copy(dst, src); done <- struct{}{} }
-	go pipe(remote, buf)
-	go pipe(client, remote)
+	// One side may finish sending and still be owed an answer.
+	done := make(chan struct{})
+	pipe := func(dst net.Conn, src io.Reader) {
+		io.Copy(dst, src)
+		if c, ok := dst.(interface{ CloseWrite() error }); ok {
+			c.CloseWrite()
+		}
+	}
+	go func() { pipe(remote, buf); close(done) }()
+	pipe(client, remote)
 	<-done
 }
 
@@ -171,8 +203,11 @@ var notPublic = []netip.Prefix{
 	netip.MustParsePrefix("100.64.0.0/10"), // carrier NAT, and Tailscale
 	netip.MustParsePrefix("198.18.0.0/15"), // benchmarks
 	netip.MustParsePrefix("240.0.0.0/4"),   // reserved
-	netip.MustParsePrefix("64:ff9b::/96"),  // NAT64, which can hold a private IPv4
+	netip.MustParsePrefix("64:ff9b::/96"),  // these IPv6 ranges can hold a private IPv4:
 	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("::/96"),
 }
 
 func public(ip netip.Addr, local []net.Addr) bool {

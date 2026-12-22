@@ -9,8 +9,9 @@ scripts/e2e.sh                   # real boxes: on a Mac, or on Linux with Docker
 OFFLINE=1 scripts/e2e.sh         # where the internet is not reachable directly
 ```
 
-To work on the GUI without a Mac: link `scripts/fake-container` onto `PATH` as
-`container`, run `scripts/fake-model`, then `pic run -p offline` and `pic ui`.
+To work on the GUI without a Mac or keys: link `scripts/fake-container` onto
+`PATH` as `container`, run `scripts/fake-model`, copy `scripts/test-config.json`
+to `config.json` in a new `PIC_HOME`, `pic secret CANARY`, then `pic` and `pic ui`.
 The page is embedded, so rebuild after editing it.
 
 If you had no Mac, say that Apple's `container` was not exercised.

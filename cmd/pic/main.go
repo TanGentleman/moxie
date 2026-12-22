@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -31,6 +32,7 @@ const usage = `pic runs the Pi coding agent in a box that cannot reach your Mac 
   pic run [-p PROFILE] [-C DIR] [PROMPT | -- PI-FLAGS...]
   pic sh  [-p PROFILE] [-C DIR] [COMMAND...]
                                      a shell, or COMMAND, in the same box
+  pic allow [-p PROFILE] HOST        let boxes reach a site, running ones too
   pic ui  [-port N] [-no-open]       the GUI: boxes, egress, sessions, profiles
   pic ls                             running boxes
   pic stop BOX
@@ -38,6 +40,7 @@ const usage = `pic runs the Pi coding agent in a box that cannot reach your Mac 
   pic check [-p PROFILE]             prove the box is sealed and the keys work
   pic secret NAME                    store a key, read from the terminal or stdin
   pic import FILE...                 adopt Pi sessions (.jsonl) made elsewhere
+  pic version
 
 Everything pic keeps is in ~/.pic; start with config.json.
 `
@@ -78,8 +81,10 @@ func run(ctx context.Context, args []string) (int, error) {
 	}
 	stdio := backend.Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, TTY: isTerminal(os.Stdin) && isTerminal(os.Stdout)}
 	box := func(command []string) (int, error) {
-		signal.Notify(make(chan os.Signal, 1), syscall.SIGINT) // not Ignore, which the child would inherit
-		return c.Run(ctx, core.RunOptions{Profile: *profile, Dir: *dir, Command: command, Stdio: stdio})
+		return withKeys(c, stdio.TTY, func() (int, error) {
+			signal.Notify(make(chan os.Signal, 1), syscall.SIGINT) // not Ignore, which the child would inherit
+			return c.Run(ctx, core.RunOptions{Profile: *profile, Dir: *dir, Command: command, Stdio: stdio})
+		})
 	}
 
 	switch verb {
@@ -91,7 +96,12 @@ func run(ctx context.Context, args []string) (int, error) {
 		}
 		return box(args)
 	case "check":
-		return c.Check(ctx, *profile, stdio)
+		return withKeys(c, stdio.TTY, func() (int, error) { return c.Check(ctx, *profile, stdio) })
+	case "allow":
+		if len(args) != 1 {
+			return 2, errors.New("usage: pic allow [-p PROFILE] HOST")
+		}
+		return 0, c.Allow(*profile, args[0])
 	case "ui":
 		return 0, serveUI(ctx, c, *port, !*noOpen)
 	case "ls":
@@ -127,11 +137,35 @@ func run(ctx context.Context, args []string) (int, error) {
 			}
 		}
 		return 0, nil
+	case "version":
+		if info, ok := debug.ReadBuildInfo(); ok {
+			fmt.Println("pic", info.Main.Version)
+		}
+		return 0, nil
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return 0, nil
 	default:
 		return 2, fmt.Errorf("unknown command %q; see: pic help", verb)
+	}
+}
+
+// withKeys asks a person for each key that run turns out to need.
+func withKeys(c *core.Core, tty bool, run func() (int, error)) (int, error) {
+	for {
+		exit, err := run()
+		var missing core.MissingSecret
+		if !tty || !errors.As(err, &missing) {
+			return exit, err
+		}
+		fmt.Fprintf(os.Stderr, "pic: %s needs a key. It stays on this Mac, outside every box.\n", missing.For)
+		value, readErr := readSecret(missing.Name)
+		if readErr != nil || value == "" {
+			return exit, errors.Join(err, readErr)
+		}
+		if err := c.SetSecret(missing.Name, value); err != nil {
+			return 1, err
+		}
 	}
 }
 
@@ -173,7 +207,15 @@ func readSecret(name string) (string, error) {
 			cmd.Stdin = os.Stdin
 			cmd.Run()
 		}
-		fmt.Fprintf(os.Stderr, "%s (empty removes it): ", name)
+		interrupt := make(chan os.Signal, 1)
+		signal.Notify(interrupt, syscall.SIGINT)
+		defer signal.Stop(interrupt)
+		go func() {
+			<-interrupt
+			stty("echo")
+			os.Exit(130)
+		}()
+		fmt.Fprintf(os.Stderr, "%s (Enter for none): ", name)
 		stty("-echo")
 		defer func() { stty("echo"); fmt.Fprintln(os.Stderr) }()
 	}

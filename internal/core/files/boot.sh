@@ -1,14 +1,30 @@
 # The first thing a box runs: link it to its proxy, set Pi up, run the command.
 set -eu
 
-# The box has no network card. This port is its only way out; the socket is
-# answered by pic on the host (internal/egress).
-socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/pic/proxy.sock &
+# Do not take the backend's word for it: no box runs with a network card.
+[ "$(ls /sys/class/net)" = lo ] || { echo "pic: this box has a network card, so it is not sealed; not running" >&2; exit 1; }
+
+# This port is the only way out; the socket is answered by pic on the host
+# (internal/egress).
+socat -t 600 TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/pic/proxy.sock &
 until (: </dev/tcp/127.0.0.1/3128) 2>/dev/null; do sleep 0.05; done
 
 # Pi's folder lives and dies with the box; only its sessions are on the host.
 mkdir -p ~/.pi/agent
 cp -R /pic/agent/. ~/.pi/agent/
 cp /pic/run/models.json /pic/run/settings.json ~/.pi/agent/
+
+# curl, npm and others hide why the proxy refused, so tell Pi beforehand.
+cat >> ~/.pi/agent/AGENTS.md <<END
+
+You run in a sealed box. Only some sites are reachable, by https. When a tool
+reports 403 from the proxy, do not look for a way around it: ask the user to
+run \`pic allow -p $PIC_PROFILE HOST\` on their Mac, then retry. Keys are added
+outside the box, so "held-by-pic" in place of one is right.
+END
+
+# gh speaks plain http to a socket, so pic can add its token too.
+mkdir -p ~/.config/gh
+echo 'http_unix_socket: /pic/proxy.sock' > ~/.config/gh/config.yml
 
 exec "$@"

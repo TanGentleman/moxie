@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/TanGentleman/pi-container/internal/backend"
@@ -34,6 +35,7 @@ var checkScript []byte
 
 const (
 	boxProxy   = "http://127.0.0.1:3128" // boot.sh listens here
+	dummyKey   = "held-by-pic"           // what a box has in place of each key
 	runHistory = 30 * 24 * time.Hour
 
 	maxEgressLines = 20_000 // per run
@@ -64,9 +66,9 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	profile, ok := cfg.Profiles[o.Profile]
-	if !ok {
-		return 0, fmt.Errorf("no profile %q; there are: %s", o.Profile, strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ", "))
+	profile, err := cfg.profile(o.Profile)
+	if err != nil {
+		return 0, err
 	}
 	secrets, err := c.secrets()
 	if err != nil {
@@ -76,7 +78,7 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	env, err := boxEnv(cfg, profile, secrets)
+	env, err := boxEnv(cfg, o.Profile, secrets)
 	if err != nil {
 		return 0, err
 	}
@@ -89,7 +91,7 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	}
 
 	// What the box is given: box/ is mounted, the rest stays on the host.
-	c.pruneRuns()
+	c.pruneRuns(ctx)
 	id := "pic-" + slug(dir) + "-" + randomHex(3)
 	sessions := c.path("sessions", folderID(dir))
 	if err := errors.Join(os.MkdirAll(c.path("runs", id, "box"), 0o700), os.MkdirAll(sessions, 0o700)); err != nil {
@@ -162,6 +164,10 @@ func (c *Core) serveProxy(id, profile, socket string) (stop func(), err error) {
 	if err != nil {
 		return nil, err
 	}
+	// The lock tells pruneRuns that this pic lives; it goes when pic does.
+	if err := syscall.Flock(int(log.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, errors.Join(err, log.Close())
+	}
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		return nil, errors.Join(err, log.Close())
@@ -188,11 +194,14 @@ func (c *Core) serveProxy(id, profile, socket string) (stop func(), err error) {
 }
 
 // boxEnv is the box's environment file.
-func boxEnv(cfg Config, p Profile, secrets map[string]string) ([]byte, error) {
+func boxEnv(cfg Config, profile string, secrets map[string]string) ([]byte, error) {
+	p := cfg.Profiles[profile]
 	env := map[string]string{
-		"HTTP_PROXY": boxProxy, "HTTPS_PROXY": boxProxy, "NO_PROXY": "localhost,127.0.0.1,::1",
+		"PIC_PROFILE": profile,
+		"HTTP_PROXY":  boxProxy, "HTTPS_PROXY": boxProxy, "NO_PROXY": "localhost,127.0.0.1,::1",
 		"http_proxy": boxProxy, "https_proxy": boxProxy, "no_proxy": "localhost,127.0.0.1,::1",
 		"NODE_USE_ENV_PROXY":          "1",
+		"GH_TOKEN":                    dummyKey, // gh wants one; boot.sh points it at the proxy
 		"PI_CODING_AGENT_SESSION_DIR": "/pic/sessions",
 	}
 	for _, name := range []string{"TERM", "COLORTERM", "TZ"} {
@@ -209,8 +218,10 @@ func boxEnv(cfg Config, p Profile, secrets map[string]string) ([]byte, error) {
 	}
 	for _, name := range p.Services {
 		if s := cfg.Services[name]; s.Git {
-			route := "url." + boxProxy + "/" + name + "/.insteadOf"
+			// Over plain http, git's requests reach the proxy readable, and
+			// it can add the token. It goes on to the upstream over https.
 			host := strings.TrimPrefix(s.Upstream, "https://")
+			route := "url.http://" + host + "/.insteadOf"
 			git = append(git, [2]string{route, s.Upstream + "/"},
 				[2]string{route, "git@" + host + ":"}, [2]string{route, "ssh://git@" + host + "/"})
 		}
@@ -223,7 +234,7 @@ func boxEnv(cfg Config, p Profile, secrets map[string]string) ([]byte, error) {
 	for name, value := range p.Env {
 		value, missing := expand(value, secrets)
 		if len(missing) > 0 {
-			return nil, fmt.Errorf("the profile's env needs %s; set it with: pic secret %s", missing[0], missing[0])
+			return nil, MissingSecret{missing[0], "the profile's " + name}
 		}
 		env[name] = value
 	}
@@ -249,7 +260,7 @@ func (c *Core) piFiles(cfg Config, p Profile, secrets map[string]string) (models
 		}
 		if _, missing := expand(s.Auth, secrets); len(missing) > 0 {
 			if name == provider {
-				return nil, nil, fmt.Errorf("model %s needs a key; set it with: pic secret %s", p.Model, missing[0])
+				return nil, nil, MissingSecret{missing[0], "model " + p.Model}
 			}
 			continue
 		}
@@ -257,7 +268,7 @@ func (c *Core) piFiles(cfg Config, p Profile, secrets map[string]string) (models
 		if err := json.Unmarshal(s.Pi, &entry); err != nil {
 			return nil, nil, fmt.Errorf("service %q: pi: %w", name, err)
 		}
-		entry["baseUrl"], entry["apiKey"] = boxProxy+"/"+name, "held-by-pic"
+		entry["baseUrl"], entry["apiKey"] = boxProxy+"/"+name, dummyKey
 		providers[name] = entry
 	}
 
@@ -325,14 +336,30 @@ func (c *Core) Egress(id string) ([]egress.Event, error) {
 	}
 }
 
-// pruneRuns deletes runs that have asked for nothing in a while.
-func (c *Core) pruneRuns() {
+// pruneRuns deletes runs that have asked for nothing in a while, and ends
+// boxes whose pic was killed: they have no way out, and nobody to stop them.
+func (c *Core) pruneRuns(ctx context.Context) {
 	logs, _ := filepath.Glob(c.path("runs", "*", "egress.jsonl"))
-	for _, log := range logs {
-		if info, err := os.Stat(log); err == nil && time.Since(info.ModTime()) > runHistory {
-			os.RemoveAll(filepath.Dir(log))
+	for _, path := range logs {
+		dir := filepath.Dir(path)
+		if _, err := os.Stat(filepath.Join(dir, "proxy.sock")); err == nil && !locked(path) {
+			c.Backend.Stop(ctx, filepath.Base(dir))
+			os.Remove(filepath.Join(dir, "env"))
+			os.Remove(filepath.Join(dir, "proxy.sock"))
+		}
+		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > runHistory {
+			os.RemoveAll(dir)
 		}
 	}
+}
+
+func locked(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil
 }
 
 func clip(s string) string { return s[:min(len(s), 300)] }

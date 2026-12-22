@@ -4,7 +4,7 @@
       "about": "Cloud models and GitHub. Everything else is refused.",
       "image": "pi",
       "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
-      "services": ["openrouter", "anthropic", "openai", "google", "github"],
+      "services": ["openrouter", "anthropic", "openai", "google", "github", "github-api"],
       "allow": ["github.com", "*.github.com", "*.githubusercontent.com"],
       "cpus": 4,
       "memory": "4G"
@@ -13,17 +13,8 @@
       "about": "Any public https site, for installs and research. Keys still stay on the Mac.",
       "image": "pi",
       "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
-      "services": ["openrouter", "anthropic", "openai", "google", "github"],
+      "services": ["openrouter", "anthropic", "openai", "google", "github", "github-api"],
       "allow": ["*"],
-      "cpus": 4,
-      "memory": "4G"
-    },
-    "offline": {
-      "about": "Only a model server on this Mac. Nothing leaves the machine.",
-      "image": "pi",
-      "model": "local/local",
-      "services": ["local"],
-      "allow": [],
       "cpus": 4,
       "memory": "4G"
     }
@@ -49,14 +40,14 @@
       "auth": "x-goog-api-key: $GEMINI_API_KEY",
       "pi": {}
     },
-    "local": {
-      "upstream": "http://127.0.0.1:8090/v1",
-      "pi": {"api": "openai-completions", "models": [{"id": "local", "contextWindow": 65536, "maxTokens": 16384}]}
-    },
     "github": {
       "upstream": "https://github.com",
       "auth": "Authorization: Basic base64(x-access-token:$GITHUB_TOKEN)",
       "git": true
+    },
+    "github-api": {
+      "upstream": "https://api.github.com",
+      "auth": "Authorization: Bearer $GITHUB_TOKEN"
     }
   }
 }

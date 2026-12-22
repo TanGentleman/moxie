@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """An OpenAI-compatible model on 127.0.0.1:8090 that makes one tool call, then
-answers with its output. It lets pic's "offline" profile run with no model.
+answers with its output. scripts/test-config.json sends pic to it.
 It logs each request's path and Authorization header."""
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
