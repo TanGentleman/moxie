@@ -233,7 +233,7 @@ func TestLive(t *testing.T) {
 	}
 	model := os.Getenv("FLEET_LIVE_MODEL")
 	if model == "" {
-		model = "thinkingmachines/inkling-2-small"
+		model = "deepseek/deepseek-v4.1-flash-1214"
 	}
 	pi := piBin(t)
 	p := startProxy(t, "", key)

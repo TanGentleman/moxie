@@ -162,7 +162,7 @@ checks it:
 ### Model context
 
 Pi takes a model's context window from its catalog: 1,048,576 tokens for
-`thinkingmachines/inkling-2-small`, the cloud model. Pi compacts the
+`deepseek/deepseek-v4.1-flash-1214`, the cloud model. Pi compacts the
 conversation 16384 tokens below that window. A model on the Mac holds far
 fewer tokens, because its KV cache must fit in memory beside the weights. Past
 that point the server refuses the prompt, and Pi stops.
@@ -266,7 +266,7 @@ on the Mac; changes apply on the next launch.
 | Setting | Default | Notes |
 | --- | --- | --- |
 | `defaultProvider` | The run's provider (`openrouter` for an http `model_url`) | Pi provider. Pi uses it only when it holds that provider's key; see [Model providers](#model-providers). |
-| `defaultModel` | `thinkingmachines/inkling-2-small` with `openrouter`; unset otherwise, so Pi picks its default | Pi model. |
+| `defaultModel` | `deepseek/deepseek-v4.1-flash-1214` with `openrouter`; unset otherwise, so Pi picks its default | Pi model. |
 | `lastChangelogVersion` | Image Pi version | Set from `PI_CONTAINER_PI_VERSION`, or the Dockerfile version when the image records none. Stops Pi from updating it. |
 
 If you rebuild with another `PI_VERSION`, update `lastChangelogVersion` in an

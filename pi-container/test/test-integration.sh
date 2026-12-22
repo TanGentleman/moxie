@@ -190,7 +190,7 @@ case_normal_run() {
   settings=$(cat "$cfg/settings.json" 2>/dev/null || true)
   contains 'lastChangelogVersion' "$settings" "settings seeds lastChangelogVersion"
   contains "\"$pi_now\"" "$settings" "settings version comes from image env"
-  contains 'thinkingmachines/inkling-2-small' "$settings" "default model seeded"
+  contains 'deepseek/deepseek-v4.1-flash-1214' "$settings" "default model seeded"
   [ -f "$cfg/private/proxy.env" ] && pass || fail "proxy.env was not written"
   [ -f "$cfg/pi.env" ] && pass || fail "pi.env was not written"
   eq 600 "$(stat -Lc %a "$cfg/pi.env" 2>/dev/null || stat -Lf %Lp "$cfg/pi.env")" "pi.env is mode 600"
@@ -1690,7 +1690,7 @@ case_model_context() {
   f=${models_mount#-v } f=${f%%:*}
   # Every model in Pi's list (so /model picks are covered), the default,
   # and --model; the list's ids as Pi lists them.
-  eq '{"contextWindow":65536,"maxTokens":16384}' "$(jq -c '.providers.openrouter.modelOverrides["thinkingmachines/inkling-2-small"]' "$f")" "the default model gets the default window"
+  eq '{"contextWindow":65536,"maxTokens":16384}' "$(jq -c '.providers.openrouter.modelOverrides["deepseek/deepseek-v4.1-flash-1214"]' "$f")" "the default model gets the default window"
   eq '{"contextWindow":65536,"maxTokens":16384}' "$(jq -c '.providers.openrouter.modelOverrides["acme/other"]' "$f")" "--model gets the default window"
   eq '{"contextWindow":65536,"maxTokens":16384}' "$(jq -c '.providers.openrouter.modelOverrides["openrouter/auto"]' "$f")" "a model from Pi's list keeps its id and gets the window"
   eq "$(( $(grep -c . "$root/pi-openrouter-models.txt") + 1 ))" "$(jq '.providers.openrouter.modelOverrides | length' "$f")" "each model in Pi's list, and --model"

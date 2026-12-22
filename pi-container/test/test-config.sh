@@ -74,7 +74,7 @@ rc 1 "no model list, no ids" pi_model_ids "$tmp/nolist" /nonexistent
 : > "$tmp/empty"
 rc 1 "an empty model list, no ids" pi_model_ids "$tmp/empty" /nonexistent
 ids=$(pi_model_ids "$root/pi-openrouter-models.txt" /nonexistent)
-contains "thinkingmachines/inkling-2-small" "$ids" "the shipped list has the default model"
+contains "deepseek/deepseek-v4.1-flash-1214" "$ids" "the shipped list has the default model"
 eq "$(LC_ALL=C sort -u "$root/pi-openrouter-models.txt")" "$(cat "$root/pi-openrouter-models.txt")" "the shipped list is sorted and unique, as the image build writes it"
 eq '{"providers":{"openrouter":{"modelOverrides":{"a/b":{"contextWindow":65536,"maxTokens":16384}}}}}' \
   "$(printf 'a/b\n' | pi_models_json 65536 | jq -c .)" "models.json"

@@ -813,7 +813,7 @@ ensure_settings() {
     umask 077
     jq -n --arg v "$pi_version" --arg p "$provider" '{"$schema": "https://pi.dev/schemas/settings.schema.json",
       lastChangelogVersion: $v, defaultProvider: $p}
-      + (if $p == "openrouter" then {defaultModel: "thinkingmachines/inkling-2-small"} else {} end)' > "$settings_file"
+      + (if $p == "openrouter" then {defaultModel: "deepseek/deepseek-v4.1-flash-1214"} else {} end)' > "$settings_file"
   )
 }
 

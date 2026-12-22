@@ -51,7 +51,7 @@ pushes nothing, and the session goes back to its last checkpoint.
 | prompt | Create the session without a first turn. |
 | repo (`OWNER/REPO`) | **Scratch: no clone, and anything Pi writes is gone after each turn.** Only the transcript survives. |
 | branch | The repo's default branch. Fixed at spawn; later turns continue `fleet/<sid>`. |
-| model (an id of the node's provider) | `defaultModel` in the profile's `settings.json` (`thinkingmachines/inkling-2-small` when `pic` creates it for `openrouter`; Pi's default for the provider otherwise). |
+| model (an id of the node's provider) | `defaultModel` in the profile's `settings.json` (`deepseek/deepseek-v4.1-flash-1214` when `pic` creates it for `openrouter`; Pi's default for the provider otherwise). |
 
 The UI fills in a title from the prompt and a fresh retry key.
 
