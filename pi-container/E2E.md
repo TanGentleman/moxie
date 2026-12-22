@@ -1,410 +1,117 @@
-# Manual end-to-end test
+# macOS end-to-end checklist
 
-Run on macOS before calling a branch stable. A failure is a blocker; fix it on
-the branch, not `main`.
-
-**This test deletes** the E2E agent volume, the E2E profile's proxy and network,
-the E2E proxy image, `pi-full:local`, and the builder cache, plus E2E
-clone volumes during the scoped clone cleanup below. Other profiles'
-proxy/network resources, other instances' agent volumes, and other pack tags
-stay. Quit all Pi processes first and save sessions (`./clear.sh save --instance
-e2e`). The agent volume holds Pi's `auth.json`, models store, and user-installed
-skills/extensions; save custom skills too. Host config, the Neovim paths under
-`$PI_CONFIG_DIR`, and project files stay. Everything else rebuilds except the
-agent image, which you rebuild by hand in Build and keys.
+Apple `container` doesn't run in CI, so run this on a Mac before calling a
+branch stable, and before a merge to `main` or a tag. Any failure blocks.
 
 ## Setup
 
-Use a disposable repo and a separate fine-grained token so the test never
-touches your main repo. On github.com, create a private repo named
-`tan-toolchains-e2e` with a README, and a fine-grained token for only that
-repo with the [usual scope](docs/configuration.md#host-env-file). Then isolate
-the test:
+Quit every Pi first. On GitHub, make a private repo `tan-toolchains-e2e` with
+a README, and a fine-grained token for only that repo
+([scope](docs/configuration.md#host-env-file)). From `pi-container/`:
 
 ```sh
-owner=your-github-login
-export PI_CONFIG_DIR="$(mktemp -d)"
-export PI_ENV_FILE="$PI_CONFIG_DIR/env"
-export PI_BACKUP_DIR="$(mktemp -d)"
-export PI_INSTANCE=e2e
-unset PI_AGENT_VOLUME PI_SETTINGS_FILE PI_CLONE
-unset PI_NVIM_CONFIG PI_NVIM_DATA PI_NVIM_STATE PI_NVIM_CACHE
-unset PI_PROXY_NAME PI_NETWORK_NAME PI_PROXY_IMAGE PI_LOCKED_SUBNET
-cp ~/.pic/config/env "$PI_ENV_FILE"
-unset PI_IMAGE PI_EGRESS PI_MODEL_URL  # the defaults: full, standard, openrouter
-# edit "$PI_ENV_FILE": set GITHUB_TOKEN to the test token
-chmod 600 "$PI_ENV_FILE"
+R=your-github-login/tan-toolchains-e2e
+export PI_CONFIG_DIR=~/.pic/profiles/e2e-test PI_INSTANCE=e2e
+unset PI_IMAGE PI_EGRESS PI_MODEL_URL PI_ENV_FILE PI_CLONE
+mkdir -p $PI_CONFIG_DIR && (umask 077; cp ~/.pic/config/env $PI_CONFIG_DIR/env)
+open -e $PI_CONFIG_DIR/env      # set GITHUB_TOKEN to the test token
 ```
 
-From the repo root, record: `git rev-parse HEAD`, `date`, and
-`container image inspect pi-full:local | jq -r '.[0].configuration.descriptor.digest'`.
+## Scripted
 
-## Checklist
+```sh
+./test/mac-e2e.sh --repo $R ci build auto     # no FAIL lines
+```
 
-Run these from `pi-container/` unless noted.
+It covers keys, the lock, packs, manual and egress mode, instances, routes,
+clones, the mount guard and the Zig tools. Do the checks below, then:
 
-`test/mac-e2e.sh --repo "$owner/tan-toolchains-e2e" ci build auto` runs every
-check that needs no Pi TUI, in the profile that `PI_CONFIG_DIR` names
-(unset: `~/.pic/profiles/e2e-test`). It
-prints one line per check and keeps a log for each. Run
-`cleanup --destroy` last: it deletes and then rebuilds `pi-full:local`. Do
-the remaining checks by hand; the script lists them at the end.
+```sh
+./test/mac-e2e.sh --repo $R cleanup --destroy
+```
 
-### Build and keys
-- [ ] Before building, with images built before this branch: `./run.sh images`
-      shows `nohash` for them, and `./build.sh stale` says each "records no
-      source hash" and rebuilds it.
-- [ ] `./build.sh full`, `./build.sh min`, `./build.sh zig`, `./build.sh editor`.
-      The `min` build log has no `zig` or `enforcer` step.
-- [ ] `./build.sh` alone and `./build.sh agent` print usage / `unknown pack` and exit 2.
-- [ ] `./build.sh stale` right after those builds says every built pack is up
-      to date. Add a comment line to `Dockerfile`: `./run.sh check` exits 2
-      and names `build.sh stale`; `PI_ALLOW_STALE_IMAGE=1 ./run.sh check`
-      runs; `./run.sh images` shows `stale`; `./build.sh stale` rebuilds the
-      built packs. Revert the comment and run `./build.sh stale` again.
-- [ ] `./run.sh images` lists exactly `min full zig tools editor` with tags
-      `pi-<pack>:local`, `yes` for the four built, and `*` on `full`.
-- [ ] `./run.sh config` prints `image full (pi-full:local) default`,
-      `egress standard default` and `model_url openrouter default`;
-      `./run.sh --image min config --json | jq -c .source`
-      prints `{"image":"flag","egress":"default","model_url":"default"}`.
-- [ ] `PI_IMAGE=agent ./run.sh config` exits 2 naming `PI_IMAGE`.
-- [ ] `machine.env` owner and mode (BSD `stat -Lf %u`): without
-      `~/.pic/machine.env`, create it with
-      `printf '# pic machine v1\n' > ~/.pic/machine.env` and remove it after.
-      `chmod g+w ~/.pic/machine.env; ./run.sh config` exits 2 naming
-      `chmod go-w`; after `chmod go-w ~/.pic/machine.env`, `./run.sh config`
-      succeeds.
-- [ ] `./run.sh --manual --image editor sh -c 'nvim --version | head -n 1; zls --version; command -v enforcer; ! command -v pi; ! command -v gh'`
-      reports the editor tools and confirms Pi/gh are absent.
-- [ ] `$PI_ENV_FILE` is mode 600/400; `private/proxy.env` and `pi.env` are
-      filtered; no secret in logs.
-- [ ] `./run.sh --manual --image zig sh -c 'nvim --version | head -n 1; zls --version'`
-      reports Neovim 0.12.6 and ZLS 0.17.0.
-- [ ] `./run.sh bash -c '! command -v zig && ! command -v nvim && ! command -v zls'`
-      succeeds: the default image has none of them.
-- [ ] With an env file containing only `OPENROUTER_API_KEY`,
-      `./run.sh --image min check "$owner/tan-toolchains-e2e"` reports
-      `no GitHub token: pi-proxy tunnels GitHub`, a `mirror` line, enforcer as
-      not in this pack, and no failure.
-- [ ] With that env file (`PI_ENV_FILE`) and `--instance e2emirror` on each
-      run (a separate clone volume): with no mirror and a private repo,
-      `./run.sh --clone "$owner/tan-toolchains-e2e" true` says it clones
-      github.com for public repos only and names `git clone --mirror`, then
-      fails to clone. Run that command on the Mac (its git credentials, no
-      token in the VM); `./run.sh --clone "$owner/tan-toolchains-e2e" sh -c 'echo x > e2e.txt && git add e2e.txt && git commit -qm e2e && ! git push'`
-      succeeds: nothing is pushed. Then
-      `./run.sh --clone "$owner/tan-toolchains-e2e" git bundle create - --branches --not --remotes=origin > /tmp/e2e.bundle`
-      and `git bundle list-heads /tmp/e2e.bundle` lists that commit: stdout
-      carries only the bundle. Clean up:
-      `./clear.sh nuke clones --instance e2emirror --yes`, then remove the
-      mirror and `/tmp/e2e.bundle`.
-- [ ] `./run.sh --image min bash -c 'pi --version && git --version && jq --version && rg --version && fd --version && ! command -v enforcer && ! command -v gh && ! command -v zig'`
-      succeeds.
-- [ ] `container image list` shows `pi-min:local` smaller than `pi-full:local`.
+`cleanup` deletes the e2e profile's volumes, proxies and network, the builder
+cache and `pi-full:local`, which it rebuilds.
 
-### First check
-- [ ] `./run.sh check "$owner/tan-toolchains-e2e"` builds the E2E profile's
-      proxy and reports no failure.
-- [ ] It starts with the config summary (`image full`, `egress standard`).
-- [ ] It reports the Zig toolchain as not in this pack. With `--image zig`
-      it reports Zig and zigpeek's docs source.
-- [ ] It reports `lastChangelogVersion` as current.
-- [ ] Direct internet is blocked (IPv4 and IPv6); GitHub and OpenRouter
-      reachable; `example.com` refused.
-- [ ] The egress lock holds: it reports `NET_ADMIN and NET_RAW dropped` and
-      `no DNS answer` from `100.100.100.100` and from each resolv.conf
-      nameserver.
-- [ ] The default profile's `pi-proxy`/`pi-locked` are untouched by this
-      profile's `run.sh check`.
+## By hand
 
-### Egress mode
-- [ ] `./run.sh --allow-egress sh -c 'curl -fsS -m 15 -o /dev/null https://example.com && echo egress-ok'`
-      prints `egress-ok`.
-- [ ] `./run.sh --allow-egress sh -c 'test -n "$OPENROUTER_API_KEY" && [ "$OPENROUTER_API_KEY" != sk-or-v1-placeholder ] && echo real-key-in-vm'`
-      prints `real-key-in-vm`.
-- [ ] `private/egress.env` is mode 600. The run creates no `pi-proxy` or
-      `pi-locked` network and does not require one.
-- [ ] `./run.sh --allow-egress check`, `proxy`, `proxy-stop`, and `--manual`
-      are refused with status 2, and so is
-      `./run.sh --allow-egress --model-url http://gateway:8090`.
-- [ ] `./run.sh --allow-egress` starts Pi, reaches OpenRouter, and reads and
-      writes the mounted repo.
-- [ ] A session created in egress mode is visible to a normal `./run.sh` for
-      the same instance, and `./run.sh check` still reports the placeholder and
-      blocked direct egress afterwards.
+### In Pi's TUI
+- [ ] `/model` works, and `/quit` exits.
+- [ ] After changing `/settings`, and `Ctrl+S` in `/model`, `/thinking` and
+      `/scoped-models`, the host `settings.json` is unchanged. An edit to the
+      host file applies on the next launch.
+- [ ] `./run.sh bash -c 'enforcer on'`, then in Pi a prompt containing `ghp_`
+      is refused with a warning, and a clean one is sent.
+- [ ] A session made with `--allow-egress` continues in a normal run.
+- [ ] `./run.sh proxy` follows the log while Pi works, and never shows a key.
+- [ ] `./run.sh --scratch pi -p 'Say hi'` answers and adds no agent volume.
 
-### Offline + minimal image
-Needs `./build.sh min`. The refusal and routing checks need nothing on port
-8090; the last two need a local model server for containers on the gateway
-(OpenAI-compatible `/v1` and `/health` on port 8090).
-- [ ] `./run.sh --egress offline check` (model_url `openrouter`) and
-      `./run.sh --egress offline --model-url http://1.1.1.1:8090 check` exit 2
-      before starting anything.
-- [ ] `./run.sh --egress offline --clone "$owner/tan-toolchains-e2e"` and
-      `./run.sh --egress offline --manual` exit 2.
-- [ ] `export PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090`.
-      `./run.sh config` shows all three as `env`.
-- [ ] `./run.sh check` recreates `pi-proxy` without a build, prints the summary,
-      `mode offline`, `pi-proxy enforces offline`, `no GitHub token in the VM`,
-      `github.com refused by pi-proxy` and enforcer `not in this pack`; only the
-      OpenRouter line fails when nothing listens on the gateway's port 8090.
-- [ ] `./run.sh sh -c 'env | grep -c GITHUB_TOKEN; curl -sS -m 10 -o /dev/null -w "%{http_connect}\n" https://github.com/'`
-      prints `0` and `403`, and `./run.sh proxy` shows `deny github.com`.
-      The run's stderr line shows `image=pi-min:local pack=min ... egress=offline model_url=http://gateway:8090`.
-- [ ] With the model server running, `./run.sh check` passes (with
-      `Pi compacts each openrouter model it offers below N tokens`), and
-      `./run.sh pi -p "say hi"` answers from the local model.
-- [ ] `./run.sh pi --list-models openrouter` shows one context for every
-      model (`65.5K` at the default), the list `/model` picks from.
-- [ ] With the model server running, `PI_ENV_FILE` pointing at a mode-600 copy
-      of the env file without `OPENROUTER_API_KEY`, and `unset PI_EGRESS`:
-      `./run.sh --image full check "$owner/tan-toolchains-e2e"` passes with
-      `models   model_url only; no cloud key` and GitHub reachable;
-      `private/proxy.env` is empty; `./run.sh --model-url openrouter check`
-      exits 1 naming `OPENROUTER_API_KEY`.
-- [ ] `./run.sh proxy` never shows the real key; offline, the model server
-      gets only the placeholder key.
-- [ ] `unset PI_IMAGE PI_EGRESS PI_MODEL_URL`; plain `./run.sh check` recreates
-      `pi-proxy` in standard mode and passes the GitHub checks again.
+### Settings and images
+- [ ] Add a comment to `Dockerfile`: `./run.sh check` exits 2 naming
+      `build.sh stale`, and `PI_ALLOW_STALE_IMAGE=1 ./run.sh check` runs.
+      Revert it: `./run.sh check` runs again.
+- [ ] `chmod g+w ~/.pic/machine.env` (make one if you have none): `./run.sh
+      config` exits 2 naming `chmod go-w`, which fixes it.
 
-### Other providers
-Needs an `ANTHROPIC_API_KEY` in the env file (any provider in
-`docs/configuration.md#model-providers` works the same way).
-- [ ] `./run.sh --model-url anthropic config` shows `provider anthropic,`
-      and `models   api.anthropic.com with ANTHROPIC_API_KEY from the env
-      file`; `private/proxy.env` holds only `ANTHROPIC_API_KEY`.
-- [ ] `./run.sh --model-url anthropic check` recreates `pi-proxy` and reports
-      `Pi has the placeholder in ANTHROPIC_API_KEY`, `pi-proxy routes
-      anthropic`, `Pi has anthropic models`, `api.anthropic.com answers
-      /v1/models`, and a WARN that `defaultProvider` is `openrouter`; GitHub
-      checks pass.
-- [ ] With a wrong `ANTHROPIC_API_KEY`, the same check fails with
-      `refused the key pi-proxy adds (HTTP 401)`.
-- [ ] `./run.sh --model-url anthropic sh -c 'env | grep -c OPENROUTER_API_KEY; curl -sS -m 10 -o /dev/null -w "%{http_connect}\n" https://openrouter.ai/'`
-      prints `0` and `403`.
-- [ ] Without an existing `~/.pic/machine.env`,
-      `printf '# pic machine v1\nPI_MODEL_URL=anthropic\n' > ~/.pic/machine.env`:
-      `./run.sh config` shows `model_url anthropic machine`, `./run.sh pi -p
-      "say hi"` answers from an Anthropic model, and `./run.sh proxy` shows
-      `anthropic POST api.anthropic.com/v1/messages` and never the key.
-- [ ] `PI_EXTRA_TUNNEL=api.anthropic.com ./run.sh check` exits 2 naming the
-      overlap.
-- [ ] `./run.sh --allow-egress sh -c '[ "$ANTHROPIC_API_KEY" != pi-proxy-placeholder ] && echo real-key-in-vm'`
-      prints `real-key-in-vm`.
-- [ ] Remove `~/.pic/machine.env`; plain `./run.sh check` routes `openrouter`
-      again.
+### No token
+With no `GITHUB_TOKEN` in the env file, and `--instance e2emirror`:
+- [ ] `--clone $R` fails and names the `git clone --mirror` command. After
+      running that on the Mac, it works, and `git push` in the VM fails.
+- [ ] A commit made there comes out as a bundle
+      ([playbook 5](../docs/playbooks.md#5-no-github-token)).
 
-### Pi and instances
-- [ ] `./run.sh` starts Pi; `/model` works; `/quit` exits.
-- [ ] `/login` is not needed; OpenRouter placeholder is in place.
-- [ ] Pi reads and writes a file in the mounted repo.
-- [ ] Start a second terminal with `PI_INSTANCE=other ./run.sh` while the E2E
-      instance runs; both work through the one proxy.
-- [ ] `./clear.sh list` shows `e2e` and `other`, separate agent volumes, the
-      profile settings path, and session sizes.
-- [ ] Sessions and `auth.json` do not cross between `e2e` and `other`.
-- [ ] `./run.sh --scratch pi -p 'Say hi'` answers; `./clear.sh list` shows no
-      new agent volume and the E2E instance's session size is unchanged.
-- [ ] Both instances read the same `settings.json`.
-- [ ] `settings.json` is read-only: record its hash, change a preference through
-      `/settings`, save a model with `Ctrl+S`, save thinking with `Ctrl+S`, and
-      save scoped models with `Ctrl+S`; after quitting, the hash is unchanged.
-- [ ] An edit to the host `settings.json` applies on the next launch.
-- [ ] `./run.sh bash -c 'enforcer on'` writes the extension into the instance's
-      agent volume; a restart makes Pi load it. `enforcer off` removes it. This
-      uses normal mode deliberately: `--manual` does not mount the agent volume.
-- [ ] With the hook installed and Pi restarted, submit a prompt containing
-      `ghp_`; Pi shows the enforcer warning and sends no request. A clean prompt
-      proceeds normally.
-- [ ] `printf '{"prompt":"ghp_abc"}' | enforcer hook` exits 2; a clean prompt
-      exits 0, and neither writes to stdout.
-- [ ] `./clear.sh nuke agent --instance other --yes` deletes only the E2E
-      profile's `other` agent volume; the E2E default agent volume, proxy, and
-      profile settings file remain.
+### Offline
+With `./test/mac-e2e.sh`'s `min` image and a model server on port 8090
+([local model](../spikes/local-model/README.md)):
+- [ ] `./run.sh --image min --egress offline --model-url http://gateway:8090
+      check` has no FAIL lines, and the same with `pi -p 'say hi'` answers.
+- [ ] Without `--egress offline` and without a provider key in the env file,
+      `check $R` has no FAIL lines.
+- [ ] A session of more than `PI_MODEL_CONTEXT` tokens compacts and goes on.
 
-### Mounts and clone
-- [ ] Default mount edits land on the Mac.
-- [ ] `run.sh` refuses `~`, `/`, ancestors, secrets dirs, and config overlaps.
-- [ ] `run.sh` refuses `~/Library` because it contains `Library/Keychains`.
-- [ ] With a custom `PI_CONFIG_DIR`, `run.sh` still refuses a project that
-      overlaps the default `~/.pic/config` directory.
-- [ ] `./run.sh --clone "$owner/tan-toolchains-e2e"` creates a clone volume.
-- [ ] `./run.sh --clone "$owner/tan-toolchains-e2e.git"` reuses that clone
-      volume instead of trying to clone `.git.git`.
-- [ ] The clone volume is named for the profile and instance and labelled
-      with the profile, instance, and repo; it appears under `e2e` in
-      `./clear.sh list`.
-- [ ] Uncommitted changes stay in the volume until pushed.
-- [ ] `git push` works through `gh`.
+### Another provider
+With `ANTHROPIC_API_KEY` in the env file:
+- [ ] `./run.sh --model-url anthropic check $R` has no FAIL lines.
+- [ ] `./run.sh --model-url anthropic pi -p 'say hi'` answers.
+- [ ] With a wrong key, `check` fails naming HTTP 401.
 
-### Neovim and ZLS
-
-Pass `--image zig` to every `run.sh` in this section and the two Zig
-sections below (or `export PI_IMAGE=zig`).
-
-- [ ] `./run.sh --manual` seeds `$PI_CONFIG_DIR/nvim/init.lua` and starts a shell.
-- [ ] From a Zig project on the host mount, `nvim src/main.zig`;
-      `:checkhealth vim.lsp` and `:lua =vim.lsp.get_clients()` show `zls`.
-- [ ] Edit the host `init.lua`, relaunch, and confirm the change applies; an
-      existing `init.lua` or `init.vim` is never overwritten.
-- [ ] `PI_CLONE="$owner/tan-toolchains-e2e" ./run.sh --manual` starts in
-      `/work/tan-toolchains-e2e`; ZLS attaches there and `./clear.sh list`
-      shows the profile clone volume.
-- [ ] Manual clone authenticates the private E2E repo from
-      `$PI_CONFIG_DIR/pi.env`; a public clone still works without that file.
-- [ ] In a manual clone with only `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`, a
-      commit succeeds and uses the configured author/committer.
-- [ ] `./run.sh --manual sh -c 'date +%Z'` reports the host time zone when
-      `TZ` is set.
-- [ ] `zig build` after editing `src/main.zig` stays fast and leaves no
-      `.zig-cache` in the mounted or cloned project.
-- [ ] Write a marker under `$PI_CONFIG_DIR/nvim-state`, relaunch manual mode,
-      and confirm it survives.
-- [ ] `pi` inside `--manual` reports no models; normal `pic` reports models.
-      This is expected and confirms the split.
-
-### Proxy
-- [ ] `./run.sh proxy` follows logs; `proxy-stop` stops; a normal run restarts.
-- [ ] The proxy survives a Pi restart without leaking keys.
-- [ ] Inside Pi, `/etc/pi-proxy-ca` contains only `ca.pem`; no private keys or
-      serial files are visible.
-
-### zigpeek offline
-- [ ] `zigpeek info` shows local Zig and `doc/langref.html`.
-- [ ] `zigpeek search ArrayList`
-- [ ] `zigpeek get std.Io.File.close`
-- [ ] `zigpeek builtins get atomicLoad`
-- [ ] `zigpeek batch` with two lookups.
-- [ ] Run one with `HTTP_PROXY=http://127.0.0.1:9`; it still works.
-
-### Zig build and cross-compile
-
-The product path: build in the container, run on the Mac.
-
-- [ ] `zig init --minimal` in a scratch dir; `zig build` succeeds and reuses the warm cache.
-- [ ] Build a sample pure-Zig binary for `aarch64-macos` in the container; the
-      output lands in the mounted folder; run it on the Mac. Example:
-      `cd zigpeek && zig build --release=small -Dtarget=aarch64-macos --prefix ../zigpeek-macos`.
-
-### Cleanup
-- [ ] `./clear.sh save` writes a session backup for the E2E instance.
-- [ ] `./clear.sh nuke agent` deletes the E2E agent volume after saving; the
-      profile settings file remains.
-- [ ] Create a throwaway clone, then `./clear.sh nuke clones --instance e2e
-      --yes` deletes only that instance's clone volumes.
-- [ ] `./clear.sh nuke all` deletes every E2E agent and clone volume, the E2E
-      profile's proxy, network and proxy image, `pi-full:local` (the
-      effective image), and the builder cache. It keeps other profiles and
-      other pack tags, and refuses `--instance`.
-- [ ] `./clear.sh list` still shows any retained non-E2E instances.
-- [ ] `PI_CONFIG_DIR=$PI_CONFIG_DIR ./clear.sh nuke profile --yes` deletes the
-      E2E profile's agent volumes, clone volumes, proxy, network, and proxy
-      image, and reports the shared agent image, the builder cache, and other
-      profiles as kept. Other profiles still run without a rebuild.
-- [ ] After `nuke all`, `./clear.sh nuke agent --yes` still deletes a leftover
-      agent volume in another profile and prints that the backup was skipped
-      because the image is missing.
-- [ ] `./clear.sh list` marks a profile whose `PI_CONFIG_DIR` no longer exists
-      with a trailing `(missing)` in the settings column.
-- [ ] After `nuke all`, `./run.sh` reports the missing image instead of pulling
-      from Docker Hub. Then rebuild and `./run.sh check` again: `./build.sh full`.
-- [ ] Host config, the Neovim paths under `$PI_CONFIG_DIR`, and project files
-      survive every cleanup.
-
-### Config and edge cases
-- [ ] `settings.json` is created, shared, and read-only; one-off
-      `pic pi --model …` works.
-- [ ] `/settings`, `/model` `Ctrl+S`, `/thinking` `Ctrl+S`, and
-      `/scoped-models` `Ctrl+S` change the session but not the host file.
-- [ ] `pi config` and `pi install` changes do not persist; a restart uses the
-      host settings again.
-- [ ] Missing `container` CLI, missing env file with model_url `openrouter`
-      (refused; with an http `model_url` it runs), invalid repo name (including
-      `PI_CLONE`), and invalid instance names fail clearly.
-- [ ] Proxy already running and network already exists are handled without conflicts.
-- [ ] When moving a pin: `--build-arg PI_VERSION=…`, `ZIG_VERSION=…`,
-      `NVIM_VERSION=…`, and `ZLS_VERSION=…` change the image. `build` checks
-      the ZLS/Zig mismatch.
-
-### Fleet node
-
-Fleet (`pic serve`, `pi-ctr`) has its own checklist,
-[fleet/docs/macos.md step 8](../fleet/docs/macos.md#8-verify-before-relying-on-it),
-including a scratch session on `offline` and `min`.
-
-### Sign-off
-- [ ] All checks pass.
-- [ ] Note anything skipped and why.
-- [ ] Merge to `main` and tag only after this checklist is complete.
+### Fleet
+- [ ] [fleet/docs/macos.md step 8](../fleet/docs/macos.md#8-verify-before-relying-on-it).
 
 ## Release
 
-A release is an annotated tag `vX.Y.Z` on a commit that passed this
-checklist, fleet step 8, and `mac-e2e.sh` in a new standard account. Every
-step tests the same SHA. `R` is the throwaway repo from Setup
-(`owner/tan-toolchains-e2e`), `FILE` is a mode-600 env file with the
-OpenRouter key and R's token (Setup's `$PI_ENV_FILE`), `U` is the test
-account's short name, and `T` is the checkout in each account.
+A release is an annotated tag on a commit that passed everything above, and
+`mac-e2e.sh` in a new standard account. Every step tests one SHA; a fix
+starts over.
 
-### 1. Main account
+1. Push the commit, wait for CI, and do the checklist from a clean checkout.
+2. Make the test account. Only one account can run `container` at a time:
 
-Push the commit and wait for CI to pass on it. Then, from a clean checkout:
+   ```sh
+   container system stop
+   U=pitest
+   sudo sysadminctl -addUser $U -fullName "pi-container release tester" -password -
+   sudo createhomedir -c -u $U
+   sudo install -o $U -g staff -m 600 $PI_CONFIG_DIR/env /Users/$U/release.env
+   ```
+3. Switch to it (Fast User Switching). Follow the
+   [playbooks](../docs/playbooks.md)' setup literally, with
+   `cp ~/release.env ~/.pic/config/env` as the env file. Then, on the SHA:
 
-```sh
-T=~/path/to/tan-toolchains && cd $T
-git status --short && git rev-parse HEAD       # empty, then the SHA
-cd pi-container
-./test/mac-e2e.sh --repo R ci build auto      # then the by-hand checks it prints
-./test/mac-e2e.sh --repo R cleanup --destroy
-./build.sh fleet                              # then restart pic serve
-./test/fleet-e2e.sh R                         # then fleet step 8's by-hand checks
-```
+   ```sh
+   cd $T/pi-container
+   ./test/run-tests.sh
+   ./test/mac-e2e.sh --repo OWNER/tan-toolchains-e2e build auto
+   container system stop
+   ```
 
-### 2. Create the test account (main account)
+   Log out, not just switch away: a logged-in account cannot be deleted.
+4. Back in the main account:
 
-Stop `pic serve` (Ctrl-C), then:
+   ```sh
+   sudo sysadminctl -deleteUser pitest         # with its home and release.env
+   container system start
+   git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z
+   ```
 
-```sh
-container system stop                         # one account runs container at a time
-U=pitest
-sudo sysadminctl -addUser $U -fullName "pi-container release tester" -password -
-sudo createhomedir -c -u $U
-sudo install -o $U -g staff -m 600 FILE /Users/$U/release.env
-```
-
-`sysadminctl` prompts for the new account's password. `install` creates the
-file with its final owner and mode, so the key is never readable by others.
-
-### 3. Test account
-
-Switch to U with Fast User Switching (Control Center, then your name). In
-Terminal, follow [README.md](README.md) setup literally. The Command Line Tools and
-`container` are machine-wide, so they are already installed in U; check
-`git --version` and `container --version` instead of installing. For its env file
-step, use `cp ~/release.env ~/.pic/config/env` instead of the
-heredoc. After `git clone`, check out the SHA:
-
-```sh
-T=~/tan-toolchains                            # where README setup cloned it
-git -C $T checkout SHA
-cd $T/pi-container
-./test/run-tests.sh
-./test/mac-e2e.sh --repo R build auto         # then the TUI checks it prints
-container system stop
-```
-
-Log out of U (Apple menu, Log Out), not just switch away: an account that is
-still logged in cannot be deleted.
-
-### 4. Main account
-
-```sh
-U=pitest
-sudo sysadminctl -deleteUser $U               # also deletes its home and release.env
-container system start                        # then restart pic serve on a fleet node
-git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z
-```
-
-Note anything skipped and why in the tag message. A code fix is a new SHA:
-start again from step 1.
+   The tag message notes anything skipped, and why.

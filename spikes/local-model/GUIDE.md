@@ -80,25 +80,15 @@ Choose the egress profile:
 No OpenRouter key is necessary with an http `--model-url`. Pi asks for its
 usual model name. The gateway always answers with the model it serves.
 
-`check` must pass. It compares Pi's context with the context of the model
-server. Pi's context is `PI_MODEL_CONTEXT`, else `LOCAL_MODEL_CONTEXT`, else
-65536. If the server takes fewer tokens, `check` fails and gives the value to
-set.
+`check` must pass. It fails when Pi expects more context than the server takes.
 
-To skip the flags, put the route in `~/.pic/machine.env`; every `run.sh`
-command on this Mac, and `pic serve` when it starts, then uses it, and a flag
-still wins. The file must be yours and not writable by group or others
-(`chmod go-w`)
-([machine file](../../pi-container/docs/configuration.md#machine-file)):
+To skip the flags, put the route in
+[`~/.pic/machine.env`](../../pi-container/docs/configuration.md#machine-file):
 
 ```sh
 printf '# pic machine v1\nPI_IMAGE=min\nPI_EGRESS=offline\nPI_MODEL_URL=http://gateway:8090\n' > ~/.pic/machine.env
 pi-container/run.sh check
 ```
-
-After a Pi upgrade in the image, `check` gives this warning:
-`settings lastChangelogVersion=<old> but pi is <new>`. Set
-`lastChangelogVersion` in `~/.pic/config/settings.json` to the new version.
 
 ## 5. Add another model
 
@@ -251,8 +241,7 @@ settings again at each start, so edit the model file (or
 
 Environment variables (`LOCAL_MODEL`, `LOCAL_MODEL_CONTEXT`,
 `LOCAL_MODEL_REQUESTS` and `LOCAL_MODEL_SERVER_ARGS` can also go in
-`$PIC_HOME/machine.env`, default `~/.pic/machine.env`; the shell wins; the
-file must be yours and not writable by group or others, `chmod go-w`):
+[`machine.env`](../../pi-container/docs/configuration.md#machine-file)):
 
 | Variable | Default | Meaning |
 |---|---|---|

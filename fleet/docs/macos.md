@@ -1,11 +1,7 @@
 # fleet on macOS
 
-From a clean Mac to spawning Pi sessions from your phone. Each turn runs Pi
-in pi-container's VM on a fresh clone of the repo you pick and pushes to a
-`fleet/<session>` branch. The Mac needs the Command Line Tools, Apple
-`container` and Tailscale; no Homebrew, Go, Node or agent CLIs (the full list
-is the [root README's Setup](../../README.md#setup)). What a session and a turn are, and the
-security model: [the fleet README](../README.md).
+From a clean Mac to spawning Pi sessions from your phone. What a session and
+a turn are, and the security model: [the fleet README](../README.md).
 
 Run each block in Terminal (zsh), in order, and don't go on until its check
 passes. First run `setopt interactivecomments` (add it to `~/.zshrc`):
@@ -13,14 +9,9 @@ without it, zsh passes a trailing `# comment` to the command.
 
 ## Before you start
 
-- An Apple silicon Mac on macOS 26, with an admin login.
-- An [OpenRouter](https://openrouter.ai) key, or another provider's
-  (`PI_MODEL_URL=anthropic`, `openai` or `google`;
-  [playbook 6](../../docs/playbooks.md#6-another-model-provider)), unless
-  turns use only a model on this Mac (`PI_MODEL_URL=http://gateway:8090`,
-  [playbook 4](../../docs/playbooks.md#4-github-with-a-local-model-no-cloud-key)).
-- A GitHub repo for the agents, and a fine-grained token for it (step 4) if
-  turns should push; without one they clone a local mirror and push nothing.
+- The Mac and model key of the [root README's Setup](../../README.md#setup),
+  and an admin login.
+- A GitHub repo for the agents, and a token for it if turns should push.
 - A [Tailscale](https://tailscale.com) account (free is enough) and the
   Tailscale app on your phone.
 
@@ -29,76 +20,45 @@ without it, zsh passes a trailing `# comment` to the command.
 | Repo | `$T`, your checkout; set `T` in each new terminal |
 | `fleetd` | `$T/fleet/bin/fleetd`, built by `build.sh fleet` |
 | Agent image | `pi-full:local`, built by `build.sh full`; `PI_IMAGE=min` or `zig` picks another |
-| Node config | `PI_IMAGE`, `PI_EGRESS`, `PI_MODEL_URL` (and, with a local model, `PI_MODEL_CONTEXT` or `LOCAL_MODEL_CONTEXT`) in `~/.pic/machine.env` or the shell that runs `pic serve`; `pic config` prints it and where each came from; `fleetd` reads it once at start, and `GET /v1/node` serves it |
+| Node config | `~/.pic/machine.env`, or the shell that runs `pic serve`; read once at start |
 | Provider key, GitHub token | `~/.pic/config/env`, mode 600; only the proxy and the VM read them |
 | Sessions | `~/.pic/fleet` (fixed); each turn's errors in `~/.pic/fleet/sessions/<sid>/stderr-N.log` |
 | Code | branch `fleet/<sid>` in the repo you picked; without a GitHub token, or on `min`, `~/.pic/fleet/sessions/<sid>/state/repo.bundle` |
 
 ## 1. Command Line Tools and container
 
-```sh
-xcode-select --install          # skip if `git --version` works
-V=1.7.1                         # or the newest at github.com/apple/container/releases
-curl -fLo /tmp/container.pkg "https://github.com/apple/container/releases/download/$V/container-$V-installer-signed.pkg"
-sudo installer -pkg /tmp/container.pkg -target /
-container system start
-```
+Do the [root README's Setup](../../README.md#setup).
 
-Check: `container system status` succeeds and `jq --version` prints a
-version (macOS 26 ships `/usr/bin/jq`).
+Check: `container system status` succeeds.
 
-## 2. Repo
+## 2. Repo and keys
 
-```sh
-T=~/src/tan-toolchains          # or wherever you keep it
-git clone https://github.com/TanGentleman/tan-toolchains $T
-echo "alias pic=$T/pi-container/run.sh" >> ~/.zshrc
-alias pic=$T/pi-container/run.sh
-cd $T/pi-container
-```
+Do the playbooks' [Set up once](../../docs/playbooks.md#set-up-once), with
+`GITHUB_TOKEN` in the env file for the repos agents may push to. Without a
+token, turns push nothing
+([playbook 5](../../docs/playbooks.md#5-no-github-token)), and the checks below
+that read `fleet/<sid>` on GitHub don't apply.
 
-Every later step runs from this folder.
+Don't `export` a provider's key in your shell: `pic serve` refuses to start.
+Every later step runs from `$T/pi-container`.
 
 ## 3. Test and build
 
 ```sh
-./test/run-tests.sh       # ends: run-tests.sh: all tests passed (N passed, 0 failed across 12 files)
+./test/run-tests.sh       # ends: run-tests.sh: all tests passed
 ./build.sh full           # pi-full:local; the first build takes a while
 ./build.sh fleet          # fleet's tests (ok per package), then fleet/bin/fleetd
 file ../fleet/bin/fleetd  # Mach-O 64-bit executable arm64
 ../fleet/bin/fleetd -version  # the commit it was built from; -dirty if the tree was not clean
 ```
 
-`build.sh fleet` runs fleet's vet and tests, then the build, in a Go image
-pinned by digest, with nothing downloaded but that image. A failing test
-prints `FAIL` and builds nothing.
+A failing test builds nothing.
 
-## 4. Keys
-
-Make a GitHub **fine-grained** token (Settings → Developer settings →
-Fine-grained tokens) for the repos agents may push to, with the scope in
-[configuration.md](../../pi-container/docs/configuration.md#host-env-file):
-Contents: Read and write, nothing else. The token is inside the VM, so
-anything a turn runs can use it. Leave `GITHUB_TOKEN` empty and repo
-sessions push nothing: they clone a mirror you make on the Mac (or a public
-repo) and keep their commits in the session's `repo.bundle`
-([playbook 5](../../docs/playbooks.md#5-no-github-token)); the checks below
-that read `fleet/<sid>` on GitHub then don't apply.
+## 4. Check the VM
 
 ```sh
-mkdir -p ~/.pic/config
-printf 'OPENROUTER_API_KEY=\nGITHUB_TOKEN=\nGIT_AUTHOR_NAME=\nGIT_AUTHOR_EMAIL=\n' > ~/.pic/config/env
-chmod 600 ~/.pic/config/env
-open -e ~/.pic/config/env      # fill in the values, save; with a local model_url and no token, the file is optional
-pic check you/your-repo
+pic check you/your-repo         # no FAIL lines
 ```
-
-Check: `pic check` passes. It shows Pi has the placeholder key, the
-provider (or, with a local `model_url`, the model server) and GitHub answer, and
-`example.com` and direct connections are blocked.
-
-Don't `export OPENROUTER_API_KEY` (or any provider's key) in your shell;
-`pic serve` refuses to start if one is set.
 
 ## 5. Tailscale
 
@@ -144,14 +104,6 @@ Check:
 curl -sS --fail-with-body "$URL/v1/node" | jq .harnesses   # ["pi-ctr"]
 curl -sS --fail-with-body "$URL/v1/node" | jq .config      # {"image":"full","egress":"standard","model_url":"openrouter"}
 ```
-
-Every turn uses the node config as `pic serve` read it at start: `PI_IMAGE`,
-`PI_EGRESS` and `PI_MODEL_URL` (and, with a local model, the context Pi is
-told) from its shell, else `~/.pic/machine.env`, else the defaults above.
-`pic config` prints them with their source, and each turn records them.
-A valid edit to `machine.env` has no effect until `pic serve` restarts; an
-edit that makes it invalid or writable by others fails every turn, with
-`run.sh`'s message in the turn's `stderr-N.log`.
 
 The first request to a new Tailscale name can fail TLS for a few seconds
 while the certificate is issued; repeat it.
@@ -214,10 +166,8 @@ env file's token. Each line is a blocker:
 - refusals: a workflow change and a token-shaped string in a file are `push refused`, branch
   unchanged. If Pi declined to run the command, rerun.
 
-Then check by hand that fleetd listens on loopback only
-(`lsof -nP -iTCP -sTCP:LISTEN | grep fleetd` shows `127.0.0.1`), that
-`pic serve` was restarted after `./build.sh fleet` on this commit, and that
-`pic proxy` showed only the provider and GitHub during the turns, with no `deny`.
+Then check that fleetd listens on loopback only (`lsof -nP -iTCP -sTCP:LISTEN
+| grep fleetd` shows `127.0.0.1`), and that `pic proxy` showed no `deny`.
 
 **By hand.**
 
@@ -232,59 +182,21 @@ Then check by hand that fleetd listens on loopback only
 - [ ] Ctrl-C `pic serve`: `tailscale serve status` shows nothing and
       `container ls` has no `fleet-` container.
 
-**Another provider.** `ANTHROPIC_API_KEY` in `~/.pic/config/env`, and
-`pic serve` stopped:
+**Another node config.** Set the variables in the shell that runs
+`pic serve`; `curl -sS "$URL/v1/node" | jq .config` must show them.
 
-```sh
-export PI_MODEL_URL=anthropic
-pic serve --check                # ok ANTHROPIC_API_KEY is in ...; fleetd will hold no provider key
-```
+- [ ] `PI_MODEL_URL=anthropic`, with its key in the env file: a scratch
+      session answers. `ANTHROPIC_API_KEY=x pic serve --check` fails.
+- [ ] `PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090`, with
+      a [local model](../../spikes/local-model/README.md) up: a scratch
+      session answers. A repo session with no mirror fails, and
+      `stderr-1.log` names the `git clone --mirror` command; after running
+      it, a new one commits to `state/repo.bundle`.
 
-- [ ] `ANTHROPIC_API_KEY=x pic serve --check` fails naming `ANTHROPIC_API_KEY`.
-- [ ] Start `pic serve`. `curl -sS "$URL/v1/node" | jq -c .config` prints
-      `{"image":"full","egress":"standard","model_url":"anthropic"}`.
-- [ ] Spawn a scratch session with `Say hi`: it answers, and `pic proxy`
-      shows `anthropic POST api.anthropic.com/...` and no `openrouter` line.
-- [ ] Stop `pic serve`, then `unset PI_MODEL_URL`.
-
-**Offline, min image.** A local model server on this Mac at gateway port
-8090 (OpenAI-compatible `/v1` and `/health`), `./build.sh min` done, and
-`pic serve` stopped:
-
-```sh
-export PI_IMAGE=min PI_EGRESS=offline PI_MODEL_URL=http://gateway:8090
-pic config                       # min/offline/http://gateway:8090, each "env"
-pic serve --check                # ok config: image min, egress offline ...; no GITHUB_TOKEN needed
-```
-
-- [ ] Start `pic serve`. `curl -sS "$URL/v1/node" | jq .config` prints
-      `{"image":"min","egress":"offline","model_url":"http://gateway:8090","model_context":65536}`
-      (the context `pic config` shows).
-- [ ] Spawn a scratch session (repo empty) with `Say hi`. It answers from
-      the local model; `~/.pic/fleet/sessions/$sid/stderr-1.log` shows
-      `image=pi-min:local pack=min` and `egress=offline`.
-- [ ] Spawn with a repo and no mirror: the turn fails, and
-      `stderr-1.log` names the `git clone --mirror` command. Run it, spawn
-      again: the turn commits to `state/repo.bundle` and pushes nothing.
-- [ ] Stop `pic serve`, then `unset PI_IMAGE PI_EGRESS PI_MODEL_URL`.
-
-**Optional.** With a second tailnet login, `$URL` answers 403 from a device
-logged in as it. And each of these makes `pic serve --check` print a `FAIL`
-line (restore each after): Tailscale logged out, HTTPS certificates off,
-`container system stop`, `chmod 644` on the env file,
-`OPENROUTER_API_KEY=x pic serve --check`. With `GITHUB_TOKEN` removed it
-still passes, with `ok    no GITHUB_TOKEN` and `repo sessions push
-nothing`. With
-`OPENROUTER_API_KEY` removed it fails, and passes again with
-`PI_MODEL_URL=http://gateway:8090 pic serve --check` (`needs no cloud key`).
-
-| Where | Checks | Needs |
-|---|---|---|
-| CI, every push | fleet's Go tests with real Pi behind `proxy.py`, `fleet/e2e/pi-ctr.sh`, pic's script tests | nothing |
-| Step 3 | pic's script tests; fleet's Go tests in the Go image | `container`, `jq` |
-| Step 4 | the real VM, proxy and egress lock | key, token |
-| Step 6 | Tailscale, certificates, image, keys, port | Tailscale |
-| Step 8 | `fleet-e2e.sh`: isolation, turns, fork, abort, GitHub refusals; by hand: scratch, crash cleanup | `$REPO` |
+**Optional.** With a second tailnet login, `$URL` answers 403. Each of these
+makes `pic serve --check` print a `FAIL` line (restore each after): Tailscale
+logged out, HTTPS certificates off, `container system stop`, `chmod 644` on
+the env file, the provider's key removed from it.
 
 ## 9. Upgrade or remove
 
@@ -292,11 +204,9 @@ nothing`. With
 cd $T && git pull && cd pi-container && ./build.sh stale && ./build.sh fleet
 ```
 
-`build.sh stale` rebuilds each built pack whose sources the pull changed, or
-that records no source hash; turns refuse both. Then restart `pic serve`. To upgrade `container` itself, stop `pic serve`
-and follow the [root README](../../README.md#setup). After a Pi version change, `pic check` warns until
-`~/.pic/config/settings.json` matches: delete it (if you haven't
-edited it) and `pic` writes a new one.
+Then restart `pic serve`. To upgrade `container`, stop `pic serve` and follow
+the [root README](../../README.md#setup). When `pic check` warns about
+`lastChangelogVersion`, update it in `~/.pic/config/settings.json`.
 
 To remove: stop `pic serve`, then delete `~/.pic/fleet` (every session) and
 `~/.pic/config/env`.

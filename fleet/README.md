@@ -26,19 +26,18 @@ Setup on a Mac, every step: [docs/macos.md](docs/macos.md).
 2. `fleetd` rebuilds the session's state folder from the last checkpoint
    and runs `pi-ctr`, which starts a fresh VM on the `pi-locked` network
    with only that folder mounted.
-3. With a repo: the VM clones it and checks out `fleet/<sid>`, or on the
-   first turn (and a fork's first turn) the session's base. When Pi cannot
-   push (no GitHub token, or a pack without `gh`) it clones the Mac's local
-   mirror of the repo if there is one (else GitHub: public repos only), and
-   a session's `repo.bundle`, if any, comes first.
+3. With a repo: the VM clones it and checks out `fleet/<sid>`, or on a first
+   turn the session's base. When Pi cannot push it clones the Mac's mirror
+   and starts from the session's `repo.bundle`
+   ([pushing and mirrors](../pi-container/docs/configuration.md#pushing-and-mirrors)).
 4. Pi runs on the transcript so far. Every line it prints is stored as is.
-5. With a repo: everything is staged, the push guardrails run (no file over
-   10 MiB, nothing that looks like a GitHub token), and the turn commits and
-   pushes to `fleet/<sid>`, or, from a mirror, writes the session's commits
-   to `repo.bundle` and pushes nothing.
+5. With a repo: the turn commits what is left, then checks every commit
+   GitHub lacks, Pi's own included: a file over 10 MiB, or anything in a diff
+   or message that looks like a GitHub token, is refused. Then it pushes to
+   `fleet/<sid>`, or writes `repo.bundle`. The check catches mistakes, not
+   intent: Pi holds the token and can push by itself.
 6. Only Pi's session file, `agent.json` and `repo.bundle` are kept and
-   checkpointed. The VM,
-   its disk and the clone are gone.
+   checkpointed.
 
 A failed Pi turn is still pushed (or bundled), since its transcript is kept. An aborted
 turn (abort, or `fleetd` stopping) gets SIGTERM, then SIGKILL after 3 s,
@@ -57,26 +56,14 @@ The UI fills in a title from the prompt and a fresh retry key.
 
 ## Security model
 
-- **The turn is the sandbox.** Pi and every command it runs are inside
-  pi-container's VM, on `pi-locked`, whose only way out is `pi-proxy`:
-  GitHub and the node's model provider (`openrouter.ai` by default), or its
-  local `model_url`, with no key. Pi has the provider's placeholder key; the
-  proxy adds the real one. `fleetd` never has a real provider key: `pic
-  serve` refuses to start with one in the environment, `fleetd` drops the
-  built-in providers' keys for the turn anyway, and `pi-ctr` refuses a real
-  one.
-- **The VM gets one writable folder:** the session's state folder
-  (transcript and `agent.json`), plus read-only `settings.json` and the
-  proxy's CA. Not `~/.pic/fleet`, not other sessions, not your home.
-- **A turn can reach only `pi-proxy`:** the egress lock blocks the Mac,
-  Tailscale's resolver, the tailnet and the internet
-  ([network boundary](../README.md#network-boundary)).
-  `pi-container/test/fleet-isolation.sh` checks this from a turn's VM.
-- **The GitHub token, if any, is in the VM,** so anything a turn runs can use it. Use
-  a fine-grained token with the scope in
-  [configuration.md](../pi-container/docs/configuration.md#host-env-file).
-  Without Workflows permission GitHub refuses a push that changes `.github/workflows`. A public repo's
-  `fleet/<sid>` branches are public.
+- **The turn is the sandbox.** It runs behind pi-container's
+  [network boundary](../README.md#network-boundary) and never holds a real
+  provider key: `pic serve` and `pi-ctr` refuse to start with one.
+- **The VM gets one writable folder:** the session's state folder. Not
+  `~/.pic/fleet`, not other sessions, not your home.
+- **The GitHub token, if any, is in the VM,** so anything a turn runs can use
+  it: give it only the [documented scope](../pi-container/docs/configuration.md#host-env-file).
+  A public repo's `fleet/<sid>` branches are public.
 - **Owners only.** `fleetd -owner` logins (`pic serve` uses yours) can do
   everything; anyone else gets 403. An owner can run anything a turn can, so
   add only people you would give a shell. A friend who wants agents runs
@@ -123,21 +110,14 @@ UTF-8), `checkpoint` (state files by SHA-256, stored in `~/.pic/fleet/blobs`),
 functions, `Decide` (command to event) and `Apply` (fold an event into
 state); each rule has a test:
 
-- **Durable before visible.** A line is fsynced before any reader sees it.
-  A crash can only leave a torn last line, which is cut on load. A complete
-  line that breaks the rules (for example from an older `fleetd`) leaves
-  that session out: nothing is cut or written, the other sessions load, and
-  the session list names it as unreadable with the reason.
+- **Durable before visible.** A line is fsynced before any reader sees it. A
+  torn last line is cut on load. A complete line that breaks the rules leaves
+  that session out, untouched, and the session list says why.
 - **Retries are free.** Spawn, input and fork carry a caller key; a repeated
   key returns the original result.
-- **What a turn ran with.** The `input` event records the node `config`
-  (`image`, `egress`, `model_url`, and with an http `model_url` the
-  `model_context` Pi is told), and the turn gets exactly that. `fleetd`
-  reads it once at start, so a valid `machine.env` edit has no effect, and
-  Pi's context stays the model server's, until `pic serve` restarts. Each
-  turn's `run.sh` still checks the file, so an edit that makes it invalid or
-  writable by others fails every turn (`stderr-N.log` says why).
-  Inputs recorded before `model_context` have none.
+- **What a turn ran with.** The `input` event records the node config
+  (`image`, `egress`, `model_url`, `model_context`), read once when `fleetd`
+  starts, and the turn gets exactly that.
 - **One turn at a time.** Another input before `exited` gets 409, never a
   queue.
 - **No silent re-run.** A turn that dies with `fleetd` is recorded as
@@ -167,12 +147,7 @@ bash e2e/pi-ctr.sh      # also needs git, jq and curl
 | `fakeor` | The fake OpenRouter itself. |
 | `e2e/pi-ctr.sh` | Real `fleetd`, real `run.sh` and `pi-ctr`, a fake `container` and fake Pi, a local bare repo as GitHub: turns, the node config (model context included) kept across a `machine.env` edit, branch and base, failed and aborted turns, every push guardrail, what the checkpoint keeps, forks, the real key never reaching a turn, owners only, `kill -9` of `fleetd` mid-turn and restart. |
 
-CI runs all of the above with Pi installed. Opt-in, never in CI:
-`FLEET_LIVE=1 OPENROUTER_API_KEY=... go test -run TestLive ./agent` runs two
-real turns against OpenRouter through `proxy.py` (`FLEET_LIVE_MODEL`
-overrides the model). On a Mac, `./build.sh fleet` runs the Go tests before
-building; what runs where, and the checks only a Mac can do (the real VM,
-network and phone):
+CI runs all of these with Pi installed. The checks only a Mac can do:
 [docs/macos.md, step 8](docs/macos.md#8-verify-before-relying-on-it).
 
 ## Not here

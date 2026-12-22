@@ -1,20 +1,10 @@
 # Egress mode
 
 `--allow-egress` runs Pi, or a trailing command, on the container's default
-network instead of the host-only `pi-locked` network. It is the only mode where
-the agent VM has unrestricted egress: no egress lock, no proxy, no allowed-host
-list, no CA, any host and any protocol. That includes your Mac's services and
-Tailscale's resolver at `100.100.100.100`, which answers your tailnet names and
-forwards other names to the internet ([network boundary](../../README.md#network-boundary)). Use it when the proxy's allowlist is too narrow, such as
-for package-manager downloads or release assets.
-
-There is no proxy to add the provider's key. Instead, this mode writes
-`$PI_CONFIG_DIR/private/egress.env` (mode 600) with the real key of the
-provider `model_url` names (`OPENROUTER_API_KEY` for the default,
-`ANTHROPIC_API_KEY` for `anthropic`, ...) plus the filtered `pi.env` values
-and passes it to the container. The key is therefore inside the agent VM,
-readable by Pi and by anything Pi runs. Normal mode and `--manual` never
-mount this file; they still see only the placeholder.
+network: no egress lock, no proxy, any host and protocol, including the Mac's
+services and Tailscale's resolver
+([network boundary](../../README.md#network-boundary)). Use it when the
+proxy's allowlist is too narrow, such as for package downloads.
 
 ```bash
 pic --allow-egress
@@ -22,16 +12,10 @@ pic --allow-egress --clone owner/repo
 pic --allow-egress sh -c 'curl -fsS https://example.com | head'
 ```
 
-It mounts the same instance agent volume, read-only settings, project or clone,
-and Zig caches as normal mode, so sessions carry over in both directions. It
-creates no proxy and no host-only network, and it neither starts nor needs
-`pi-proxy`.
+With no proxy to add it, the provider's real key is in the VM's environment.
+Pi, and anything Pi runs, can read it and send it and the agent volume
+anywhere. Use only repos you trust and a key whose loss you can accept.
 
-It requires the host env file with the provider's real key, like normal
-mode, and refuses an http `model_url`, which only `pi-proxy` can route. It
-refuses `check`, `proxy`, `proxy-stop`, and `--manual`; `check`
-describes the locked network, which this mode does not have.
-
-Only use it with repos you trust and a key whose loss you can accept. A
-prompt-injected agent can copy the key and the agent volume to any destination.
-A normal `pic` afterwards starts the proxy again and restores the placeholder.
+It mounts the same agent volume, settings and project as normal mode, so
+sessions carry over. It needs a provider `model_url` and egress `standard`,
+and refuses `check`, `proxy`, `proxy-stop` and `--manual`.

@@ -17,10 +17,8 @@ spikes/local-model/eval.sh [--instance NAME] [TASK.json ...]   # small tasks for
 so Pi can use it: `pi-container/run.sh --model-url http://gateway:8090` (GitHub
 and the local model, no OpenRouter key needed), or add `--egress offline` for
 the local model alone.
-Another model is another `models/<name>.json`; run any command with
-`LOCAL_MODEL=<name>` to use it, one model at a time.
-Guide: [GUIDE.md](GUIDE.md); to add a model, or to use weights that are
-already on the Mac, see [section 5](GUIDE.md#5-add-another-model).
+Another model is another `models/<name>.json`, one at a time. Guide:
+[GUIDE.md](GUIDE.md).
 
 Needs [uv](https://docs.astral.sh/uv/) 0.10.4 or later (`curl -LsSf https://astral.sh/uv/install.sh | sh`;
 `model install` refuses an older uv, per `required-version` in `pyproject.toml`);
@@ -66,8 +64,7 @@ On a 32 GB Mac, the `aggressive` guard leaves about 4.4 GB beside the weights.
 That is enough for one request at 65536 tokens; two would reach the limit, so
 the second waits in the queue. A bigger Mac sets its own sizes in
 `~/.pic/machine.env` (`$PIC_HOME`), which `pi-container/run.sh` reads too, so
-Pi is told the same context. It must be yours and not writable by group or
-others (`chmod go-w`)
+Pi is told the same context
 ([machine file](../../pi-container/docs/configuration.md#machine-file)):
 
 ```sh
@@ -76,15 +73,10 @@ LOCAL_MODEL_CONTEXT=262144
 LOCAL_MODEL_REQUESTS=2
 ```
 
-A value in the shell wins over the file's. `model status` shows both values
-and the `machine.env` lines for Pi.
-`LOCAL_MODEL_SERVER_ARGS` (shell or `machine.env`) adds this Mac's flags for
-the backend after the model file's `server_args`; the last value of a flag
-wins, so `LOCAL_MODEL_SERVER_ARGS=--memory-guard balanced` replaces
-`aggressive` on a Mac with memory to spare. It is split on whitespace and takes
-no quotes, and the flags the CLI sets are refused. `model status` shows both.
-`pi-container/run.sh check` fails when Pi's context is larger than the
-gateway's. These sizes are estimates from the model's config. To see real use,
+`LOCAL_MODEL_SERVER_ARGS` adds this Mac's backend flags
+([reference](GUIDE.md#8-model-file-reference)), e.g. `--memory-guard balanced`
+on a Mac with memory to spare. `model status` shows all of it.
+These sizes are estimates from the model's config. To see real use,
 read the token counts in `logs/requests.jsonl`, and look for "memory guard" in
 `server_log`. If the guard still refuses a prompt, the gateway reports it as
 too long, so Pi compacts rather than stops.

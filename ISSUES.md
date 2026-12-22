@@ -1,8 +1,7 @@
 # Issues
 
-Known problems, newest first. GitHub issues are off for this repo, so they
-live here. `pi-container/UPGRADES.md` still holds planned work; delete an
-entry here when it is fixed.
+Known problems, newest first; planned work is in `pi-container/UPGRADES.md`.
+Delete an entry when it is fixed.
 
 ## Kranti agent runs get the GitHub token
 

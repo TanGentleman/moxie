@@ -6,15 +6,11 @@ Anthropic, or a model server on the Mac), and start them from your phone.
 
 ## Setup
 
-You need an Apple silicon Mac on macOS 26, and a key for one model provider
-(OpenRouter by default; Anthropic, OpenAI, Google or
-[your own](pi-container/docs/configuration.md#model-providers)) unless every
-model call goes to a model on the Mac
-([local model, no cloud key](docs/playbooks.md#4-github-with-a-local-model-no-cloud-key)).
+You need an Apple silicon Mac on macOS 26 and a key for one model provider,
+or [a model on the Mac and no key](docs/playbooks.md#4-github-with-a-local-model-no-cloud-key).
 A GitHub token is optional: without one Pi pushes nothing
 ([no GitHub token](docs/playbooks.md#5-no-github-token)). This table is
-everything the Mac itself needs; the images build every other tool, so there
-is no Homebrew, Node, Zig or Go to install for normal use.
+everything the Mac needs; the images build every other tool.
 
 | What | Needed for | Install |
 |---|---|---|
@@ -33,26 +29,20 @@ sudo installer -pkg /tmp/container.pkg -target /   # puts container in /usr/loca
 container system start
 ```
 
-Upgrade in place (volumes and images stay):
+Use the `.pkg`, not Homebrew's formula: it is on every account's `PATH`.
+
+Upgrade in place, with Pi and `pic serve` stopped (volumes and images stay):
 
 ```sh
 pi-container/clear.sh export                  # backup of every pi volume, without auth.json
+pi-container/run.sh proxy-stop
 container system stop && /usr/local/bin/update-container.sh && container system start
-container system kernel set --recommended    # otherwise VMs keep booting the old kernel
-container builder delete --force && container delete --force pi-proxy
-pi-container/test/migrate-check.sh            # no FAIL lines; compares volumes with the export
+container system kernel set --recommended     # otherwise VMs keep booting the old kernel
+container builder delete --force
+pi-container/run.sh check                     # no FAIL lines
 ```
 
-[container-1.7.1.md](pi-container/docs/container-1.7.1.md) has what changed
-from 1.6.1 and a full reinstall that keeps sessions and config. Homebrew's
-`container` formula is the same CLI and also works, but use one source, not
-both. The `.pkg` is preferred because it is on every account's `PATH`;
-`brew` in a second account is not, and only the admin who owns
-`/opt/homebrew` can install with it.
-
-Start with the [playbooks](docs/playbooks.md): setup once, then Pi on a
-repo, several chats from your phone on the `min` image, offline with a
-local model, GitHub with a local model and no cloud key, or no GitHub token.
+Start with the [playbooks](docs/playbooks.md).
 
 ## Docs
 
@@ -70,27 +60,20 @@ Working on the repo: [AGENTS.md](AGENTS.md).
 Pi's VM runs behind the egress lock in pi-container's normal mode, `run.sh
 check`, and fleet turns.
 
-- **Allowed:** `pi-proxy` only, with an egress profile set in
-  `PI_EGRESS` or `--egress`
-  ([configuration](pi-container/docs/configuration.md#run-settings)):
-  - `standard` (default): it tunnels GitHub and sends model calls to the
-    [provider](pi-container/docs/configuration.md#model-providers) that
-    `model_url` names (`openrouter`, `anthropic`, `openai`, `google`, or
-    your own), intercepting only that provider's hosts and adding its real
-    key, while Pi holds a placeholder. With an http `model_url` such as
-    `http://gateway:8090`, it sends them to that server (e.g. a local model
-    on this Mac) with the placeholder, and no key is needed or held. Every
-    other host is refused.
-  - `offline`: it refuses GitHub and every provider, sends model calls only to
-    `model_url` (on `gateway` or a private IPv4 address, required), and Pi
-    gets no GitHub token.
-  - your own, `$PI_CONFIG_DIR/egress/NAME.json`: the hosts it tunnels,
-    whether model calls must stay private, and whether Pi gets the GitHub
-    token ([egress profiles](pi-container/docs/configuration.md#egress-profiles)).
-  - any of these plus `PI_EXTRA_TUNNEL` hosts, tunnelled the same way
-    ([extra tunnel hosts](pi-container/docs/configuration.md#extra-tunnel-hosts)).
+- **Allowed:** `pi-proxy` only. It tunnels the
+  [egress profile](pi-container/docs/configuration.md#egress-profiles)'s hosts
+  and sends model calls to one place, and refuses everything else:
+  - `standard` (default) tunnels GitHub; model calls go to the
+    [provider](pi-container/docs/configuration.md#model-providers), with its
+    real key added while Pi holds a placeholder, or to an http `model_url`,
+    with no key.
+  - `offline` tunnels nothing; model calls go to a `model_url` on this Mac or
+    a private address, and Pi gets no GitHub token.
+  - Your own profile, or `PI_EXTRA_TUNNEL`, tunnels the hosts you name.
 
-  Pi cannot reach the Mac directly under any profile; the egress lock is the same.
+  Each combination of these is a route with its own proxy, port and CA. A
+  run's VM can reach only its own route's proxy, so starting one run never
+  changes what another can reach.
 - **Blocked:** the Mac and its services (for example Continuity's
   `rapportd`), Tailscale's DNS resolver at `100.100.100.100` and with it your
   tailnet names, the tailnet, and the internet, over IPv4 and IPv6.

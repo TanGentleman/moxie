@@ -12,10 +12,8 @@ Read `README.md`, `pi-container/README.md` and the docs under
   is detection-only and points at the upstream project.
 - `pi-container/`: bash driver, Dockerfiles, and proxy that run Pi in an Apple
   `container` VM.
-- `fleet/`: Go daemon (`fleetd`, standard library only) that runs Pi
-  sessions on one Mac, one `pi-ctr` turn at a time in pi-container's VM, for
-  owners on the tailnet. Protocol rules live in `fleet/core` as pure
-  functions; read `fleet/README.md` first.
+- `fleet/`: Go daemon (`fleetd`, standard library only) that runs Pi sessions
+  on one Mac through `pi-ctr`. Read `fleet/README.md` first.
 
 Do not merge or tag before `pi-container/E2E.md` (through its Release
 section) and `fleet/docs/macos.md` step 8 pass on macOS.
@@ -24,8 +22,8 @@ section) and `fleet/docs/macos.md` step 8 pass on macOS.
 
 - Docs write the checkout as `$T` (`T=~/path/to/tan-toolchains`) and the
   local-model spike as `$S`, never a real home or checkout path.
-- Messages and generated files (`overrides.env`) show paths below the home
-  folder as `$HOME/...`: pass them through `pi_show` in `lib/paths.sh`.
+- User-facing messages show paths below the home folder as `$HOME/...`: pass
+  them through `pi_show` in `lib/paths.sh`.
 
 ## Commands
 
@@ -73,22 +71,15 @@ explicitly that `run.sh check` and the E2E checklist were not run.
   process: it listens on loopback only, behind `tailscale serve`, and dials
   nothing; its turns reach the network only through `pi-proxy`.
 - `fleetd` runs only `pi-ctr`: Pi in pi-container's normal mode. Do not add
-  harnesses that run an agent on the host. `go test ./agent` runs real Pi
-  behind the real `proxy.py` and fails on any traffic but model calls. Live
-  check, never in CI:
+  harnesses that run an agent on the host. Live check, never in CI:
   `FLEET_LIVE=1 OPENROUTER_API_KEY=... go test -run TestLive ./agent`.
-  fleetd drops every built-in provider's key from turns' environment, and
-  `pi-ctr` refuses a real one.
 - `fleet/core` stays pure (no I/O, clock, or randomness) and dependency-free;
   any protocol change lands there with a simulation or rules test.
-- In normal Pi mode, `pi-proxy` is the only route out. It tunnels the egress
-  profile's hosts and MITMs the run's model provider (`providers/*.json`,
-  `lib/provider.sh`; one per run) to add its key; everything else is refused.
-- `--manual` uses the container's default network and is not sandboxed by
-  `pi-locked`. Do not describe it as if it were.
-- `--allow-egress` runs Pi on the default network and passes the provider's real
-  key in `private/egress.env`. It is opt-in and unsandboxed; keep it documented
-  that way, and never fold it into normal mode.
+- The [network boundary](README.md#network-boundary) is the contract. In
+  normal mode `pi-proxy` is the only way out. `--manual` and `--allow-egress`
+  are unsandboxed: keep them opt-in and documented that way.
+- One proxy per route, each with its own port and CA. A run must never change
+  what a running VM can reach.
 - The image is aarch64-only. Either add tested multi-arch handling or keep the
   explicit guard.
 
@@ -118,18 +109,15 @@ explicitly that `run.sh check` and the E2E checklist were not run.
 
 ## Security invariants
 
-- The host env file holds only secrets and is optional when the run needs no
-  key; when it exists it stays mode 600 or 400. Filter it into `private/proxy.env`
-  (the run's provider's key only; empty with an http `model_url`) and `pi.env`
-  (GitHub token, only for packs with `gh`, and commit identity).
-  `private/egress.env` is the `--allow-egress` exception: key plus `pi.env`.
-  Outside egress mode, the real key never enters the agent environment, argv,
-  or logs.
-- In normal Pi mode, Pi gets the provider's placeholder in the key's variable
-  (`sk-or-v1-placeholder` for OpenRouter) and no other provider's; the proxy
-  replaces Pi's auth headers with the real key. `--allow-egress` is the
-  documented exception. A provider key is never `GITHUB_TOKEN`, and a tunnel
-  host is never one the provider intercepts.
+- The host env file is mode 600 or 400, or absent. Generated files hold only
+  what their reader needs: a route's `proxy.env` the provider's key, a run's
+  `run-PID.env` the GitHub token (packs with `gh`) and commit identity.
+- Outside `--allow-egress`, the real provider key never enters Pi's VM, argv,
+  or logs. Pi gets only its provider's placeholder; the proxy replaces Pi's
+  auth headers. fleetd drops provider keys from turns, and `pi-ctr` refuses
+  one.
+- A provider key is never `GITHUB_TOKEN`, and a tunnel host is never one the
+  provider intercepts.
 - `settings.json` is mounted read-only so Pi cannot persist settings or installs.
 - The mount guard fails closed: refuse `/`, `$HOME`, ancestors of `$HOME`,
   secrets directories, and anything overlapping config, env, or settings paths.
@@ -197,32 +185,20 @@ Move these together:
   `local`, and keep user-facing messages in the calling script.
 - `lib/*.sh` and `test/lib.sh` are sourced, never executed. They must not set
   shell options or call `exit`; return a status and let the caller decide.
-- Keep parsing in `lib/inspect.sh`, naming in `names.sh`, validation in
-  `lib/validate.sh`, run-setting precedence and the `overrides.env` and
-  `machine.env` reader (`pi_kv_read`) in `lib/config.sh`, egress profiles in
-  `lib/egress.sh`, model providers in `lib/provider.sh`, the pack catalog in `images.sh`, path/security logic in
-  `lib/paths.sh`, and the v7 move in `migrate.sh`. Host paths derive from
+- Each `lib/*.sh` file says what belongs in it. Host paths derive from
   `PIC_HOME` in `names.sh`; don't add another root.
-- Zig targets the pinned version and uses the standard library only. Keep
-  zigpeek command parsing in `cli.zig`, indexing in `stdlib.zig`, builtins in
-  `builtins.zig`, and rendering in `info.zig`/`get.zig`. Keep enforcer command
-  parsing in `main.zig`, rules in `policy.zig`, writes in `settings.zig`, and
-  agent knowledge in `adapters.zig`/`pi.zig`. Run `zig fmt`.
+- Zig targets the pinned version and uses the standard library only. Run
+  `zig fmt`.
 - Docs must be concise and literal: no slogans, stale metrics, or repeated
   claims. Root `README.md` owns the network boundary; `UPGRADES.md` holds open
   work only.
-- `pi-container/docs/configuration.md` is the source of truth for user-facing
-  flags, environment variables, generated config files, and build arguments.
-  Image, egress and model_url come from the `--image`/`--egress`/
-  `--model-url` flags, then `PI_IMAGE`/`PI_EGRESS`/`PI_MODEL_URL` in the
-  shell, then `$PIC_HOME/machine.env`, then the defaults (`full`, `standard`,
-  `openrouter`). model_url names a provider (`providers/NAME.json`, or
-  `$PI_CONFIG_DIR/providers/NAME.json`, NAME being Pi's provider id) or an
-  http model server. `machine.env` is the only config file; it takes a fixed list
-  of names and never a secret. Secrets stay in the env file.
-  Update it with the code and `--help` text.
+- `pi-container/docs/configuration.md` is the source of truth for flags,
+  variables, generated files and build arguments. Update it with the code and
+  the `--help` text. `machine.env` is the only config file and never holds a
+  secret.
 - Update docs in the same commit as behavior changes and delete stale text
-  instead of appending corrections.
+  instead of appending corrections. Do not describe earlier versions or keep
+  code for them.
 - Prefer a clear helper over duplicated blocks, but do not churn working code
   for cosmetic DRY. Record non-blocking gaps in `UPGRADES.md`.
 
