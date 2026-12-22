@@ -20,8 +20,8 @@ here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib/validate.sh"
 . "$here/lib/paths.sh"
 . "$here/lib/config.sh"
-pi_overrides_load "$(pi_pic_home)/overrides.env" || { printf 'clear.sh: %s\n' "$pi_overrides_error" >&2; exit 2; }
-pi_machine_load "$(pi_pic_home)/machine.env" || { printf 'clear.sh: %s\n' "$pi_machine_error" >&2; exit 2; }
+pi_overrides_load "$(pi_pic_home)/overrides.env" || { pi_show "clear.sh: $pi_overrides_error" >&2; exit 2; }
+pi_machine_load "$(pi_pic_home)/machine.env" || { pi_show "clear.sh: $pi_machine_error" >&2; exit 2; }
 cli="${CONTAINER_CLI:-container}"
 cfg="${PI_CONFIG_DIR:-$(pi_default_config_dir)}"
 proxy_name="${PI_PROXY_NAME:-$(pi_proxy_name "$cfg")}"
@@ -33,8 +33,9 @@ backup_root="${PI_BACKUP_DIR:-$(pi_backup_dir)}"
 lock_dir="$(pi_lock_dir)"
 stamp=$(date +%Y%m%d-%H%M%S)
 
-die() { printf 'clear.sh: %s\n' "$*" >&2; exit 1; }
-say() { printf '%s\n' "$*"; }
+# Messages show paths below the home folder as $HOME/... (pi_show).
+die() { pi_show "clear.sh: $*" >&2; exit 1; }
+say() { pi_show "$*"; }
 
 instance=${PI_INSTANCE:-$pi_default_instance}
 instance_given=0
@@ -356,7 +357,7 @@ cmd_list() {
     if [ -n "$config" ] && [ ! -d "$config" ]; then
       settings="$settings (missing)"
     fi
-    printf '%-10s %-12s %-42s %-10s %s\n' "$vol_profile" "$inst" "$vol" "$size" "$settings"
+    printf '%-10s %-12s %-42s %-10s %s\n' "$vol_profile" "$inst" "$vol" "$size" "$(pi_show "$settings")"
   done
   say ""
   printf '%-10s %-12s %-42s %s\n' PROFILE INSTANCE CLONE-VOLUME REPO

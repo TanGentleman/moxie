@@ -14,8 +14,8 @@ here=$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/lib/provider.sh"
 . "$here/lib/lock.sh"
 . "$here/lib/netlock.sh"
-pi_overrides_load "$(pi_pic_home)/overrides.env" || { echo "run.sh: $pi_overrides_error" >&2; exit 2; }
-pi_machine_load "$(pi_pic_home)/machine.env" || { echo "run.sh: $pi_machine_error" >&2; exit 2; }
+pi_overrides_load "$(pi_pic_home)/overrides.env" || { pi_show "run.sh: $pi_overrides_error" >&2; exit 2; }
+pi_machine_load "$(pi_pic_home)/machine.env" || { pi_show "run.sh: $pi_machine_error" >&2; exit 2; }
 cfg="${PI_CONFIG_DIR:-$(pi_default_config_dir)}"
 env_file="${PI_ENV_FILE:-$cfg/env}"
 settings_file="${PI_SETTINGS_FILE:-$cfg/settings.json}"
@@ -112,7 +112,7 @@ fleet_name=""
 scratch=0
 flag_image="" flag_egress="" flag_model_url=""
 flag_value() { # option, remaining argument count
-  [ "$2" -ge 2 ] || { echo "run.sh: $1 needs a value" >&2; exit 2; }
+  [ "$2" -ge 2 ] || { pi_show "run.sh: $1 needs a value" >&2; exit 2; }
 }
 while [ $# -gt 0 ]; do
   case $1 in
@@ -123,7 +123,7 @@ while [ $# -gt 0 ]; do
     --model-url) flag_value "$1" $#; flag_model_url=$2; shift 2 ;;
     --model-url=*) flag_model_url=${1#*=}; shift ;;
     --fleet-state)
-      [ $# -ge 2 ] || { echo "run.sh: --fleet-state needs a directory" >&2; exit 2; }
+      [ $# -ge 2 ] || { pi_show "run.sh: --fleet-state needs a directory" >&2; exit 2; }
       fleet_state=$2
       shift 2
       ;;
@@ -132,12 +132,12 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --fleet-name)
-      [ $# -ge 2 ] || { echo "run.sh: --fleet-name needs a name" >&2; exit 2; }
+      [ $# -ge 2 ] || { pi_show "run.sh: --fleet-name needs a name" >&2; exit 2; }
       fleet_name=$2
       shift 2
       ;;
     --instance)
-      [ $# -ge 2 ] || { echo "run.sh: --instance needs a name" >&2; exit 2; }
+      [ $# -ge 2 ] || { pi_show "run.sh: --instance needs a name" >&2; exit 2; }
       instance=$2
       shift 2
       ;;
@@ -158,7 +158,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --clone)
-      [ $# -ge 2 ] || { echo "run.sh: --clone needs OWNER/REPO" >&2; exit 2; }
+      [ $# -ge 2 ] || { pi_show "run.sh: --clone needs OWNER/REPO" >&2; exit 2; }
       clone=$2
       shift 2
       ;;
@@ -171,10 +171,10 @@ while [ $# -gt 0 ]; do
 done
 case "${1:-}" in
   --help|-h|help) usage; exit 0 ;;
-  -*) echo "run.sh: unknown option '$1' (try --help)" >&2; exit 2 ;;
+  -*) pi_show "run.sh: unknown option '$1' (try --help)" >&2; exit 2 ;;
   serve)
     if [ "$manual$egress$scratch" != 000 ] || [ -n "$clone$fleet_state$flag_image$flag_egress$flag_model_url" ] || [ "$instance" != "${PI_INSTANCE:-$pi_default_instance}" ]; then
-      echo "run.sh: serve takes no run options; set PI_IMAGE, PI_EGRESS and PI_MODEL_URL in this shell" >&2
+      pi_show "run.sh: serve takes no run options; set PI_IMAGE, PI_EGRESS and PI_MODEL_URL in this shell" >&2
       exit 2
     fi
     shift
@@ -184,22 +184,22 @@ case "${1:-}" in
 esac
 
 if [ -n "$flag_image" ] && ! pi_pack_tag "$flag_image" >/dev/null; then
-  echo "run.sh: --image must be one of: $pi_pack_names" >&2
+  pi_show "run.sh: --image must be one of: $pi_pack_names" >&2
   exit 2
 fi
 if [ -n "$flag_egress" ] && ! pi_egress_valid "$flag_egress"; then
-  echo "run.sh: --egress must be a profile name: standard, offline, or NAME for $cfg/egress/NAME.json" >&2
+  pi_show "run.sh: --egress must be a profile name: standard, offline, or NAME for $cfg/egress/NAME.json" >&2
   exit 2
 fi
 model_url_forms="a provider ($pi_provider_builtin_names, or NAME for $cfg/providers/NAME.json) or http://HOST:PORT"
 if [ -n "$flag_model_url" ] && ! pi_model_url_split "$flag_model_url" >/dev/null; then
-  echo "run.sh: --model-url must be $model_url_forms" >&2
+  pi_show "run.sh: --model-url must be $model_url_forms" >&2
   exit 2
 fi
-command -v jq >/dev/null 2>&1 || { echo "run.sh: jq not found; macOS 26 ships /usr/bin/jq, so check PATH (Linux: apt-get install jq)" >&2; exit 1; }
+command -v jq >/dev/null 2>&1 || { pi_show "run.sh: jq not found; macOS 26 ships /usr/bin/jq, so check PATH (Linux: apt-get install jq)" >&2; exit 1; }
 legacy=$(pi_legacy_message "${PI_BACKUP_DIR:-}")
 if [ -n "$legacy" ]; then
-  echo "run.sh: $legacy" >&2
+  pi_show "run.sh: $legacy" >&2
   exit 2
 fi
 # Where a value came from, for messages: "" from the shell, else machine.env.
@@ -207,17 +207,17 @@ from_machine() { # name
   [ "$(pi_machine_source "$1")" = env ] || printf ' (in %s)' "$(pi_show "$(pi_pic_home)/machine.env")"
 }
 if [ -n "${PI_IMAGE:-}" ] && ! pi_pi_pack_valid "$PI_IMAGE"; then
-  echo "run.sh: PI_IMAGE$(from_machine PI_IMAGE) must be min, full or zig" >&2; exit 2
+  pi_show "run.sh: PI_IMAGE$(from_machine PI_IMAGE) must be min, full or zig" >&2; exit 2
 fi
 if [ -n "${PI_EGRESS:-}" ] && ! pi_egress_valid "$PI_EGRESS"; then
-  echo "run.sh: PI_EGRESS$(from_machine PI_EGRESS) must be a profile name: standard, offline, or NAME for $cfg/egress/NAME.json" >&2; exit 2
+  pi_show "run.sh: PI_EGRESS$(from_machine PI_EGRESS) must be a profile name: standard, offline, or NAME for $cfg/egress/NAME.json" >&2; exit 2
 fi
 if [ -n "${PI_MODEL_URL:-}" ] && ! pi_model_url_split "$PI_MODEL_URL" >/dev/null; then
-  echo "run.sh: PI_MODEL_URL$(from_machine PI_MODEL_URL) must be $model_url_forms" >&2; exit 2
+  pi_show "run.sh: PI_MODEL_URL$(from_machine PI_MODEL_URL) must be $model_url_forms" >&2; exit 2
 fi
 for ctx_var in PI_MODEL_CONTEXT LOCAL_MODEL_CONTEXT; do
   if [ -n "${!ctx_var:-}" ] && ! pi_model_context_valid "${!ctx_var}"; then
-    echo "run.sh: $ctx_var$(from_machine "$ctx_var") must be a whole number of tokens from 32768 to 1048576" >&2; exit 2
+    pi_show "run.sh: $ctx_var$(from_machine "$ctx_var") must be a whole number of tokens from 32768 to 1048576" >&2; exit 2
   fi
 done
 read -r pack pack_source <<<"$(pi_config_pick "$flag_image" "${PI_IMAGE:-}" "$pi_config_default_image" "$(pi_machine_source PI_IMAGE)")"
@@ -229,11 +229,11 @@ read -r model_url model_url_source <<<"$(pi_config_pick "$flag_model_url" "${PI_
 provider=$model_url
 pi_model_url_is_http "$model_url" && provider=openrouter
 if ! provider_file=$(pi_provider_file "$provider" "$here/providers" "$cfg/providers"); then
-  echo "run.sh: model_url \"$model_url\" is neither a built-in provider ($pi_provider_builtin_names), $cfg/providers/$model_url.json, nor http://HOST:PORT" >&2
+  pi_show "run.sh: model_url \"$model_url\" is neither a built-in provider ($pi_provider_builtin_names), $cfg/providers/$model_url.json, nor http://HOST:PORT" >&2
   exit 2
 fi
 if ! provider_raw=$(pi_provider_read "$provider_file"); then
-  echo "run.sh: $provider_file $provider_raw" >&2
+  pi_show "run.sh: $provider_file $provider_raw" >&2
   exit 2
 fi
 IFS=$'\037' read -r provider_hosts provider_key provider_header provider_prefix model_placeholder provider_check provider_check_headers <<<"$provider_raw"
@@ -246,11 +246,11 @@ case $model_context_source in
 esac
 image=$(pi_pack_tag "$pack")
 if ! egress_file=$(pi_egress_file "$egress_mode" "$here/egress" "$cfg/egress"); then
-  echo "run.sh: egress \"$egress_mode\" is neither built in ($pi_egress_builtin_names) nor $cfg/egress/$egress_mode.json" >&2
+  pi_show "run.sh: egress \"$egress_mode\" is neither built in ($pi_egress_builtin_names) nor $cfg/egress/$egress_mode.json" >&2
   exit 2
 fi
 if ! egress_raw=$(pi_egress_read "$egress_file"); then
-  echo "run.sh: $egress_file $egress_raw" >&2
+  pi_show "run.sh: $egress_file $egress_raw" >&2
   exit 2
 fi
 IFS=$'\037' read -r egress_tunnel egress_model_rule egress_token <<<"$egress_raw"
@@ -263,19 +263,19 @@ fi
 [ -n "$extra_tunnel" ] || extra_source=""
 if [ -n "$extra_tunnel" ]; then
   if ! merged=$(pi_egress_extra "$egress_tunnel" "$extra_tunnel"); then
-    echo "run.sh: PI_EXTRA_TUNNEL ($extra_source) $merged" >&2
+    pi_show "run.sh: PI_EXTRA_TUNNEL ($extra_source) $merged" >&2
     exit 2
   fi
   egress_tunnel=$merged
 fi
 if ! why=$(pi_config_combo_check "$egress_mode" "$egress_model_rule" "$model_url"); then
-  echo "run.sh: $why" >&2
+  pi_show "run.sh: $why" >&2
   exit 2
 fi
 # pi-proxy cannot both tunnel a host and intercept it to add the key.
 overlap=$(pi_provider_overlap "$provider_hosts" "$egress_tunnel")
 if [ -n "$overlap" ]; then
-  echo "run.sh: egress $egress_mode${extra_source:+ with PI_EXTRA_TUNNEL} tunnels $overlap, which provider $provider intercepts to add its key; remove it from the tunnel" >&2
+  pi_show "run.sh: egress $egress_mode${extra_source:+ with PI_EXTRA_TUNNEL} tunnels $overlap, which provider $provider intercepts to add its key; remove it from the tunnel" >&2
   exit 2
 fi
 gh_token_set=""
@@ -292,10 +292,10 @@ config_summary() {
   printf 'image      %-26s %s\n' "$pack ($image)" "$pack_source"
   printf 'egress     %-26s %s\n' "$egress_mode" "$egress_source"
   printf 'model_url  %-26s %s\n' "$model_url" "$model_url_source"
-  printf '  profile  %s\n' "$egress_file"
+  printf '  profile  %s\n' "$(pi_show "$egress_file")"
   printf '  tunnel   %s\n' "${egress_tunnel:-none}"
   if [ -n "$extra_tunnel" ]; then printf '  extra    %s (PI_EXTRA_TUNNEL, %s)\n' "$extra_tunnel" "$extra_source"; fi
-  printf '  provider %s, %s\n' "$provider" "$provider_file"
+  printf '  provider %s, %s\n' "$provider" "$(pi_show "$provider_file")"
   if [ "$egress_model_rule" = private ]; then printf '  models   model_url only, on gateway or a private IPv4 address\n'
   elif [ -n "$model_key" ]; then printf '  models   %s with %s from the env file; Pi holds a placeholder\n' "$(printf '%s' "$provider_hosts" | sed 's/,/, /g')" "$model_key"
   else printf '  models   model_url only (Pi'"'"'s openrouter calls); no cloud key\n'; fi
@@ -316,7 +316,7 @@ config_summary() {
 case "${1:-}" in
   config|images)
     if [ "$manual$egress$scratch" != 000 ] || [ -n "$fleet_state" ]; then
-      echo "run.sh: $1 takes only --image, --egress and --model-url" >&2
+      pi_show "run.sh: $1 takes only --image, --egress and --model-url" >&2
       exit 2
     fi
     ;;
@@ -324,19 +324,19 @@ esac
 case "${1:-}" in
   config)
     case "${2:-}" in
-      '') [ $# -eq 1 ] || { echo "run.sh: config takes only --json" >&2; exit 2; }
+      '') [ $# -eq 1 ] || { pi_show "run.sh: config takes only --json" >&2; exit 2; }
           config_summary ;;
-      --json) [ $# -eq 2 ] || { echo "run.sh: config takes only --json" >&2; exit 2; }
+      --json) [ $# -eq 2 ] || { pi_show "run.sh: config takes only --json" >&2; exit 2; }
           pi_config_json "$pack" "$pack_source" "$egress_mode" "$egress_source" \
             "$model_url" "$model_url_source" "$image" "$egress_file" "$egress_tunnel" "$egress_model_rule" "$egress_token" \
             "$extra_tunnel" "$extra_source" "$model_context" "$model_context_source" \
             "$provider" "$provider_file" "$provider_hosts" "$model_key" "$provider_key" "$model_placeholder" ;;
-      *) echo "run.sh: config takes only --json" >&2; exit 2 ;;
+      *) pi_show "run.sh: config takes only --json" >&2; exit 2 ;;
     esac
     exit 0
     ;;
   images)
-    [ $# -eq 1 ] || { echo "run.sh: images takes no arguments" >&2; exit 2; }
+    [ $# -eq 1 ] || { pi_show "run.sh: images takes no arguments" >&2; exit 2; }
     runtime=1 stale=0 nohash=0
     command -v "$cli" >/dev/null 2>&1 && "$cli" system status >/dev/null 2>&1 || runtime=0
     printf '  %-7s %-16s %-6s %s\n' PACK TAG BUILT CAPABILITIES
@@ -363,67 +363,67 @@ case "${1:-}" in
     printf '* the effective image (%s); build one with: %s/build.sh PACK\n' "$pack_source" "$here"
     [ "$stale" = 0 ] || printf 'stale: built from other sources than this checkout; run.sh refuses it. Rebuild: %s/build.sh stale\n' "$here"
     [ "$nohash" = 0 ] || printf 'nohash: records no source hash (built before build.sh recorded one, or not by build.sh); run.sh refuses it. Rebuild: %s/build.sh stale\n' "$here"
-    [ "$runtime" = 1 ] || echo "run.sh: '$cli' is not answering, so BUILT is unknown; run 'container system start'" >&2
+    [ "$runtime" = 1 ] || pi_show "run.sh: '$cli' is not answering, so BUILT is unknown; run 'container system start'" >&2
     exit 0
     ;;
 esac
 if [ "$egress" = 1 ]; then
   if [ "$manual" = 1 ]; then
-    echo "run.sh: --allow-egress runs Pi; use --manual alone for an editor shell" >&2
+    pi_show "run.sh: --allow-egress runs Pi; use --manual alone for an editor shell" >&2
     exit 2
   fi
   case "${1:-}" in
     check|proxy|proxy-stop)
-      echo "run.sh: --allow-egress has no proxy or locked network to $1" >&2
+      pi_show "run.sh: --allow-egress has no proxy or locked network to $1" >&2
       exit 2
       ;;
   esac
 fi
 if [ -n "$fleet_name" ]; then
-  [ -n "$fleet_state" ] || { echo "run.sh: --fleet-name needs --fleet-state" >&2; exit 2; }
-  [[ $fleet_name =~ ^fleet-[a-z0-9-]{1,64}$ ]] || { echo "run.sh: invalid --fleet-name '$fleet_name'; use fleet- then lowercase letters, digits, and hyphens" >&2; exit 2; }
+  [ -n "$fleet_state" ] || { pi_show "run.sh: --fleet-name needs --fleet-state" >&2; exit 2; }
+  [[ $fleet_name =~ ^fleet-[a-z0-9-]{1,64}$ ]] || { pi_show "run.sh: invalid --fleet-name '$fleet_name'; use fleet- then lowercase letters, digits, and hyphens" >&2; exit 2; }
 fi
 if [ "$scratch" = 1 ]; then
   if [ "$manual" = 1 ] || [ "$egress" = 1 ] || [ -n "$fleet_state" ]; then
-    echo "run.sh: --scratch runs in normal mode only (no --manual, --allow-egress or --fleet-state)" >&2
+    pi_show "run.sh: --scratch runs in normal mode only (no --manual, --allow-egress or --fleet-state)" >&2
     exit 2
   fi
   case "${1:-}" in
     check|proxy|proxy-stop)
-      echo "run.sh: --scratch is for running Pi or a command, not $1" >&2
+      pi_show "run.sh: --scratch is for running Pi or a command, not $1" >&2
       exit 2
       ;;
   esac
 fi
 if [ -n "$fleet_state" ]; then
   if [ "$manual" = 1 ] || [ "$egress" = 1 ]; then
-    echo "run.sh: --fleet-state runs in normal mode only (no --manual or --allow-egress)" >&2
+    pi_show "run.sh: --fleet-state runs in normal mode only (no --manual or --allow-egress)" >&2
     exit 2
   fi
   case "${1:-}" in
     ''|check|proxy|proxy-stop)
-      echo "run.sh: --fleet-state needs the command to run" >&2
+      pi_show "run.sh: --fleet-state needs the command to run" >&2
       exit 2
       ;;
   esac
 fi
 if ! pi_instance_valid "$instance"; then
-  echo "run.sh: invalid instance '$instance'; use lowercase letters, digits, and hyphens (max 24; not 'home')" >&2
+  pi_show "run.sh: invalid instance '$instance'; use lowercase letters, digits, and hyphens (max 24; not 'home')" >&2
   exit 2
 fi
 agent_volume="${PI_AGENT_VOLUME:-$(pi_agent_volume "$instance" "$cfg")}"
 if [ -n "$clone" ]; then
   clone=$(pi_repo_normalize "$clone")
   if ! pi_repo_valid "$clone"; then
-    echo "run.sh: bad repo '$clone'" >&2
+    pi_show "run.sh: bad repo '$clone'" >&2
     exit 2
   fi
 fi
 
 if ! pi_port_valid "$port"; then
   case $port in
-    ''|*[!0-9]*) echo "run.sh: PI_PROXY_PORT must be a number" >&2 ;;
-    *) echo "run.sh: PI_PROXY_PORT must be between 1 and 65535" >&2 ;;
+    ''|*[!0-9]*) pi_show "run.sh: PI_PROXY_PORT must be a number" >&2 ;;
+    *) pi_show "run.sh: PI_PROXY_PORT must be between 1 and 65535" >&2 ;;
   esac
   exit 2
 fi
@@ -431,7 +431,7 @@ fi
 # A profile other than standard is enforced by pi-proxy, which --manual and
 # --allow-egress do not use.
 if [ "$egress_mode" != standard ] && { [ "$manual" = 1 ] || [ "$egress" = 1 ]; }; then
-  echo "run.sh: egress $egress_mode needs pi-proxy; --manual and --allow-egress have none (pass --egress standard)" >&2
+  pi_show "run.sh: egress $egress_mode needs pi-proxy; --manual and --allow-egress have none (pass --egress standard)" >&2
   exit 2
 fi
 # Behind pi-proxy, when Pi cannot push (pi_clone_mode), --clone takes the
@@ -459,7 +459,7 @@ case ${1:-} in
     ;;
 esac
 if [ "$egress" = 1 ] && pi_model_url_is_http "$model_url"; then
-  echo "run.sh: --allow-egress calls a provider directly; model_url $model_url needs pi-proxy (pass --model-url with a provider, such as openrouter)" >&2
+  pi_show "run.sh: --allow-egress calls a provider directly; model_url $model_url needs pi-proxy (pass --model-url with a provider, such as openrouter)" >&2
   exit 2
 fi
 
@@ -468,13 +468,13 @@ fi
 
 require_cli() {
   command -v "$cli" >/dev/null 2>&1 && return 0
-  echo "run.sh: '$cli' not found; install Apple container and run 'container system start' (see README)" >&2
+  pi_show "run.sh: '$cli' not found; install Apple container and run 'container system start' (see README)" >&2
   exit 1
 }
 
 require_jq() {
   command -v jq >/dev/null 2>&1 && return 0
-  echo "run.sh: jq not found; macOS 26 ships /usr/bin/jq, so check PATH (Linux: apt-get install jq)" >&2
+  pi_show "run.sh: jq not found; macOS 26 ships /usr/bin/jq, so check PATH (Linux: apt-get install jq)" >&2
   exit 1
 }
 
@@ -482,9 +482,9 @@ require_agent_image() {
   "$cli" image inspect "$image" >/dev/null 2>&1 && return 0
   # Image inspect fails both when the image is missing and when the container
   # system is not running. Mention both instead of claiming the image is absent.
-  echo "run.sh: cannot inspect image $image" >&2
-  echo "run.sh: if 'container system start' has not run yet, start it first" >&2
-  echo "run.sh: otherwise build it: $(pi_pack_build_hint "$pack" "$here")" >&2
+  pi_show "run.sh: cannot inspect image $image" >&2
+  pi_show "run.sh: if 'container system start' has not run yet, start it first" >&2
+  pi_show "run.sh: otherwise build it: $(pi_pack_build_hint "$pack" "$here")" >&2
   exit 1
 }
 
@@ -499,13 +499,13 @@ require_fresh_image() {
   [ "${PI_ALLOW_STALE_IMAGE:-}" != 1 ] || return 0
   json=$("$cli" image inspect "$image" 2>/dev/null) || return 0  # require_agent_image refused already
   have=$(printf '%s\n' "$json" | pi_image_source_hash_from_json)
-  want=$(pi_pack_source_hash "$pack" "$here/..") || { echo "run.sh: cannot hash the sources of the $pack pack below $here/.." >&2; exit 2; }
+  want=$(pi_pack_source_hash "$pack" "$here/..") || { pi_show "run.sh: cannot hash the sources of the $pack pack below $here/.." >&2; exit 2; }
   case $(pi_image_freshness "$have" "$want") in
     fresh) return 0 ;;
-    nohash) echo "run.sh: image $image records no source hash (built before build.sh recorded one, or not by build.sh); rebuild: $here/build.sh stale" >&2 ;;
-    *) echo "run.sh: image $image is stale: built from other sources than this checkout ($(pi_pack_sources "$pack" | tr '\n' ' ' | sed 's/ $//')); rebuild: $here/build.sh stale" >&2 ;;
+    nohash) pi_show "run.sh: image $image records no source hash (built before build.sh recorded one, or not by build.sh); rebuild: $here/build.sh stale" >&2 ;;
+    *) pi_show "run.sh: image $image is stale: built from other sources than this checkout ($(pi_pack_sources "$pack" | tr '\n' ' ' | sed 's/ $//')); rebuild: $here/build.sh stale" >&2 ;;
   esac
-  echo "run.sh: or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" >&2
+  pi_show "run.sh: or run it as it is, once: PI_ALLOW_STALE_IMAGE=1" >&2
   exit 2
 }
 
@@ -523,7 +523,7 @@ ensure_volume() { # name, kind, [repo]
   [ -z "$repo" ] || labels+=(--label "pi.repo=$repo")
   if ! "$cli" volume create "${labels[@]}" "$name" >/dev/null 2>&1; then
     volume_exists "$name" && return 0
-    echo "run.sh: cannot create volume $name" >&2
+    pi_show "run.sh: cannot create volume $name" >&2
     exit 1
   fi
 }
@@ -532,7 +532,7 @@ clone_boot_script() {
   cat <<'EOF'
 d="/work/${PI_CLONE#*/}"
 if [ -e "$d" ] && [ ! -d "$d/.git" ]; then
-  echo "run.sh: $d exists but is not a git clone; delete the clone volume and retry" >&2
+  pi_show "run.sh: $d exists but is not a git clone; delete the clone volume and retry" >&2
   exit 1
 fi
 src="https://github.com/$PI_CLONE.git"
@@ -581,11 +581,11 @@ acquire_host_lock() { pi_acquire_lock "$lock_dir" run.sh; }
 release_host_lock() { pi_release_lock "$lock_dir"; }
 
 require_env_file() {
-  [ -f "$env_file" ] || { echo "run.sh: missing $env_file (see README)" >&2; exit 1; }
-  [ -r "$env_file" ] || { echo "run.sh: cannot read $env_file" >&2; exit 1; }
+  [ -f "$env_file" ] || { pi_show "run.sh: missing $env_file (see README)" >&2; exit 1; }
+  [ -r "$env_file" ] || { pi_show "run.sh: cannot read $env_file" >&2; exit 1; }
   case $(pi_file_mode "$env_file") in
     600|400) ;;
-    *) echo "run.sh: $env_file must be mode 600 (chmod 600)" >&2; exit 1 ;;
+    *) pi_show "run.sh: $env_file must be mode 600 (chmod 600)" >&2; exit 1 ;;
   esac
 }
 
@@ -598,17 +598,17 @@ require_env() {
   [ "$egress" = 1 ] || hint=", or send model calls to a model server on this Mac with --model-url http://gateway:8090 (or PI_MODEL_URL)"
   if [ ! -e "$env_file" ] && [ ! -L "$env_file" ]; then
     [ -n "$model_key" ] || return 0
-    echo "run.sh: set $model_key in $env_file (mode 600)$hint" >&2
+    pi_show "run.sh: set $model_key in $env_file (mode 600)$hint" >&2
     exit 1
   fi
   require_env_file
   [ -n "$model_key" ] || return 0
   if ! grep -q "^$model_key=." "$env_file"; then
-    echo "run.sh: set $model_key in $env_file$hint" >&2
+    pi_show "run.sh: set $model_key in $env_file$hint" >&2
     exit 1
   fi
   if grep -q "^$model_key=$model_placeholder[[:space:]]*\$" "$env_file"; then
-    echo "run.sh: $model_key is still the placeholder" >&2
+    pi_show "run.sh: $model_key is still the placeholder" >&2
     exit 1
   fi
 }
@@ -618,12 +618,12 @@ write_model_key() { # file
   grep "^$model_key=" "$env_file" | tail -n 1 | tr -d '\r' > "$1" || true
   if ! grep -q "^$model_key=." "$1"; then
     rm -f "$1"
-    echo "run.sh: $model_key is empty" >&2
+    pi_show "run.sh: $model_key is empty" >&2
     exit 1
   fi
   if grep -q "^$model_key=$model_placeholder[[:space:]]*\$" "$1"; then
     rm -f "$1"
-    echo "run.sh: $model_key is still the placeholder" >&2
+    pi_show "run.sh: $model_key is still the placeholder" >&2
     exit 1
   fi
 }
@@ -640,17 +640,17 @@ refuse_config_overlap() { # $1 project dir, physical
      pi_path_within "$1" "$default_phys" || pi_path_within "$default_phys" "$1" || \
      pi_path_within "$1" "$env_phys" || pi_path_within "$1" "$settings_phys" || \
      pi_path_within "$settings_phys" "$1"; then
-    echo "run.sh: $1 must not overlap $cfg, $(pi_default_config_dir), $env_file, or $settings_file" >&2
+    pi_show "run.sh: $1 must not overlap $cfg, $(pi_default_config_dir), $env_file, or $settings_file" >&2
     exit 1
   fi
 }
 
 ensure_network() {
   local names inspect
-  names=$("$cli" network list -q) || { echo "run.sh: container network list failed" >&2; exit 1; }
+  names=$("$cli" network list -q) || { pi_show "run.sh: container network list failed" >&2; exit 1; }
   if printf '%s\n' "$names" | grep -qx "$network_name"; then
     if ! inspect=$("$cli" network inspect "$network_name" 2>/dev/null); then
-      echo "run.sh: cannot inspect $network_name; refusing to assume it is host-only" >&2
+      pi_show "run.sh: cannot inspect $network_name; refusing to assume it is host-only" >&2
       exit 1
     fi
     # The JSON details (subnet fields, hostOnly mode, old slash escaping) live
@@ -658,16 +658,16 @@ ensure_network() {
     case $(printf '%s\n' "$inspect" | pi_network_host_only_verdict) in
       ok) ;;
       not-host-only)
-        echo "run.sh: $network_name is not in host-only mode; delete it first" >&2
+        pi_show "run.sh: $network_name is not in host-only mode; delete it first" >&2
         exit 1
         ;;
       *)
-        echo "run.sh: cannot verify that $network_name is host-only; delete it and retry" >&2
+        pi_show "run.sh: cannot verify that $network_name is host-only; delete it and retry" >&2
         exit 1
         ;;
     esac
     if ! printf '%s\n' "$inspect" | pi_network_has_subnet "$locked_subnet"; then
-      echo "run.sh: $network_name does not use $locked_subnet; delete it or set PI_LOCKED_SUBNET to match" >&2
+      pi_show "run.sh: $network_name does not use $locked_subnet; delete it or set PI_LOCKED_SUBNET to match" >&2
       exit 1
     fi
     return
@@ -775,13 +775,13 @@ image_capabilities() {
 require_image_capability() { # capabilities, name
   local caps=$1 name=$2
   if [ -z "$caps" ]; then
-    echo "run.sh: image $image has no capability metadata, so it predates the egress lock; run: $here/build.sh $pack" >&2
+    pi_show "run.sh: image $image has no capability metadata, so it predates the egress lock; run: $here/build.sh $pack" >&2
     exit 1
   fi
   case ",$caps," in
     *",$name,"*) return 0 ;;
   esac
-  echo "run.sh: image $image lacks capability '$name' (has: $caps)" >&2
+  pi_show "run.sh: image $image lacks capability '$name' (has: $caps)" >&2
   exit 1
 }
 
@@ -808,7 +808,7 @@ ensure_settings() {
   if [ -z "$pi_version" ]; then
     pi_version=$(sed -n 's/^ARG PI_VERSION=\(.*\)$/\1/p' "$here/Dockerfile" | head -n 1)
   fi
-  [ -n "$pi_version" ] || { echo "run.sh: cannot determine the Pi version for $settings_file" >&2; exit 1; }
+  [ -n "$pi_version" ] || { pi_show "run.sh: cannot determine the Pi version for $settings_file" >&2; exit 1; }
   (
     umask 077
     jq -n --arg v "$pi_version" --arg p "$provider" '{"$schema": "https://pi.dev/schemas/settings.schema.json",
@@ -837,7 +837,7 @@ write_models_json() { # command args
   file="$cfg/pi-models/models-$(printf '%s\n' "$json" | cksum | cut -d' ' -f1).json"
   if [ ! -f "$file" ]; then
     printf '%s\n' "$json" > "$file.$$" && mv -f "$file.$$" "$file" ||
-      { echo "run.sh: cannot write $file" >&2; exit 1; }
+      { pi_show "run.sh: cannot write $file" >&2; exit 1; }
   fi
   printf '%s\n' "$file"
 }
@@ -845,21 +845,21 @@ write_models_json() { # command args
 # Refuse project mounts that expose secrets.
 guard_mount() {
   local pwd_phys home_phys secret
-  pwd_phys=$(pi_physical_dir "$PWD") || { echo "run.sh: cannot resolve $PWD" >&2; exit 1; }
+  pwd_phys=$(pi_physical_dir "$PWD") || { pi_show "run.sh: cannot resolve $PWD" >&2; exit 1; }
   refuse_config_overlap "$pwd_phys"
   pic_phys=$(pi_physical_path "$(pi_pic_home)")
   if pi_path_within "$pic_phys" "$pwd_phys" || pi_path_within "$pwd_phys" "$pic_phys"; then
-    echo "run.sh: refusing to mount $pwd_phys; it overlaps $(pi_pic_home), which holds every profile's keys" >&2
+    pi_show "run.sh: refusing to mount $pwd_phys; it overlaps $(pi_pic_home), which holds every profile's keys" >&2
     exit 1
   fi
   home_phys=$(pi_physical_dir "$HOME") || home_phys=$HOME
   if [ "$pwd_phys" = / ] || pi_path_within "$pwd_phys" "$home_phys"; then
-    echo "run.sh: refusing to mount $pwd_phys; choose a project below $home_phys" >&2
+    pi_show "run.sh: refusing to mount $pwd_phys; choose a project below $home_phys" >&2
     exit 1
   fi
   for secret in .ssh .aws .gnupg .kube Library/Keychains; do
     if pi_path_within "$home_phys/$secret" "$pwd_phys" || pi_path_within "$pwd_phys" "$home_phys/$secret"; then
-      echo "run.sh: refusing to mount $pwd_phys; it overlaps secrets at $home_phys/$secret" >&2
+      pi_show "run.sh: refusing to mount $pwd_phys; it overlaps secrets at $home_phys/$secret" >&2
       exit 1
     fi
   done
@@ -871,18 +871,18 @@ guard_fleet_state() {
   local root_phys dir_phys sessions
   sessions="$(pi_fleet_dir)/sessions"
   root_phys=$(pi_physical_dir "$sessions") || {
-    echo "run.sh: --fleet-state: $sessions does not exist" >&2; exit 1; }
+    pi_show "run.sh: --fleet-state: $sessions does not exist" >&2; exit 1; }
   case $fleet_state in
     /*) ;;
-    *) echo "run.sh: --fleet-state needs an absolute path" >&2; exit 1 ;;
+    *) pi_show "run.sh: --fleet-state needs an absolute path" >&2; exit 1 ;;
   esac
   if [ -L "$fleet_state" ] || [ ! -d "$fleet_state" ]; then
-    echo "run.sh: --fleet-state $fleet_state is not a directory" >&2
+    pi_show "run.sh: --fleet-state $fleet_state is not a directory" >&2
     exit 1
   fi
-  dir_phys=$(pi_physical_dir "$fleet_state") || { echo "run.sh: cannot resolve $fleet_state" >&2; exit 1; }
+  dir_phys=$(pi_physical_dir "$fleet_state") || { pi_show "run.sh: cannot resolve $fleet_state" >&2; exit 1; }
   if [ "$dir_phys" != "${fleet_state%/}" ] || [ "$dir_phys" = "$root_phys" ] || ! pi_path_within "$root_phys" "$dir_phys"; then
-    echo "run.sh: --fleet-state $fleet_state must be a real directory below $root_phys" >&2
+    pi_show "run.sh: --fleet-state $fleet_state must be a real directory below $root_phys" >&2
     exit 1
   fi
   refuse_config_overlap "$dir_phys"
@@ -941,12 +941,12 @@ set_model_upstream() {
     if [ "$host" = gateway ]; then
       gw=$("$cli" network inspect default 2>/dev/null | pi_network_gateway_from_json || true)
       if ! valid_ip "$gw"; then
-        echo "run.sh: cannot resolve gateway in $model_url: the default container network reports no IPv4 gateway; run 'container system start'" >&2
+        pi_show "run.sh: cannot resolve gateway in $model_url: the default container network reports no IPv4 gateway; run 'container system start'" >&2
         exit 1
       fi
       host=$gw
       if [ "$egress_model_rule" = private ] && ! pi_offline_upstream_valid "$host"; then
-        echo "run.sh: gateway is $host, not a private IPv4 address; egress $egress_mode refuses it" >&2
+        pi_show "run.sh: gateway is $host, not a private IPv4 address; egress $egress_mode refuses it" >&2
         exit 1
       fi
     fi
@@ -985,7 +985,7 @@ ensure_proxy() {
       # proxy.py publishes its address once, when it starts. A running proxy
       # without the file would leave proxy_ip waiting for nothing.
       [ -f "$(addr_file)" ] && return
-      echo "run.sh: $proxy_name is running but published no address; restarting it" >&2
+      pi_show "run.sh: $proxy_name is running but published no address; restarting it" >&2
       "$cli" stop "$proxy_name" >/dev/null 2>&1 || true
       "$cli" start "$proxy_name"
       return ;;
@@ -1042,9 +1042,9 @@ proxy_ip() {
     sleep 1
   done
   if valid_ip "${ip:-}"; then
-    echo "run.sh: $proxy_name is listening on ${ip}:${port} but did not answer from inside the container. Run: $cli logs $proxy_name" >&2
+    pi_show "run.sh: $proxy_name is listening on ${ip}:${port} but did not answer from inside the container. Run: $cli logs $proxy_name" >&2
   else
-    echo "run.sh: $proxy_name did not report an address. Run: $cli logs $proxy_name" >&2
+    pi_show "run.sh: $proxy_name did not report an address. Run: $cli logs $proxy_name" >&2
   fi
   exit 1
 }
@@ -1097,7 +1097,7 @@ if [ "$manual" = 1 ]; then
   if [ -n "$clone" ]; then
     clone_vol=$(pi_clone_volume "$instance" "$clone" "$cfg")
     ensure_volume "$clone_vol" clone "$clone"
-    echo "run.sh: clone volume: $clone_vol" >&2
+    pi_show "run.sh: clone volume: $clone_vol" >&2
     boot=$(clone_boot_script)
     args+=(-v "$clone_vol:/work" -w /work -e "PI_CLONE=$clone")
     # Refresh the filtered env from the host file so a removed token cannot
@@ -1179,7 +1179,7 @@ else
   release_host_lock
   proxy_url="http://${proxy_ip_value}:${port}"
   if [ "${1:-}" != proxy ] && [ -z "$fleet_state" ] && [ "$scratch" = 0 ]; then ensure_volume "$agent_volume" agent; fi
-  [ -f "$ca_file" ] || { echo "run.sh: missing $ca_file; start the proxy or unset PI_SKIP_HOST_SETUP" >&2; exit 1; }
+  [ -f "$ca_file" ] || { pi_show "run.sh: missing $ca_file; start the proxy or unset PI_SKIP_HOST_SETUP" >&2; exit 1; }
 fi
 
 args=(run --rm -i --init --network "$run_network"
@@ -1190,7 +1190,7 @@ args=(run --rm -i --init --network "$run_network"
   -e PI_CODING_AGENT_DIR=/root/.pi/agent)
 if [ "$egress" = 1 ]; then
   args+=(--env-file "$egress_env")
-  echo "run.sh: egress mode: default network; the container gets the real $model_key" >&2
+  pi_show "run.sh: egress mode: default network; the container gets the real $model_key" >&2
 else
   args+=(-e "$provider_key=$model_placeholder"
     -e "HTTP_PROXY=${proxy_url}" -e "HTTPS_PROXY=${proxy_url}"
@@ -1429,7 +1429,7 @@ elif [ -n "$clone" ]; then
   boot=$(clone_boot_script)
   vol=$(pi_clone_volume "$instance" "$clone" "$cfg")
   ensure_volume "$vol" clone "$clone"
-  echo "run.sh: clone volume: $vol" >&2
+  pi_show "run.sh: clone volume: $vol" >&2
   args+=(-v "$vol:/work" -w /work -e "PI_CLONE=$clone")
   [ -z "$clone_source" ] || args+=(-v "$clone_source:$clone_source:ro" -e "PI_CLONE_SOURCE=$clone_source")
   [ "$clone_push" = 1 ] || args+=(-e PI_CLONE_PUSH=0)

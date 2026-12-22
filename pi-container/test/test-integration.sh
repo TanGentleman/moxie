@@ -85,6 +85,8 @@ new_case() { # name
   home="$t/home"
   # Use the default profile so names stay pi-locked/pi-proxy/pi-agent-home.
   cfg="$home/.pic/config"
+  # How messages show cfg: below the home folder as $HOME/... (pi_show).
+  scfg='$HOME/.pic/config'
   world="$t/world"
   logfile="$t/log"
   case_env=""
@@ -506,12 +508,13 @@ case_clear_list() {
     CONTAINER_CLI="$fake" FAKE_CONTAINER_WORLD="$world" FAKE_CONTAINER_LOG="$logfile" \
     bash "$clear_sh" list
   expect_status 0 "clear.sh list succeeds"
-  contains "current profile: default ($cfg)" "$(o)" "profile header"
+  contains "current profile: default ($scfg)" "$(o)" "profile header"
   contains 'pi-agent-home' "$(o)" "default agent volume listed"
   contains 'pi-agent-work' "$(o)" "named agent volume listed"
   contains 'pi-clone_work_owner-repo-abcdef12' "$(o)" "clone volume listed"
   contains 'owner/repo' "$(o)" "clone repo label shown"
-  contains "$cfg/settings.json" "$(o)" "settings path shown"
+  contains "$scfg/settings.json" "$(o)" "settings path shown"
+  not_contains "$home/" "$(o)" "list shows no path below the home folder in full"
 }
 
 # `container` can be on PATH while the runtime is stopped. Volume listing then
@@ -1796,7 +1799,7 @@ case_local_model_no_key() {
   case_env=""
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 1 "openrouter without a key is refused"
-  contains "set OPENROUTER_API_KEY in $cfg/env, or send model calls to a model server on this Mac with --model-url http://gateway:8090" "$(e)" "missing key names the local route"
+  contains "set OPENROUTER_API_KEY in $scfg/env, or send model calls to a model server on this Mac with --model-url http://gateway:8090" "$(e)" "missing key names the local route"
   log_lacks "CALL run" "missing key starts nothing"
   : > "$logfile"
   case_env="PI_MODEL_URL=http://gateway:8090"
@@ -1979,12 +1982,13 @@ case_no_env_file() {
   case_env=""
   (cd "$t/project" && pi "$run_sh" pi)
   expect_status 1 "openrouter without an env file is refused"
-  contains "set OPENROUTER_API_KEY in $cfg/env (mode 600), or send model calls to a model server on this Mac with --model-url http://gateway:8090" "$(e)" "no env file names the key and the local route"
+  contains "set OPENROUTER_API_KEY in $scfg/env (mode 600), or send model calls to a model server on this Mac with --model-url http://gateway:8090" "$(e)" "no env file names the key and the local route"
   log_lacks "CALL run" "no env file starts nothing on openrouter"
   : > "$logfile"
   (cd "$t/project" && pi "$run_sh" --allow-egress pi)
   expect_status 1 "--allow-egress without an env file is refused"
-  contains "set OPENROUTER_API_KEY in $cfg/env (mode 600)" "$(e)" "--allow-egress names the key"
+  contains "set OPENROUTER_API_KEY in $scfg/env (mode 600)" "$(e)" "--allow-egress names the key"
+  not_contains "$home/" "$(e)" "run.sh shows no path below the home folder in full"
   not_contains "gateway:8090" "$(e)" "--allow-egress offers no local route"
   : > "$logfile"
   printf 'GITHUB_TOKEN=ghp_stale\n' > "$cfg/pi.env"
@@ -2168,7 +2172,7 @@ case_provider_route() {
   local f
   (cd "$t/project" && pi "$run_sh" --model-url anthropic pi)
   expect_status 1 "anthropic without its key is refused"
-  contains "set ANTHROPIC_API_KEY in $cfg/env" "$(e)" "the missing key is the provider's"
+  contains "set ANTHROPIC_API_KEY in $scfg/env" "$(e)" "the missing key is the provider's"
   log_lacks "CALL run" "a missing key starts nothing"
   printf 'ANTHROPIC_API_KEY=sk-ant-real\n' >> "$cfg/env"
   rm -f "$cfg/settings.json"
@@ -2250,10 +2254,10 @@ case_provider_route() {
   log_lacks "CALL run" "a bad provider file starts nothing"
   (cd "$t/project" && pi "$run_sh" --model-url mistral config)
   expect_status 2 "an unknown provider is refused"
-  contains "model_url \"mistral\" is neither a built-in provider (openrouter anthropic openai google), $cfg/providers/mistral.json, nor http://HOST:PORT" "$(e)" "the unknown provider is named"
+  contains "model_url \"mistral\" is neither a built-in provider (openrouter anthropic openai google), $scfg/providers/mistral.json, nor http://HOST:PORT" "$(e)" "the unknown provider is named"
   (cd "$t/project" && pi "$run_sh" --model-url Anthropic config)
   expect_status 2 "a bad provider name is refused"
-  contains "--model-url must be a provider (openrouter anthropic openai google, or NAME for $cfg/providers/NAME.json) or http://HOST:PORT" "$(e)" "the forms are named"
+  contains "--model-url must be a provider (openrouter anthropic openai google, or NAME for $scfg/providers/NAME.json) or http://HOST:PORT" "$(e)" "the forms are named"
   rm -rf "$cfg/providers"
   proxy_running_json > "$world/containers/pi-proxy.json"
   printf '172.30.240.2\n' > "$cfg/private/proxy.addr"
