@@ -70,7 +70,7 @@ if [ -z "${OFFLINE:-}" ]; then
   echo "== egress"
   pic sh sh -c 'curl -s https://example.com -o /dev/null && echo early
     for i in $(seq 40); do curl -s -m 5 https://example.com -o /dev/null && echo opened && exit; sleep 0.5; done' >"$PIC_HOME/egress" 2>&1 &
-  soon grep -q example.com "$PIC_HOME"/runs/*/egress.jsonl
+  soon sh -c "grep -q example.com '$PIC_HOME'/runs/*/egress.jsonl"
   sed -i.bak 's/"allow": \[\]/"allow": ["example.com"]/' "$PIC_HOME/config.json"
   wait $!
   is "a refused site stays refused until allowed" sh -c "! grep -q early '$PIC_HOME/egress'"

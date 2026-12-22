@@ -76,14 +76,31 @@ func TestRefusals(t *testing.T) {
 }
 
 func TestTunnelFollowsPolicy(t *testing.T) {
-	u, policy, _ := start(t, nil)
-	connect := "CONNECT Pypi.org:443 HTTP/1.1\r\nHost: Pypi.org:443\r\n\r\n"
-	if status := raw(t, u, connect); !strings.Contains(status, "403") {
-		t.Errorf("before allowing: %q", status)
+	site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "hello") }))
+	defer site.Close()
+	policy := Policy{}
+	proxy := httptest.NewServer(&Proxy{
+		Policy: func() (Policy, error) { return policy, nil },
+		Log:    func(Event) {},
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			return net.Dial("tcp", site.Listener.Addr().String())
+		},
+	})
+	defer proxy.Close()
+	proxyURL, _ := url.Parse(proxy.URL)
+	client := site.Client() // trusts the site, whose certificate is for example.com
+	client.Transport.(*http.Transport).Proxy = http.ProxyURL(proxyURL)
+
+	if _, err := client.Get("https://example.com/"); err == nil {
+		t.Error("reached a site that is not allowed")
 	}
-	policy.Allow = []string{"pypi.org"}
-	if status := raw(t, u, connect); !strings.Contains(status, "200") {
-		t.Errorf("after allowing: %q", status)
+	policy.Allow = []string{"example.com"}
+	resp, err := client.Get("https://example.com/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, _ := io.ReadAll(resp.Body); string(body) != "hello" {
+		t.Errorf("got %q", body)
 	}
 }
 
