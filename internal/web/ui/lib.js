@@ -4,12 +4,12 @@ export * from './preact.js';
 
 const saved = new URLSearchParams(location.hash.slice(1)).get('token');
 if (saved) {
-  localStorage.token = saved;
+  sessionStorage.token = saved;
   history.replaceState(null, '', '#boxes');
 }
 
 export async function request(method, path, body) {
-  const res = await fetch('/api/' + path, { method, body, headers: { 'X-Pic-Token': localStorage.token ?? '' } });
+  const res = await fetch('/api/' + path, { method, body, headers: { 'X-Pic-Token': sessionStorage.token ?? '' } });
   if (!res.ok) throw new Error((await res.text()).trim());
   return res;
 }
@@ -34,7 +34,7 @@ export const secretsOf = (service, state) =>
 // Starts Pi: shows the exact command, and can open a terminal with it.
 export function Launch({ app, profile, dir, session, label = 'Open in Terminal' }) {
   const [copied, setCopied] = useState(false);
-  const cmd = ['pic run', profile !== 'default' && `-p ${profile}`, `-C ${quote(dir)}`, session && `-- --session ${session}`]
+  const cmd = ['pic run', profile !== 'default' && `-p ${profile}`, `-C ${quote(dir)}`, session && `-- --session ${quote(session)}`]
     .filter(Boolean).join(' ');
   const copy = async () => {
     await navigator.clipboard.writeText(cmd);

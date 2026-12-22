@@ -45,6 +45,8 @@ func (a Apple) Run(ctx context.Context, s Spec, stdio Stdio) (int, error) {
 	cmd.Cancel = func() error { return a.Stop(context.WithoutCancel(ctx), s.Name) }
 	cmd.WaitDelay = 15 * time.Second
 	err := cmd.Run()
+	// Closing a terminal kills the CLI too, perhaps before it stopped the box.
+	a.Stop(context.WithoutCancel(ctx), s.Name)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
 		return exit.ExitCode(), nil
@@ -56,18 +58,15 @@ func (a Apple) Boxes(ctx context.Context) ([]Box, error) {
 	var list []struct {
 		ID            string
 		Configuration struct{ Labels map[string]string }
-		Status        struct {
-			State       string
-			StartedDate time.Time
-		}
+		Status        struct{ StartedDate time.Time }
 	}
-	if err := a.json(ctx, &list, "list", "--all", "--format", "json"); err != nil {
+	if err := a.json(ctx, &list, "list", "--format", "json"); err != nil {
 		return nil, err
 	}
 	boxes := []Box{}
 	for _, c := range list {
 		if c.Configuration.Labels[boxLabel] != "" {
-			boxes = append(boxes, Box{c.ID, c.Status.State, c.Status.StartedDate})
+			boxes = append(boxes, Box{c.ID, c.Status.StartedDate})
 		}
 	}
 	return boxes, nil

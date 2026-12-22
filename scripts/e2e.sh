@@ -61,7 +61,7 @@ pic sh sh -c 'exit 7'; is "exit status comes through" [ $? = 7 ]
 is "refuses to share the home folder" sh -c "! '$root/pic' sh -C '$HOME' true </dev/null"
 is "refuses to share pic's own folder" sh -c "! '$root/pic' sh -C '$PIC_HOME/runs' true </dev/null"
 pic sh sleep 60 &
-soon sh -c "'$root/pic' ls | grep running"
+soon sh -c "'$root/pic' ls | grep pic-"
 box=$(pic ls | awk 'NR == 1 { print $1 }')
 is "ls shows a running box" [ -n "$box" ]
 pic stop "$box" >/dev/null; wait $!; is "stop ends it" [ -z "$(pic ls)" ]

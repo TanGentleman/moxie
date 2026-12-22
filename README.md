@@ -100,6 +100,8 @@ It does not protect:
 - **What Pi reads.** It can send it to any service or site you allow. GitHub
   counts: anyone can own a repo there. Use `offline` when that matters.
 - **What your keys allow.** Pi cannot copy a key, but it can use it while it runs.
+- **Your Mac's time and disk.** A box is limited in CPU and memory, not in how
+  much it writes to the shared folder.
 
 ## More
 

@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
 	"maps"
 	"net"
 	"net/http"
@@ -33,6 +35,8 @@ var checkScript []byte
 const (
 	boxProxy   = "http://127.0.0.1:3128" // boot.sh listens here
 	runHistory = 30 * 24 * time.Hour
+
+	maxEgressLines = 20_000 // per run
 )
 
 // Run is the record of one box, kept in runs/ID/run.json.
@@ -91,7 +95,6 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	if err := errors.Join(os.MkdirAll(c.path("runs", id, "box"), 0o700), os.MkdirAll(sessions, 0o700)); err != nil {
 		return 0, err
 	}
-	defer os.Remove(sessions) // only if it is still empty
 	envFile := c.path("runs", id, "env")
 	defer os.Remove(envFile)
 	for path, data := range map[string][]byte{
@@ -141,7 +144,11 @@ func (c *Core) Check(ctx context.Context, profile string, stdio backend.Stdio) (
 		return 0, err
 	}
 	defer os.RemoveAll(tmp)
+	if tmp, err = filepath.EvalSymlinks(tmp); err != nil {
+		return 0, err
+	}
 	dir := filepath.Join(tmp, "check") // names the box
+	defer os.Remove(c.path("sessions", folderID(dir)))
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return 0, err
 	}
@@ -150,6 +157,7 @@ func (c *Core) Check(ctx context.Context, profile string, stdio backend.Stdio) (
 
 // serveProxy answers a box's socket and writes its egress log.
 func (c *Core) serveProxy(id, profile, socket string) (stop func(), err error) {
+	quiet := log.New(io.Discard, "", 0) // the terminal is Pi's
 	log, err := os.OpenFile(c.path("runs", id, "egress.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
@@ -159,12 +167,20 @@ func (c *Core) serveProxy(id, profile, socket string) (stop func(), err error) {
 		return nil, errors.Join(err, log.Close())
 	}
 	var mu sync.Mutex
-	server := &http.Server{ReadHeaderTimeout: 30 * time.Second, Handler: &egress.Proxy{
+	lines := 0
+	server := &http.Server{ReadHeaderTimeout: 30 * time.Second, MaxHeaderBytes: 64 << 10, ErrorLog: quiet, Handler: &egress.Proxy{
 		Policy: func() (egress.Policy, error) { return c.policy(profile) },
 		Log: func(e egress.Event) {
 			mu.Lock()
 			defer mu.Unlock()
-			json.NewEncoder(log).Encode(e)
+			// The box chooses these strings and how often it asks.
+			if lines++; lines == maxEgressLines {
+				e = egress.Event{Time: e.Time, Verdict: "error", Host: "pic", Detail: "the log is full; later requests are not listed"}
+			}
+			if lines <= maxEgressLines {
+				e.Host, e.Request, e.Detail = clip(e.Host), clip(e.Request), clip(e.Detail)
+				json.NewEncoder(log).Encode(e)
+			}
 		},
 	}}
 	go server.Serve(listener)
@@ -309,14 +325,17 @@ func (c *Core) Egress(id string) ([]egress.Event, error) {
 	}
 }
 
+// pruneRuns deletes runs that have asked for nothing in a while.
 func (c *Core) pruneRuns() {
-	runs, _ := c.Runs()
-	for _, r := range runs {
-		if !r.Ended.IsZero() && time.Since(r.Ended) > runHistory && validRun(r.ID) {
-			os.RemoveAll(c.path("runs", r.ID))
+	logs, _ := filepath.Glob(c.path("runs", "*", "egress.jsonl"))
+	for _, log := range logs {
+		if info, err := os.Stat(log); err == nil && time.Since(info.ModTime()) > runHistory {
+			os.RemoveAll(filepath.Dir(log))
 		}
 	}
 }
+
+func clip(s string) string { return s[:min(len(s), 300)] }
 
 func validRun(id string) bool {
 	return strings.HasPrefix(id, "pic-") && !strings.ContainsAny(id, "/\\")

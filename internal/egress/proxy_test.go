@@ -40,17 +40,17 @@ func TestServiceSwapsCredentials(t *testing.T) {
 		}
 		io.WriteString(w, r.URL.RequestURI())
 	})
-	req, _ := http.NewRequest("POST", u.String()+"/api/chat?stream=1", strings.NewReader("{}"))
+	req, _ := http.NewRequest("POST", u.String()+"/api/chat/a%2Fb?stream=1", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer held-by-pic")
 	req.Header.Set("X-Api-Key", "held-by-pic")
 	resp, err := http.DefaultTransport.RoundTrip(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body, _ := io.ReadAll(resp.Body); string(body) != "/v1/chat?stream=1" {
+	if body, _ := io.ReadAll(resp.Body); string(body) != "/v1/chat/a%2Fb?stream=1" {
 		t.Errorf("upstream saw %s", body)
 	}
-	if e := (*log)[0]; e.Verdict != "allow" || e.Service != "api" || e.Request != "POST /chat" {
+	if e := (*log)[0]; e.Verdict != "allow" || e.Service != "api" || e.Request != "POST /chat/a/b" {
 		t.Errorf("logged %+v", e)
 	}
 }
@@ -120,12 +120,13 @@ func TestAllowed(t *testing.T) {
 }
 
 func TestPublic(t *testing.T) {
+	_, lan, _ := net.ParseCIDR("2001:db8:1::/64")
 	for ip, want := range map[string]bool{
-		"1.1.1.1": true, "2606:4700::1111": true,
+		"1.1.1.1": true, "2606:4700::1111": true, "2001:db8:1::5": false, "64:ff9b::a00:1": false, "240.0.0.1": false,
 		"127.0.0.1": false, "192.168.1.1": false, "10.0.0.1": false, "169.254.1.1": false, "100.100.100.100": false,
 		"0.0.0.0": false, "::1": false, "fd00::1": false, "fe80::1": false, "::ffff:127.0.0.1": false,
 	} {
-		if public(netip.MustParseAddr(ip)) != want {
+		if public(netip.MustParseAddr(ip), []net.Addr{lan}) != want {
 			t.Errorf("%s: want %v", ip, want)
 		}
 	}

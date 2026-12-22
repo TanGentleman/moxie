@@ -12,11 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -88,7 +90,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name, path, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	name, escaped, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	path, _ := url.PathUnescape(escaped)
 	up, ok := policy.Services[name]
 	if !ok {
 		refuse(http.StatusNotFound, "deny", fmt.Sprintf("profile %q has no service %q", policy.Profile, name))
@@ -100,9 +103,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	(&httputil.ReverseProxy{
-		FlushInterval: -1, // model replies stream
+		FlushInterval: -1,                         // model replies stream
+		ErrorLog:      log.New(io.Discard, "", 0), // the terminal is Pi's
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Path, pr.Out.URL.RawPath = "/"+path, ""
+			pr.Out.URL.Path, pr.Out.URL.RawPath = "/"+path, "/"+escaped
 			pr.SetURL(up.URL) // also sets Host
 			for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Cookie"} {
 				pr.Out.Header.Del(h)
@@ -162,22 +166,39 @@ func Allowed(patterns []string, host string) bool {
 	return false
 }
 
-var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10") // Tailscale lives here
+// notPublic lists what netip calls global unicast and is not the internet.
+var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"), // carrier NAT, and Tailscale
+	netip.MustParsePrefix("198.18.0.0/15"), // benchmarks
+	netip.MustParsePrefix("240.0.0.0/4"),   // reserved
+	netip.MustParsePrefix("64:ff9b::/96"),  // NAT64, which can hold a private IPv4
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+}
 
-func public(ip netip.Addr) bool {
+func public(ip netip.Addr, local []net.Addr) bool {
 	ip = ip.Unmap()
-	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !sharedAddressSpace.Contains(ip)
+	for _, a := range local {
+		if n, ok := a.(*net.IPNet); ok && n.Contains(ip.AsSlice()) {
+			return false
+		}
+	}
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() &&
+		!slices.ContainsFunc(notPublic, func(p netip.Prefix) bool { return p.Contains(ip) })
 }
 
 // DialPublic connects to public addresses only. It checks the address after
 // DNS, so an allowed name cannot point at this Mac, the LAN or the tailnet.
 func DialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
+	local, err := net.InterfaceAddrs() // with IPv6, the LAN has public-looking addresses
+	if err != nil {
+		return nil, err
+	}
 	d := net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
 		ap, err := netip.ParseAddrPort(address)
 		if err != nil {
 			return err
 		}
-		if !public(ap.Addr()) {
+		if !public(ap.Addr(), local) {
 			return errors.New(ap.Addr().String() + " is not a public address; use a service for local ones")
 		}
 		return nil

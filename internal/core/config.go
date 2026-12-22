@@ -95,11 +95,19 @@ func ParseConfig(data []byte) (Config, error) {
 		case s.Auth != "" && (!hasValue || strings.ContainsAny(header, " \t")):
 			return cfg, fmt.Errorf(`service %q: auth must look like "Header: value"`, name)
 		}
+		if s.Pi != nil {
+			var entry map[string]any
+			if json.Unmarshal(s.Pi, &entry) != nil || entry == nil {
+				return cfg, fmt.Errorf("service %q: pi must be an object", name)
+			}
+		}
 	}
 	if _, ok := cfg.Profiles["default"]; !ok {
 		return cfg, fmt.Errorf(`there must be a profile named "default"`)
 	}
 	for name, p := range cfg.Profiles {
+		p.Services, p.Allow = append([]string{}, p.Services...), append([]string{}, p.Allow...) // never null
+		cfg.Profiles[name] = p
 		if err := cfg.checkProfile(name, p); err != nil {
 			return cfg, fmt.Errorf("profile %q: %w", name, err)
 		}
@@ -160,6 +168,8 @@ func (c *Core) policy(profile string) (egress.Policy, error) {
 		if auth, missing := expand(s.Auth, secrets); len(missing) == 0 {
 			up.Header, up.Value, _ = strings.Cut(auth, ": ")
 			up.Value = encodeBase64(up.Value)
+		} else if !s.Git { // git reads public repos without a token
+			continue
 		}
 		policy.Services[name] = up
 	}

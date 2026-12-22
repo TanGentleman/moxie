@@ -67,7 +67,9 @@ func (c *Core) Images(ctx context.Context) ([]Image, error) {
 	names := []string{baseImage}
 	files, _ := filepath.Glob(c.path("images", "*"+imageSuffix))
 	for _, f := range files {
-		names = append(names, strings.TrimSuffix(filepath.Base(f), imageSuffix))
+		if name := strings.TrimSuffix(filepath.Base(f), imageSuffix); validName.MatchString(name) && name != baseImage {
+			names = append(names, name)
+		}
 	}
 	images := []Image{}
 	for _, name := range names {

@@ -4,7 +4,6 @@ package web
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
@@ -13,8 +12,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/TanGentleman/pi-container/internal/core"
@@ -22,17 +19,6 @@ import (
 
 //go:embed ui
 var ui embed.FS
-
-// Token returns the GUI's password, made once so that bookmarks keep working.
-func Token(home string) (string, error) {
-	path := filepath.Join(home, "ui-token")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		data = []byte(rand.Text())
-		err = os.WriteFile(path, data, 0o600)
-	}
-	return string(data), err
-}
 
 // Handler serves the page to anyone who asks and the API only to requests
 // with the token in a header, which no other website or account can send.
@@ -45,8 +31,13 @@ func Handler(c *core.Core, token string) http.Handler {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			body, err := json.Marshal(v)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(v)
+			w.Write(body)
 		})
 	}
 
@@ -60,8 +51,9 @@ func Handler(c *core.Core, token string) http.Handler {
 		if err := json.NewDecoder(r.Body).Decode(&o); err != nil {
 			return nil, err
 		}
-		return nil, openTerminal(o.Profile, o.Dir, o.Session)
+		return nil, openTerminal(c.Home, o.Profile, o.Dir, o.Session)
 	})
+	handle("GET /api/config", func(*http.Request) (any, error) { return c.Config() })
 	handle("PUT /api/config", func(r *http.Request) (any, error) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {

@@ -11,11 +11,11 @@ case "$1 ${2:-}" in
     exec docker "${args[@]}" ;;
   build\ * | stop\ *) exec docker "$@" ;;
   "image delete") exec docker image rm "$3" ;;
-  "list --all")
-    ids=$(docker ps -aq)
+  "list --format")
+    ids=$(docker ps -q)
     [ -n "$ids" ] || { echo '[]'; exit; }
     docker inspect $ids | jq '[.[] | {id: .Name[1:], configuration: {labels: .Config.Labels},
-      status: {state: .State.Status, startedDate: (.State.StartedAt | sub("\\.[0-9]+"; ""))}}]' ;;
+      status: {startedDate: (.State.StartedAt | sub("\\.[0-9]+"; ""))}}]' ;;
   "image list")
     ids=$(docker image ls -q --filter 'reference=pic-*' | sort -u)
     [ -n "$ids" ] || { echo '[]'; exit; }

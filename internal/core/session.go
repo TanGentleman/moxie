@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -62,11 +64,7 @@ func (c *Core) Sessions() ([]Session, error) {
 }
 
 func summarise(root *os.Root, file string) (Session, error) {
-	info, err := checkSession(root, file)
-	if err != nil {
-		return Session{}, err
-	}
-	f, err := root.Open(file)
+	f, info, err := openSession(root, file)
 	if err != nil {
 		return Session{}, err
 	}
@@ -92,7 +90,9 @@ func summarise(root *os.Root, file string) (Session, error) {
 				if e.Message.Model != "" {
 					s.Model = e.Message.Model
 				}
-				s.Cost += e.Message.Usage.Cost.Total
+				if cost := e.Message.Usage.Cost.Total; cost > 0 && cost < 1e6 {
+					s.Cost += cost
+				}
 			}
 		}
 		if err != nil {
@@ -102,16 +102,30 @@ func summarise(root *os.Root, file string) (Session, error) {
 	if s.Name == "" {
 		s.Name = first
 	}
+	// Resuming shares s.Dir, so a box may only claim the folder it was given.
+	if folderID(s.Dir) != path.Dir(file) {
+		return Session{}, fs.ErrInvalid
+	}
 	return s, nil
 }
 
-// checkSession refuses what would hang or exhaust pic, such as a named pipe.
-func checkSession(root *os.Root, file string) (fs.FileInfo, error) {
-	info, err := root.Stat(file)
-	if err == nil && (!info.Mode().IsRegular() || info.Size() > 256<<20) {
+// openSession refuses what would hang or exhaust pic, such as a named pipe.
+func openSession(root *os.Root, file string) (*os.File, fs.FileInfo, error) {
+	if ok, _ := path.Match("*/*.jsonl", file); !ok {
+		return nil, nil, fs.ErrNotExist
+	}
+	f, err := root.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && (!info.Mode().IsRegular() || info.Size() > 64<<20) {
 		err = fs.ErrInvalid
 	}
-	return info, err
+	if err != nil {
+		f.Close()
+	}
+	return f, info, err
 }
 
 // firstText reads message content, which is a string or a list of blocks.
@@ -152,27 +166,24 @@ func (c *Core) ImportSession(file string) error {
 }
 
 func (c *Core) ReadSession(file string) ([]byte, error) {
-	return withSession(c, file, func(root *os.Root) ([]byte, error) {
-		if _, err := checkSession(root, file); err != nil {
-			return nil, err
-		}
-		return root.ReadFile(file)
-	})
+	root, err := os.OpenRoot(c.path("sessions"))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, _, err := openSession(root, file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
 }
 
 func (c *Core) DeleteSession(file string) error {
-	_, err := withSession(c, file, func(root *os.Root) (any, error) { return nil, root.Remove(file) })
-	return err
-}
-
-func withSession[T any](c *Core, file string, do func(*os.Root) (T, error)) (none T, err error) {
-	if ok, _ := path.Match("*/*.jsonl", file); !ok {
-		return none, fs.ErrNotExist
-	}
 	root, err := os.OpenRoot(c.path("sessions"))
 	if err != nil {
-		return none, err
+		return err
 	}
 	defer root.Close()
-	return do(root)
+	return root.Remove(file)
 }

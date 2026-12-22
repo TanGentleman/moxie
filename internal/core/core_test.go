@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -60,8 +61,8 @@ func TestPolicyAddsSecrets(t *testing.T) {
 	if up := p.Services["anthropic"]; up.Header != "x-api-key" || up.Value != "key" {
 		t.Errorf("anthropic: %+v", up)
 	}
-	if up := p.Services["openai"]; up.Header != "" {
-		t.Errorf("openai has no key, yet sends %+v", up)
+	if up, ok := p.Services["openai"]; ok {
+		t.Errorf("openai has no key, yet goes out: %+v", up)
 	}
 }
 
@@ -103,7 +104,8 @@ func TestWorkspaceRefusals(t *testing.T) {
 
 func TestSessions(t *testing.T) {
 	c := testCore(t)
-	dir := c.path("sessions", "app-1234")
+	app := folderID("/code/app")
+	dir := c.path("sessions", app)
 	os.MkdirAll(dir, 0o700)
 	os.WriteFile(filepath.Join(dir, "a.jsonl"), []byte(`{"type":"session","id":"s1","cwd":"/code/app"}
 {"type":"message","id":"1","message":{"role":"user","content":[{"type":"text","text":"Fix it\nplease"}]}}
@@ -113,6 +115,8 @@ not json
 	// What a hostile box could leave behind.
 	os.WriteFile(filepath.Join(os.Getenv("HOME"), "private"), []byte("secret"), 0o600)
 	os.Symlink(filepath.Join(os.Getenv("HOME"), "private"), filepath.Join(dir, "b.jsonl"))
+	syscall.Mkfifo(filepath.Join(dir, "c.jsonl"), 0o600)
+	os.WriteFile(filepath.Join(dir, "d.jsonl"), []byte(`{"type":"session","id":"s2","cwd":"/code"}`+"\n"), 0o600) // to be resumed with more shared
 
 	got, err := c.Sessions()
 	if err != nil || len(got) != 1 {
@@ -121,18 +125,23 @@ not json
 	if s := got[0]; s.ID != "s1" || s.Dir != "/code/app" || s.Name != "Fix it" || s.Model != "m" || s.Messages != 2 || s.Cost != 0.5 {
 		t.Errorf("%+v", s)
 	}
-	for _, path := range []string{"app-1234/b.jsonl", "../secrets.env", "app-1234/../../config.json"} {
+	for _, path := range []string{app + "/b.jsonl", app + "/c.jsonl", "../secrets.env", app + "/../../config.json"} {
 		if _, err := c.ReadSession(path); err == nil {
 			t.Errorf("read %s", path)
 		}
 	}
-	if err := c.ImportSession(filepath.Join(dir, "a.jsonl")); err != nil {
+
+	// Move it out and back in.
+	data, _ := c.ReadSession(app + "/a.jsonl")
+	if err := c.DeleteSession(app + "/a.jsonl"); err != nil {
 		t.Error(err)
 	}
-	if _, err := c.ReadSession(folderID("/code/app") + "/a.jsonl"); err != nil {
-		t.Errorf("the import is not where boxes look: %v", err)
-	}
-	if err := c.DeleteSession("app-1234/a.jsonl"); err != nil {
+	outside := filepath.Join(os.Getenv("HOME"), "a.jsonl")
+	os.WriteFile(outside, data, 0o600)
+	if err := c.ImportSession(outside); err != nil {
 		t.Error(err)
+	}
+	if got, _ := c.Sessions(); len(got) != 1 {
+		t.Errorf("after importing: %+v", got)
 	}
 }

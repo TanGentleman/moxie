@@ -8,6 +8,8 @@ import { Services } from './services.js';
 
 const pages = { boxes: Boxes, sessions: Sessions, profiles: Profiles, images: Images, services: Services };
 
+let edits = Promise.resolve();
+
 function App() {
   const [state, setState] = useState(null);
   const [error, setError] = useState('');
@@ -24,12 +26,13 @@ function App() {
       try { await what(); } catch (e) { setError(e.message); }
       await refresh();
     },
-    // Change config.json; the server refuses an invalid one.
-    edit: (change) => app.act(async () => {
-      const config = structuredClone(state.config);
+    // Change config.json; the server refuses an invalid one. Edits queue, and
+    // each starts from the file as it is, so none undoes another.
+    edit: (change) => (edits = edits.then(() => app.act(async () => {
+      const config = await getJSON('config');
       change(config);
       await request('PUT', 'config', JSON.stringify(config));
-    }),
+    }))),
   };
 
   useEffect(() => {

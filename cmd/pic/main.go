@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -95,7 +97,7 @@ func run(ctx context.Context, args []string) (int, error) {
 	case "ls":
 		boxes, err := c.Backend.Boxes(ctx)
 		for _, b := range boxes {
-			fmt.Printf("%-32s %-10s %s\n", b.Name, b.State, b.Started.Local().Format("Jan _2 15:04"))
+			fmt.Printf("%-32s %s\n", b.Name, b.Started.Local().Format("Jan _2 15:04"))
 		}
 		return 0, err
 	case "stop":
@@ -134,10 +136,7 @@ func run(ctx context.Context, args []string) (int, error) {
 }
 
 func serveUI(ctx context.Context, c *core.Core, port int, open bool) error {
-	token, err := web.Token(c.Home)
-	if err != nil {
-		return err
-	}
+	token := rand.Text() // the GUI's password, new each time
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		return err
@@ -145,7 +144,12 @@ func serveUI(ctx context.Context, c *core.Core, port int, open bool) error {
 	url := fmt.Sprintf("http://%s/#token=%s", listener.Addr(), token)
 	fmt.Println("pic: " + url + "   (Ctrl-C stops the GUI, not the boxes)")
 	if open && runtime.GOOS == "darwin" {
-		exec.Command("open", url).Start()
+		// By way of a private file: a URL among the arguments shows in ps.
+		page := filepath.Join(c.Home, "ui.html")
+		if err := os.WriteFile(page, []byte(`<meta http-equiv="refresh" content="0; url=`+url+`">`), 0o600); err != nil {
+			return err
+		}
+		exec.Command("open", page).Start()
 	}
 	context.AfterFunc(ctx, func() { listener.Close() })
 	err = http.Serve(listener, web.Handler(c, token))

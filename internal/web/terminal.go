@@ -12,7 +12,7 @@ import (
 // openTerminal starts Pi in a new terminal window, where a person can use it.
 // macOS opens a .command file in the user's terminal without asking for any
 // permission.
-func openTerminal(profile, dir, session string) error {
+func openTerminal(home, profile, dir, session string) error {
 	if runtime.GOOS != "darwin" {
 		return errors.New("opening a terminal works on macOS only; copy the command instead")
 	}
@@ -20,7 +20,7 @@ func openTerminal(profile, dir, session string) error {
 	if err != nil {
 		return err
 	}
-	line := []string{pic, "run", "-p", profile, "-C", dir}
+	line := []string{"env", "PIC_HOME=" + home, pic, "run", "-p", profile, "-C", dir}
 	if session != "" {
 		line = append(line, "--", "--session", session)
 	}

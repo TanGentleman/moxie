@@ -7,7 +7,7 @@ import (
 )
 
 // testdata was captured from container 1.7.1 on a Mac, then trimmed. Refresh
-// it with: container list --all --format json; container image list --format json
+// it with: container list --format json; container image list --format json
 func recorded(t *testing.T, file string) Apple {
 	abs, _ := filepath.Abs("testdata/" + file)
 	cli := filepath.Join(t.TempDir(), "container")
@@ -20,7 +20,7 @@ func TestBoxes(t *testing.T) {
 	if err != nil || len(boxes) != 1 {
 		t.Fatalf("%v, %+v", err, boxes)
 	}
-	if b := boxes[0]; b.Name != "pi-proxy" || b.State != "running" || b.Started.IsZero() {
+	if b := boxes[0]; b.Name != "pi-proxy" || b.Started.IsZero() {
 		t.Errorf("%+v", b)
 	}
 }

@@ -15,6 +15,7 @@ type Backend interface {
 	// Run starts a box, attaches it to stdio, and returns its exit status
 	// when it ends. The box is deleted then.
 	Run(ctx context.Context, s Spec, stdio Stdio) (int, error)
+	// Boxes lists the running boxes.
 	Boxes(ctx context.Context) ([]Box, error)
 	Stop(ctx context.Context, name string) error
 
@@ -49,7 +50,6 @@ type Stdio struct {
 
 type Box struct {
 	Name    string    `json:"name"`
-	State   string    `json:"state"`
 	Started time.Time `json:"started"`
 }
 

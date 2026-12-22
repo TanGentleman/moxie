@@ -53,7 +53,7 @@ function Transcript({ app, session, onDelete }) {
 
 // A transcript is a tree; Pi's current conversation ends at the last entry.
 function activeBranch(text) {
-  const entries = text.split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.id && e.type !== 'session');
+  const entries = text.split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e?.id && e.type !== 'session');
   const byId = new Map(entries.map((e) => [e.id, e]));
   const branch = [];
   for (let e = entries.at(-1); e && byId.delete(e.id); e = byId.get(e.parentId)) branch.unshift(e);
@@ -62,18 +62,18 @@ function activeBranch(text) {
 
 function Entry({ entry }) {
   if (entry.type === 'compaction' || entry.type === 'branch_summary') {
-    return html`<details class="tool"><summary>Earlier conversation, summarised</summary><pre>${entry.summary}</pre></details>`;
+    return html`<details class="tool"><summary>Earlier conversation, summarised</summary><pre>${String(entry.summary)}</pre></details>`;
   }
   const { role, content, toolName, isError } = entry.message ?? {};
   if (!['user', 'assistant', 'toolResult'].includes(role)) return null;
-  const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content ?? [];
+  const blocks = Array.isArray(content) ? content.filter(Boolean) : [{ type: 'text', text: content }];
   if (role === 'toolResult') {
     return html`<details class="tool ${isError ? 'bad' : ''}"><summary>${toolName} ${isError ? 'failed' : 'returned'}</summary>
       <pre>${blocks.map((b) => b.text ?? `[${b.type}]`).join('\n')}</pre></details>`;
   }
   return blocks.map((b) => {
-    if (b.type === 'text') return b.text.trim() && html`<div class="message ${role}">${b.text}</div>`;
-    if (b.type === 'thinking') return b.thinking && html`<details class="tool"><summary>Thinking</summary><pre>${b.thinking}</pre></details>`;
+    if (b.type === 'text') return html`<div class="message ${role}">${String(b.text ?? '')}</div>`;
+    if (b.type === 'thinking') return b.thinking && html`<details class="tool"><summary>Thinking</summary><pre>${String(b.thinking)}</pre></details>`;
     if (b.type === 'toolCall') {
       const input = b.arguments ?? {};
       return html`<details class="tool"><summary>${b.name} <code>${String(input.command ?? input.path ?? '').slice(0, 90)}</code></summary>

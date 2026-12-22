@@ -105,6 +105,7 @@ td strong { font-weight: 600; overflow-wrap: anywhere; }
 .service { display: grid; grid-template-columns: minmax(0, 1fr) 9rem minmax(0, 1.6fr); gap: 1rem; align-items: center; margin-bottom: .6rem; }
 .keys form { display: flex; gap: .5rem; align-items: center; }
 
+.message:empty { display: none; }
 .message { white-space: pre-wrap; overflow-wrap: anywhere; margin: .8rem 0; }
 .message.user { background: var(--soft); padding: .6rem .9rem; border-radius: .8rem; width: fit-content; max-width: 85%; margin-left: auto; }
 .tool { margin: .4rem 0; font-size: .85rem; color: var(--dim); }
