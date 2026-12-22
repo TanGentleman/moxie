@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Apple's `container` CLI as far as pic uses it, played by Docker, for working
+# on pic without a Mac: put it on PATH as `container` (scripts/e2e.sh does).
+# Unknown commands fail, so a new call in internal/backend/apple.go shows up here.
+set -euo pipefail
+
+case "$1 ${2:-}" in
+  run\ *)
+    args=()
+    for a in "$@"; do [ "$a" = --no-dns ] || args+=("$a"); done
+    exec docker "${args[@]}" ;;
+  build\ * | stop\ *) exec docker "$@" ;;
+  "image delete") exec docker image rm "$3" ;;
+  "list --all")
+    ids=$(docker ps -aq)
+    [ -n "$ids" ] || { echo '[]'; exit; }
+    docker inspect $ids | jq '[.[] | {id: .Name[1:], configuration: {labels: .Config.Labels},
+      status: {state: .State.Status, startedDate: (.State.StartedAt | sub("\\.[0-9]+"; ""))}}]' ;;
+  "image list")
+    ids=$(docker image ls -q --filter 'reference=pic-*' | sort -u)
+    [ -n "$ids" ] || { echo '[]'; exit; }
+    docker image inspect $ids | jq '[.[] | {configuration: {name: ("docker.io/library/" + .RepoTags[0]),
+      creationDate: (.Created | sub("\\.[0-9]+"; ""))}, variants: [{size: .Size, config: {config: {Labels: .Config.Labels}}}]}]' ;;
+  *) echo "fake-container: not played: $*" >&2; exit 64 ;;
+esac

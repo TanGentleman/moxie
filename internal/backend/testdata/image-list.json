@@ -1,0 +1,54 @@
+[
+  {
+    "id": "9924d46918c4dbdc92e5e302ac7d37b70466677be130dfc72cf25a0e2b1f0f3d",
+    "configuration": {
+      "creationDate": "2026-12-13T07:41:42Z",
+      "descriptor": {
+        "annotations": {
+          "com.apple.containerization.image.name": "docker.io/library/pi-full:local",
+          "io.containerd.image.name": "docker.io/library/pi-full:local",
+          "org.opencontainers.image.created": "2026-12-13T07:41:46Z",
+          "org.opencontainers.image.ref.name": "local"
+        },
+        "digest": "sha256:9924d46918c4dbdc92e5e302ac7d37b70466677be130dfc72cf25a0e2b1f0f3d",
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "size": 375
+      },
+      "name": "docker.io/library/pi-full:local"
+    },
+    "variants": [
+      {
+        "platform": {
+          "architecture": "arm64",
+          "os": "linux"
+        },
+        "size": 196095866,
+        "digest": "sha256:343f40aaa648f7244810a46f9ad2742ec21994c718c0f2668fa0102968f0ddfa",
+        "config": {
+          "config": {
+            "Cmd": [
+              "pi"
+            ],
+            "Entrypoint": [
+              "docker-entrypoint.sh"
+            ],
+            "Env": [
+              "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+              "NODE_VERSION=24.24.0",
+              "YARN_VERSION=1.22.22",
+              "PI_SKIP_VERSION_CHECK=1",
+              "GH_NO_UPDATE_NOTIFIER=1",
+              "GIT_TERMINAL_PROMPT=0",
+              "PI_CONTAINER_CAPABILITIES=enforcer,netlock,pi,gh",
+              "PI_CONTAINER_PI_VERSION=1.10.0"
+            ],
+            "Labels": {
+              "pi-container.pi-version": "1.10.0"
+            },
+            "WorkingDir": "/workspace"
+          }
+        }
+      }
+    ]
+  }
+]

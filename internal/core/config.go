@@ -1,0 +1,190 @@
+package core
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/TanGentleman/pi-container/internal/egress"
+)
+
+// Config is config.json. It is read again on every use, so an edit by hand
+// or in the GUI applies at once, to running boxes too.
+type Config struct {
+	Profiles map[string]Profile `json:"profiles"`
+	Services map[string]Service `json:"services"`
+}
+
+// Profile is a kind of box: what it is made of and what it may reach.
+type Profile struct {
+	About    string            `json:"about,omitempty"`
+	Image    string            `json:"image"`
+	Model    string            `json:"model,omitempty"` // SERVICE/MODEL; empty lets Pi pick
+	Services []string          `json:"services"`
+	Allow    []string          `json:"allow"`         // hosts tunnelled untouched
+	Env      map[string]string `json:"env,omitempty"` // $NAME takes a secret into the box
+	CPUs     int               `json:"cpus"`
+	Memory   string            `json:"memory"`
+}
+
+// Service is an API a box may call without holding its key.
+type Service struct {
+	Upstream string `json:"upstream"`
+	// Auth is the header added on the way out: "Header: value". $NAME is a
+	// secret, and base64(...) is encoded.
+	Auth string `json:"auth,omitempty"`
+	// Pi makes the service a Pi model provider of the same name. It is the
+	// provider's entry in Pi's models.json, without baseUrl and apiKey.
+	Pi json.RawMessage `json:"pi,omitempty"`
+	// Git sends git's traffic for the upstream through the service.
+	Git bool `json:"git,omitempty"`
+}
+
+func (c *Core) Config() (Config, error) {
+	data, err := os.ReadFile(c.path("config.json"))
+	if err != nil {
+		return Config{}, err
+	}
+	cfg, err := ParseConfig(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("%s: %w", c.path("config.json"), err)
+	}
+	return cfg, nil
+}
+
+// SetConfig replaces config.json with data if it is valid.
+func (c *Core) SetConfig(data []byte) error {
+	if _, err := ParseConfig(data); err != nil {
+		return err
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, data, "", "  "); err != nil {
+		return err
+	}
+	return writeFile(c.path("config.json"), append(pretty.Bytes(), '\n'))
+}
+
+var (
+	validName   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	validHost   = regexp.MustCompile(`^(\*|(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+)$`)
+	validMemory = regexp.MustCompile(`^[1-9][0-9]*[MG]$`)
+	validEnv    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
+
+func ParseConfig(data []byte) (Config, error) {
+	var cfg Config
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields() // a typo must not silently change what a box may do
+	if err := dec.Decode(&cfg); err != nil {
+		return cfg, err
+	}
+	for name, s := range cfg.Services {
+		u, err := url.Parse(s.Upstream)
+		header, _, hasValue := strings.Cut(s.Auth, ": ")
+		switch {
+		case !validName.MatchString(name):
+			return cfg, fmt.Errorf("service %q: use lowercase letters, digits and dashes", name)
+		case err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http":
+			return cfg, fmt.Errorf("service %q: upstream must be an http(s) URL", name)
+		case s.Auth != "" && (!hasValue || strings.ContainsAny(header, " \t")):
+			return cfg, fmt.Errorf(`service %q: auth must look like "Header: value"`, name)
+		}
+	}
+	if _, ok := cfg.Profiles["default"]; !ok {
+		return cfg, fmt.Errorf(`there must be a profile named "default"`)
+	}
+	for name, p := range cfg.Profiles {
+		if err := cfg.checkProfile(name, p); err != nil {
+			return cfg, fmt.Errorf("profile %q: %w", name, err)
+		}
+	}
+	return cfg, nil
+}
+
+func (cfg Config) checkProfile(name string, p Profile) error {
+	for _, n := range []string{name, p.Image} {
+		if !validName.MatchString(n) {
+			return fmt.Errorf("%q: use lowercase letters, digits and dashes", n)
+		}
+	}
+	for _, s := range p.Services {
+		if _, ok := cfg.Services[s]; !ok {
+			return fmt.Errorf("there is no service %q", s)
+		}
+	}
+	for _, h := range p.Allow {
+		if !validHost.MatchString(h) {
+			return fmt.Errorf("%q is not a host: use a.com, *.a.com or *", h)
+		}
+	}
+	for n := range p.Env {
+		if !validEnv.MatchString(n) {
+			return fmt.Errorf("%q is not an environment variable name", n)
+		}
+	}
+	if provider, _, _ := strings.Cut(p.Model, "/"); p.Model != "" &&
+		(!slices.Contains(p.Services, provider) || cfg.Services[provider].Pi == nil) {
+		return fmt.Errorf("model %q needs %q among the services, with a pi entry", p.Model, provider)
+	}
+	if p.CPUs < 1 || !validMemory.MatchString(p.Memory) {
+		return fmt.Errorf(`cpus must be at least 1, and memory like "4G"`)
+	}
+	return nil
+}
+
+// policy is what the proxy enforces for a profile right now.
+func (c *Core) policy(profile string) (egress.Policy, error) {
+	cfg, err := c.Config()
+	if err != nil {
+		return egress.Policy{}, err
+	}
+	p, ok := cfg.Profiles[profile]
+	if !ok {
+		return egress.Policy{}, fmt.Errorf("profile %q is gone", profile)
+	}
+	secrets, err := c.secrets()
+	if err != nil {
+		return egress.Policy{}, err
+	}
+	policy := egress.Policy{Profile: profile, Allow: p.Allow, Services: map[string]egress.Upstream{}}
+	for _, name := range p.Services {
+		s := cfg.Services[name]
+		up := egress.Upstream{}
+		up.URL, _ = url.Parse(s.Upstream) // ParseConfig checked it
+		if auth, missing := expand(s.Auth, secrets); len(missing) == 0 {
+			up.Header, up.Value, _ = strings.Cut(auth, ": ")
+			up.Value = encodeBase64(up.Value)
+		}
+		policy.Services[name] = up
+	}
+	return policy, nil
+}
+
+var (
+	secretRef  = regexp.MustCompile(`\$[A-Za-z_][A-Za-z0-9_]*`)
+	base64Call = regexp.MustCompile(`base64\((.*)\)`)
+)
+
+// expand replaces each $NAME with its secret and names those not set.
+func expand(s string, secrets map[string]string) (out string, missing []string) {
+	out = secretRef.ReplaceAllStringFunc(s, func(ref string) string {
+		value := secrets[ref[1:]]
+		if value == "" {
+			missing = append(missing, ref[1:])
+		}
+		return value
+	})
+	return out, missing
+}
+
+func encodeBase64(s string) string {
+	return base64Call.ReplaceAllStringFunc(s, func(call string) string {
+		return base64.StdEncoding.EncodeToString([]byte(call[len("base64(") : len(call)-1]))
+	})
+}

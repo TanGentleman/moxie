@@ -1,0 +1,62 @@
+{
+  "profiles": {
+    "default": {
+      "about": "Cloud models and GitHub. Everything else is refused.",
+      "image": "pi",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+      "services": ["openrouter", "anthropic", "openai", "google", "github"],
+      "allow": ["github.com", "*.github.com", "*.githubusercontent.com"],
+      "cpus": 4,
+      "memory": "4G"
+    },
+    "open": {
+      "about": "Any public https site, for installs and research. Keys still stay on the Mac.",
+      "image": "pi",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+      "services": ["openrouter", "anthropic", "openai", "google", "github"],
+      "allow": ["*"],
+      "cpus": 4,
+      "memory": "4G"
+    },
+    "offline": {
+      "about": "Only a model server on this Mac. Nothing leaves the machine.",
+      "image": "pi",
+      "model": "local/local",
+      "services": ["local"],
+      "allow": [],
+      "cpus": 4,
+      "memory": "4G"
+    }
+  },
+  "services": {
+    "openrouter": {
+      "upstream": "https://openrouter.ai/api/v1",
+      "auth": "Authorization: Bearer $OPENROUTER_API_KEY",
+      "pi": {"modelOverrides": {"google/gemini-4-neon": {"maxTokens": 65536}}}
+    },
+    "anthropic": {
+      "upstream": "https://api.anthropic.com",
+      "auth": "x-api-key: $ANTHROPIC_API_KEY",
+      "pi": {}
+    },
+    "openai": {
+      "upstream": "https://api.openai.com/v1",
+      "auth": "Authorization: Bearer $OPENAI_API_KEY",
+      "pi": {}
+    },
+    "google": {
+      "upstream": "https://generativelanguage.googleapis.com/v1beta",
+      "auth": "x-goog-api-key: $GEMINI_API_KEY",
+      "pi": {}
+    },
+    "local": {
+      "upstream": "http://127.0.0.1:8090/v1",
+      "pi": {"api": "openai-completions", "models": [{"id": "local", "contextWindow": 65536, "maxTokens": 16384}]}
+    },
+    "github": {
+      "upstream": "https://github.com",
+      "auth": "Authorization: Basic base64(x-access-token:$GITHUB_TOKEN)",
+      "git": true
+    }
+  }
+}

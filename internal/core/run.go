@@ -1,0 +1,329 @@
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/TanGentleman/pi-container/internal/backend"
+	"github.com/TanGentleman/pi-container/internal/egress"
+)
+
+//go:embed files/boot.sh
+var bootScript []byte
+
+//go:embed files/check.sh
+var checkScript []byte
+
+const (
+	boxProxy   = "http://127.0.0.1:3128" // boot.sh listens here
+	runHistory = 30 * 24 * time.Hour
+)
+
+// Run is the record of one box, kept in runs/ID/run.json.
+type Run struct {
+	ID      string    `json:"id"` // the box's name
+	Profile string    `json:"profile"`
+	Image   string    `json:"image"`
+	Dir     string    `json:"dir"`
+	Command []string  `json:"command"`
+	Started time.Time `json:"started"`
+	Ended   time.Time `json:"ended,omitzero"`
+	Exit    int       `json:"exit"`
+}
+
+type RunOptions struct {
+	Profile string
+	Dir     string
+	Command []string
+	Stdio   backend.Stdio
+}
+
+// Run is the one way a box comes to life. It returns the command's exit status.
+func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
+	cfg, err := c.Config()
+	if err != nil {
+		return 0, err
+	}
+	profile, ok := cfg.Profiles[o.Profile]
+	if !ok {
+		return 0, fmt.Errorf("no profile %q; there are: %s", o.Profile, strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ", "))
+	}
+	secrets, err := c.secrets()
+	if err != nil {
+		return 0, err
+	}
+	dir, err := c.workspace(o.Dir)
+	if err != nil {
+		return 0, err
+	}
+	env, err := boxEnv(cfg, profile, secrets)
+	if err != nil {
+		return 0, err
+	}
+	models, settings, err := c.piFiles(cfg, profile, secrets)
+	if err != nil {
+		return 0, err
+	}
+	if err := c.ensureImage(ctx, profile.Image, o.Stdio.Err); err != nil {
+		return 0, err
+	}
+
+	// What the box is given: box/ is mounted, the rest stays on the host.
+	c.pruneRuns()
+	id := "pic-" + slug(dir) + "-" + randomHex(3)
+	sessions := c.path("sessions", folderID(dir))
+	if err := errors.Join(os.MkdirAll(c.path("runs", id, "box"), 0o700), os.MkdirAll(sessions, 0o700)); err != nil {
+		return 0, err
+	}
+	defer os.Remove(sessions) // only if it is still empty
+	envFile := c.path("runs", id, "env")
+	defer os.Remove(envFile)
+	for path, data := range map[string][]byte{
+		envFile:                                 env,
+		c.path("runs", id, "box/boot.sh"):       bootScript,
+		c.path("runs", id, "box/check.sh"):      checkScript,
+		c.path("runs", id, "box/models.json"):   models,
+		c.path("runs", id, "box/settings.json"): settings,
+	} {
+		if err := writeFile(path, data); err != nil {
+			return 0, err
+		}
+	}
+
+	// The box's way out. It must listen before the box starts.
+	socket := c.path("runs", id, "proxy.sock")
+	stopProxy, err := c.serveProxy(id, o.Profile, socket)
+	if err != nil {
+		return 0, err
+	}
+	defer stopProxy()
+
+	run := Run{ID: id, Profile: o.Profile, Image: profile.Image, Dir: dir, Command: o.Command, Started: time.Now().UTC()}
+	if err := c.saveRun(run); err != nil {
+		return 0, err
+	}
+	exit, err := c.Backend.Run(ctx, backend.Spec{
+		Name: id, Image: imageTag(profile.Image), CPUs: profile.CPUs, Memory: profile.Memory,
+		Dir: dir, EnvFile: envFile,
+		Mounts: []backend.Mount{
+			{Host: dir, Box: dir},
+			{Host: sessions, Box: "/pic/sessions"},
+			{Host: c.path("runs", id, "box"), Box: "/pic/run", ReadOnly: true},
+			{Host: c.path("agent"), Box: "/pic/agent", ReadOnly: true},
+			{Host: socket, Box: "/pic/proxy.sock"},
+		},
+		Command: append([]string{"bash", "/pic/run/boot.sh"}, o.Command...),
+	}, o.Stdio)
+	run.Ended, run.Exit = time.Now().UTC(), exit
+	return exit, errors.Join(err, c.saveRun(run))
+}
+
+// Check runs check.sh in a box of the profile.
+func (c *Core) Check(ctx context.Context, profile string, stdio backend.Stdio) (int, error) {
+	tmp, err := os.MkdirTemp("", "pic-")
+	if err != nil {
+		return 0, err
+	}
+	defer os.RemoveAll(tmp)
+	dir := filepath.Join(tmp, "check") // names the box
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return 0, err
+	}
+	return c.Run(ctx, RunOptions{Profile: profile, Dir: dir, Command: []string{"bash", "/pic/run/check.sh"}, Stdio: stdio})
+}
+
+// serveProxy answers a box's socket and writes its egress log.
+func (c *Core) serveProxy(id, profile, socket string) (stop func(), err error) {
+	log, err := os.OpenFile(c.path("runs", id, "egress.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		return nil, errors.Join(err, log.Close())
+	}
+	var mu sync.Mutex
+	server := &http.Server{ReadHeaderTimeout: 30 * time.Second, Handler: &egress.Proxy{
+		Policy: func() (egress.Policy, error) { return c.policy(profile) },
+		Log: func(e egress.Event) {
+			mu.Lock()
+			defer mu.Unlock()
+			json.NewEncoder(log).Encode(e)
+		},
+	}}
+	go server.Serve(listener)
+	return func() { server.Close(); log.Close() }, nil
+}
+
+// boxEnv is the box's environment file.
+func boxEnv(cfg Config, p Profile, secrets map[string]string) ([]byte, error) {
+	env := map[string]string{
+		"HTTP_PROXY": boxProxy, "HTTPS_PROXY": boxProxy, "NO_PROXY": "localhost,127.0.0.1,::1",
+		"http_proxy": boxProxy, "https_proxy": boxProxy, "no_proxy": "localhost,127.0.0.1,::1",
+		"NODE_USE_ENV_PROXY":          "1",
+		"PI_CODING_AGENT_SESSION_DIR": "/pic/sessions",
+	}
+	for _, name := range []string{"TERM", "COLORTERM", "TZ"} {
+		if v := os.Getenv(name); v != "" {
+			env[name] = v
+		}
+	}
+
+	git := [][2]string{{"safe.directory", "*"}}
+	for _, key := range []string{"user.name", "user.email"} {
+		if out, err := exec.Command("git", "config", "--global", key).Output(); err == nil {
+			git = append(git, [2]string{key, strings.TrimSpace(string(out))})
+		}
+	}
+	for _, name := range p.Services {
+		if s := cfg.Services[name]; s.Git {
+			route := "url." + boxProxy + "/" + name + "/.insteadOf"
+			host := strings.TrimPrefix(s.Upstream, "https://")
+			git = append(git, [2]string{route, s.Upstream + "/"},
+				[2]string{route, "git@" + host + ":"}, [2]string{route, "ssh://git@" + host + "/"})
+		}
+	}
+	env["GIT_CONFIG_COUNT"] = fmt.Sprint(len(git))
+	for i, kv := range git {
+		env[fmt.Sprintf("GIT_CONFIG_KEY_%d", i)], env[fmt.Sprintf("GIT_CONFIG_VALUE_%d", i)] = kv[0], kv[1]
+	}
+
+	for name, value := range p.Env {
+		value, missing := expand(value, secrets)
+		if len(missing) > 0 {
+			return nil, fmt.Errorf("the profile's env needs %s; set it with: pic secret %s", missing[0], missing[0])
+		}
+		env[name] = value
+	}
+	var out strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		if strings.ContainsAny(env[name], "\r\n") {
+			return nil, fmt.Errorf("%s has a line break", name)
+		}
+		fmt.Fprintf(&out, "%s=%s\n", name, env[name])
+	}
+	return []byte(out.String()), nil
+}
+
+// piFiles writes Pi's models.json, which sends each provider that has its key
+// through the proxy, and settings.json, which starts Pi on the profile's model.
+func (c *Core) piFiles(cfg Config, p Profile, secrets map[string]string) (models, settings []byte, err error) {
+	provider, model, _ := strings.Cut(p.Model, "/")
+	providers := map[string]map[string]any{}
+	for _, name := range p.Services {
+		s := cfg.Services[name]
+		if s.Pi == nil {
+			continue
+		}
+		if _, missing := expand(s.Auth, secrets); len(missing) > 0 {
+			if name == provider {
+				return nil, nil, fmt.Errorf("model %s needs a key; set it with: pic secret %s", p.Model, missing[0])
+			}
+			continue
+		}
+		entry := map[string]any{}
+		if err := json.Unmarshal(s.Pi, &entry); err != nil {
+			return nil, nil, fmt.Errorf("service %q: pi: %w", name, err)
+		}
+		entry["baseUrl"], entry["apiKey"] = boxProxy+"/"+name, "held-by-pic"
+		providers[name] = entry
+	}
+
+	set := map[string]any{}
+	data, err := os.ReadFile(c.path("agent", "settings.json"))
+	if err == nil {
+		err = json.Unmarshal(data, &set)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, fmt.Errorf("%s: %w", c.path("agent", "settings.json"), err)
+	}
+	if _, ok := set["defaultProjectTrust"]; !ok {
+		set["defaultProjectTrust"] = "always" // the box is the boundary, not a prompt
+	}
+	if p.Model != "" {
+		set["defaultProvider"], set["defaultModel"] = provider, model
+	}
+	models, err = json.MarshalIndent(map[string]any{"providers": providers}, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	settings, err = json.MarshalIndent(set, "", "  ")
+	return models, settings, err
+}
+
+func (c *Core) saveRun(r Run) error {
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(c.path("runs", r.ID, "run.json"), data)
+}
+
+// Runs lists boxes past and present, newest first.
+func (c *Core) Runs() ([]Run, error) {
+	dirs, err := os.ReadDir(c.path("runs"))
+	runs := []Run{}
+	for _, d := range dirs {
+		var r Run
+		if data, err := os.ReadFile(c.path("runs", d.Name(), "run.json")); err == nil && json.Unmarshal(data, &r) == nil {
+			runs = append(runs, r)
+		}
+	}
+	slices.SortFunc(runs, func(a, b Run) int { return b.Started.Compare(a.Started) })
+	return runs, err
+}
+
+// Egress returns a run's egress log, oldest first.
+func (c *Core) Egress(id string) ([]egress.Event, error) {
+	if !validRun(id) {
+		return nil, fs.ErrNotExist
+	}
+	f, err := os.Open(c.path("runs", id, "egress.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	events := []egress.Event{}
+	for dec := json.NewDecoder(f); ; {
+		var e egress.Event
+		if dec.Decode(&e) != nil {
+			return events, nil
+		}
+		events = append(events, e)
+	}
+}
+
+func (c *Core) pruneRuns() {
+	runs, _ := c.Runs()
+	for _, r := range runs {
+		if !r.Ended.IsZero() && time.Since(r.Ended) > runHistory && validRun(r.ID) {
+			os.RemoveAll(c.path("runs", r.ID))
+		}
+	}
+}
+
+func validRun(id string) bool {
+	return strings.HasPrefix(id, "pic-") && !strings.ContainsAny(id, "/\\")
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}

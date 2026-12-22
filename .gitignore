@@ -1,11 +1,3 @@
-# build artifacts
-zigpeek/.zig-cache/
-zigpeek/zig-out/
-zigpeek/dist/
-enforcer/.zig-cache/
-enforcer/zig-out/
-fleet/bin/
-
-# python
-__pycache__/
+/pic
+/dist/
 .DS_Store

@@ -1,0 +1,55 @@
+// Shared by every page: the API, small helpers, small components.
+import { html, useState } from './preact.js';
+export * from './preact.js';
+
+const saved = new URLSearchParams(location.hash.slice(1)).get('token');
+if (saved) {
+  localStorage.token = saved;
+  history.replaceState(null, '', '#boxes');
+}
+
+export async function request(method, path, body) {
+  const res = await fetch('/api/' + path, { method, body, headers: { 'X-Pic-Token': localStorage.token ?? '' } });
+  if (!res.ok) throw new Error((await res.text()).trim());
+  return res;
+}
+export const getJSON = async (path) => (await request('GET', path)).json();
+
+export const home = (path) => path.replace(/^\/(Users|home)\/[^/]+/, '~');
+const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
+
+export function ago(time) {
+  const s = Math.max(0, (Date.now() - new Date(time)) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + ' min ago';
+  if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+  return new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+// The secrets a service's auth line names, and whether each is set.
+export const secretsOf = (service, state) =>
+  [...(service.auth ?? '').matchAll(/\$([A-Za-z_]\w*)/g)]
+    .map(([, name]) => ({ name, set: !state.missingSecrets.includes(name) }));
+
+// Starts Pi: shows the exact command, and can open a terminal with it.
+export function Launch({ app, profile, dir, session, label = 'Open in Terminal' }) {
+  const [copied, setCopied] = useState(false);
+  const cmd = ['pic run', profile !== 'default' && `-p ${profile}`, `-C ${quote(dir)}`, session && `-- --session ${session}`]
+    .filter(Boolean).join(' ');
+  const copy = async () => {
+    await navigator.clipboard.writeText(cmd);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1200);
+  };
+  return html`<div class="launch">
+    <code>${cmd}</code>
+    <button onClick=${copy}>${copied ? 'Copied' : 'Copy'}</button>
+    <button class="primary" disabled=${!dir}
+      onClick=${() => app.act(() => request('POST', 'boxes', JSON.stringify({ profile, dir, session })))}>${label}</button>
+  </div>`;
+}
+
+export const Select = ({ options, value, onChange }) => html`<select onChange=${(e) => onChange(e.target.value)}>
+  ${options.map((o) => html`<option value=${o} selected=${o === value}>${o}</option>`)}</select>`;
+
+export const Empty = ({ children }) => html`<p class="empty">${children}</p>`;

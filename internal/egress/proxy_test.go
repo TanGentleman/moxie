@@ -1,0 +1,131 @@
+package egress
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+// start serves a proxy whose service "api" goes to upstream, and returns its
+// URL, its policy (editable while it runs) and its log.
+func start(t *testing.T, upstream http.HandlerFunc) (*url.URL, *Policy, *[]Event) {
+	up := httptest.NewServer(upstream)
+	t.Cleanup(up.Close)
+	target, _ := url.Parse(up.URL + "/v1")
+	policy := &Policy{Profile: "test", Services: map[string]Upstream{"api": {target, "X-Api-Key", "real"}}}
+	log := &[]Event{}
+	srv := httptest.NewServer(&Proxy{
+		Policy: func() (Policy, error) { return *policy, nil },
+		Log:    func(e Event) { *log = append(*log, e) },
+		Dial:   func(context.Context, string, string) (net.Conn, error) { return net.Dial("tcp", target.Host) },
+	})
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	return u, policy, log
+}
+
+func TestServiceSwapsCredentials(t *testing.T) {
+	u, _, log := start(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Api-Key"); got != "real" {
+			t.Errorf("upstream got key %q", got)
+		}
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("the box's own credentials went out: %q", got)
+		}
+		io.WriteString(w, r.URL.RequestURI())
+	})
+	req, _ := http.NewRequest("POST", u.String()+"/api/chat?stream=1", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer held-by-pic")
+	req.Header.Set("X-Api-Key", "held-by-pic")
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, _ := io.ReadAll(resp.Body); string(body) != "/v1/chat?stream=1" {
+		t.Errorf("upstream saw %s", body)
+	}
+	if e := (*log)[0]; e.Verdict != "allow" || e.Service != "api" || e.Request != "POST /chat" {
+		t.Errorf("logged %+v", e)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	u, _, log := start(t, func(http.ResponseWriter, *http.Request) { t.Error("a refused request went out") })
+	for _, request := range []string{
+		"GET /other/x HTTP/1.1\r\nHost: x\r\n\r\n",                      // unknown service
+		"GET /api/../admin HTTP/1.1\r\nHost: x\r\n\r\n",                 // leaves the service
+		"GET /api/%2e%2e/admin HTTP/1.1\r\nHost: x\r\n\r\n",             // the same, encoded
+		"GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n", // plain http
+		"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n",
+		"CONNECT example.com:22 HTTP/1.1\r\nHost: example.com:22\r\n\r\n",
+	} {
+		*log = nil
+		if status := raw(t, u, request); !strings.Contains(status, " 4") {
+			t.Errorf("%q answered %q", request, status)
+		}
+		if len(*log) != 1 || (*log)[0].Verdict != "deny" {
+			t.Errorf("%q logged %+v", request, *log)
+		}
+	}
+}
+
+func TestTunnelFollowsPolicy(t *testing.T) {
+	u, policy, _ := start(t, nil)
+	connect := "CONNECT Pypi.org:443 HTTP/1.1\r\nHost: Pypi.org:443\r\n\r\n"
+	if status := raw(t, u, connect); !strings.Contains(status, "403") {
+		t.Errorf("before allowing: %q", status)
+	}
+	policy.Allow = []string{"pypi.org"}
+	if status := raw(t, u, connect); !strings.Contains(status, "200") {
+		t.Errorf("after allowing: %q", status)
+	}
+}
+
+func TestAllowed(t *testing.T) {
+	for _, c := range []struct {
+		pattern, host string
+		want          bool
+	}{
+		{"a.com", "a.com", true}, {"a.com", "b.a.com", false}, {"a.com", "xa.com", false},
+		{"*.a.com", "b.a.com", true}, {"*.a.com", "a.com", false}, {"*.a.com", "xa.com", false},
+		{"*", "anything.org", true},
+	} {
+		if Allowed([]string{c.pattern}, c.host) != c.want {
+			t.Errorf("%s with %s: want %v", c.pattern, c.host, c.want)
+		}
+	}
+}
+
+func TestPublic(t *testing.T) {
+	for ip, want := range map[string]bool{
+		"1.1.1.1": true, "2606:4700::1111": true,
+		"127.0.0.1": false, "192.168.1.1": false, "10.0.0.1": false, "169.254.1.1": false, "100.100.100.100": false,
+		"0.0.0.0": false, "::1": false, "fd00::1": false, "fe80::1": false, "::ffff:127.0.0.1": false,
+	} {
+		if public(netip.MustParseAddr(ip)) != want {
+			t.Errorf("%s: want %v", ip, want)
+		}
+	}
+	if _, err := DialPublic(t.Context(), "tcp", "localhost:443"); err == nil || !strings.Contains(err.Error(), "not a public address") {
+		t.Errorf("a name for this machine: %v", err)
+	}
+}
+
+func raw(t *testing.T, u *url.URL, request string) (statusLine string) {
+	conn, err := net.Dial("tcp", u.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	io.WriteString(conn, request)
+	buf := make([]byte, 200)
+	n, _ := conn.Read(buf)
+	line, _, _ := strings.Cut(string(buf[:n]), "\r\n")
+	return line
+}

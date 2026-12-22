@@ -1,0 +1,186 @@
+// Package egress is a box's only way out. A box has no network card; it has
+// one Unix socket, and a Proxy answers it from the host. There are two doors:
+//
+//	/NAME/...         a service: forwarded to its upstream, credential added here
+//	CONNECT HOST:443  a tunnel: passed through untouched when HOST is allowed
+//
+// Everything else is refused, and every request is reported to Log.
+package egress
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"net/url"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Policy says what a box may reach.
+type Policy struct {
+	Profile  string              // names the policy in refusals
+	Allow    []string            // tunnel hosts: "a.com", "*.a.com" or "*"
+	Services map[string]Upstream // by route name
+}
+
+// Upstream is where a service's requests go and the header that proves who
+// is asking. The box never sees the header.
+type Upstream struct {
+	URL           *url.URL
+	Header, Value string
+}
+
+// Event is one line of a box's egress log.
+type Event struct {
+	Time    time.Time `json:"time"`
+	Verdict string    `json:"verdict"` // allow, deny or error
+	Host    string    `json:"host"`
+	Service string    `json:"service,omitempty"`
+	Request string    `json:"request"` // "CONNECT", or method and path
+	Status  int       `json:"status,omitempty"`
+	Detail  string    `json:"detail,omitempty"`
+}
+
+type Proxy struct {
+	// Policy is asked on every request, so an edit applies to running boxes.
+	Policy func() (Policy, error)
+	Log    func(Event)
+	// Dial opens tunnels. Nil means DialPublic.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ev := Event{Time: time.Now().UTC(), Host: r.Host, Request: r.Method + " " + r.URL.Path}
+	refuse := func(status int, verdict, why string) {
+		ev.Verdict, ev.Status, ev.Detail = verdict, status, why
+		p.Log(ev)
+		http.Error(w, "pic: "+why, status)
+	}
+	policy, err := p.Policy()
+	if err != nil {
+		refuse(http.StatusForbidden, "error", err.Error())
+		return
+	}
+
+	if r.Method == http.MethodConnect {
+		ev.Request = "CONNECT"
+		host, port, err := net.SplitHostPort(r.Host)
+		ev.Host = strings.ToLower(strings.TrimSuffix(host, "."))
+		switch {
+		case err != nil || port != "443":
+			refuse(http.StatusForbidden, "deny", "only port 443 is tunnelled, not "+r.Host)
+		case !Allowed(policy.Allow, ev.Host):
+			refuse(http.StatusForbidden, "deny", fmt.Sprintf(
+				"%s is not allowed by profile %q; ask the user to allow it in `pic ui`, then retry", ev.Host, policy.Profile))
+		default:
+			p.tunnel(w, r, ev, refuse)
+		}
+		return
+	}
+	if r.URL.IsAbs() {
+		refuse(http.StatusForbidden, "deny", "plain http is not proxied; use https")
+		return
+	}
+
+	name, path, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	up, ok := policy.Services[name]
+	if !ok {
+		refuse(http.StatusNotFound, "deny", fmt.Sprintf("profile %q has no service %q", policy.Profile, name))
+		return
+	}
+	ev.Host, ev.Service, ev.Request = up.URL.Host, name, r.Method+" /"+path
+	if strings.Contains("/"+path+"/", "/../") {
+		refuse(http.StatusBadRequest, "deny", "path leaves the service")
+		return
+	}
+	(&httputil.ReverseProxy{
+		FlushInterval: -1, // model replies stream
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Path, pr.Out.URL.RawPath = "/"+path, ""
+			pr.SetURL(up.URL) // also sets Host
+			for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Cookie"} {
+				pr.Out.Header.Del(h)
+			}
+			if up.Header != "" {
+				pr.Out.Header.Set(up.Header, up.Value)
+			}
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			ev.Verdict, ev.Status = "allow", resp.StatusCode
+			p.Log(ev)
+			return nil
+		},
+		ErrorHandler: func(_ http.ResponseWriter, _ *http.Request, err error) {
+			refuse(http.StatusBadGateway, "error", err.Error())
+		},
+	}).ServeHTTP(w, r)
+}
+
+func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, ev Event, refuse func(int, string, string)) {
+	dial := p.Dial
+	if dial == nil {
+		dial = DialPublic
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	remote, err := dial(ctx, "tcp", net.JoinHostPort(ev.Host, "443"))
+	if err != nil {
+		refuse(http.StatusBadGateway, "error", err.Error())
+		return
+	}
+	defer remote.Close()
+	client, buf, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		refuse(http.StatusInternalServerError, "error", err.Error())
+		return
+	}
+	defer client.Close()
+	ev.Verdict, ev.Status = "allow", http.StatusOK
+	p.Log(ev)
+	io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n")
+	done := make(chan struct{}, 2)
+	pipe := func(dst io.Writer, src io.Reader) { io.Copy(dst, src); done <- struct{}{} }
+	go pipe(remote, buf)
+	go pipe(client, remote)
+	<-done
+}
+
+// Allowed reports whether host matches a pattern: a name, "*.DOMAIN" for any
+// name below it, or "*".
+func Allowed(patterns []string, host string) bool {
+	for _, p := range patterns {
+		if p == "*" || p == host || strings.HasPrefix(p, "*.") && strings.HasSuffix(host, p[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10") // Tailscale lives here
+
+func public(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !sharedAddressSpace.Contains(ip)
+}
+
+// DialPublic connects to public addresses only. It checks the address after
+// DNS, so an allowed name cannot point at this Mac, the LAN or the tailnet.
+func DialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return err
+		}
+		if !public(ap.Addr()) {
+			return errors.New(ap.Addr().String() + " is not a public address; use a service for local ones")
+		}
+		return nil
+	}}
+	return d.DialContext(ctx, network, addr)
+}

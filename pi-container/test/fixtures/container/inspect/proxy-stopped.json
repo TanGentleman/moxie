@@ -1,1 +1,0 @@
-[{"configuration":{"name":"pi-proxy","image":"pi-proxy:local","labels":{}},"id":"pi-proxy","status":{"state":"stopped"}}]

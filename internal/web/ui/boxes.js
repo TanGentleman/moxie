@@ -1,0 +1,88 @@
+// Boxes: start one, see what runs and ran, and what each one tried to reach.
+import { html, useState, useEffect, getJSON, request, home, ago, Launch, Select, Empty } from './lib.js';
+
+export function Boxes({ app, arg }) {
+  const { runs, boxes, config } = app.state;
+  const live = new Set((boxes ?? []).map((b) => b.name));
+  const run = runs.find((r) => r.id === arg) ?? runs[0];
+  return html`
+    <${NewBox} app=${app} profiles=${Object.keys(config.profiles)} dirs=${[...new Set(runs.map((r) => r.dir))]} />
+    ${!run ? html`<${Empty}>No boxes yet. Pick a folder above, or type <code>pic</code> in one.<//>` : html`
+    <div class="split">
+      <ul class="list">${runs.map((r) => html`
+        <li><a href="#boxes/${r.id}" class=${r.id === run.id ? 'on' : ''}>
+          <${Dot} run=${r} live=${live} /><strong>${r.dir.split('/').at(-1)}</strong><span class="tag">${r.profile}</span>
+          <small>${live.has(r.id) ? 'running, started ' : ''}${ago(r.started)}</small>
+        </a></li>`)}</ul>
+      <${Detail} key=${run.id} app=${app} run=${run} live=${live.has(run.id)} />
+    </div>`}`;
+}
+
+const Dot = ({ run, live }) =>
+  html`<i class="dot ${live.has(run.id) ? 'live' : run.ended && [0, 143].includes(run.exit) ? 'done' : 'failed'}"></i>`;
+
+function NewBox({ app, profiles, dirs }) {
+  const [dir, setDir] = useState(null);
+  const [profile, setProfile] = useState('default');
+  const value = dir ?? dirs[0] ?? '';
+  return html`<section class="card new">
+    <div class="fields">
+      <label class="grow">Folder to share
+        <input list="dirs" value=${value} placeholder="/Users/you/code/project" onInput=${(e) => setDir(e.target.value)} />
+        <datalist id="dirs">${dirs.map((d) => html`<option value=${d} />`)}</datalist></label>
+      <label>Profile
+        <${Select} options=${profiles} value=${profile} onChange=${setProfile} /></label>
+    </div>
+    <small>${app.state.config.profiles[profile]?.about}</small>
+    <${Launch} app=${app} profile=${profile} dir=${value} />
+  </section>`;
+}
+
+function Detail({ app, run, live }) {
+  const [events, setEvents] = useState([]);
+  useEffect(() => {
+    const load = () => getJSON(`runs/${run.id}/egress`).then(setEvents, () => {});
+    load();
+    const timer = live && setInterval(load, 1500);
+    return () => clearInterval(timer);
+  }, [run.id, live]);
+
+  const profile = app.state.config.profiles[run.profile];
+  const allow = (host) => app.edit((c) => c.profiles[run.profile].allow.push(host));
+  return html`<section class="card detail">
+    <header>
+      <div><h2>${home(run.dir)}</h2>
+        <small>${run.id} · <a href="#profiles/${run.profile}">${run.profile}</a> · image ${run.image} · ${run.command.join(' ')}</small></div>
+      ${live ? html`<button class="danger" onClick=${() => app.act(() => request('DELETE', 'boxes/' + run.id))}>Stop</button>`
+        : html`<small>${!run.ended ? 'lost: pic did not see it end' : run.exit === 143 ? 'stopped' : run.exit ? `exit ${run.exit}` : 'finished'}</small>`}
+    </header>
+    <h3>What it reached</h3>
+    ${events.length === 0 && html`<${Empty}>Nothing yet.<//>`}
+    <table>${byHost(events).map((h) => html`
+      <tr class=${h.verdict}>
+        <td class="verdict">${{ allow: 'allowed', deny: 'refused', error: 'failed' }[h.verdict]}</td>
+        <td><strong>${h.host}</strong> ${h.service && html`<span class="tag">through ${h.service}</span>`}
+          <small>${h.verdict === 'error' ? h.detail : h.requests.join(', ')}</small></td>
+        <td class="num">${h.count}×</td>
+        <td class="num"><small>${ago(h.time)}</small></td>
+        <td>${h.verdict === 'deny' && h.request === 'CONNECT' && profile && (profile.allow.includes(h.host)
+          ? html`<small>allowed now</small>`
+          : html`<button onClick=${() => allow(h.host)} title="Also applies to running boxes of this profile">Allow in ${run.profile}</button>`)}</td>
+      </tr>`)}</table>
+  </section>`;
+}
+
+// One row per host, service and verdict; refusals first, then the newest.
+function byHost(events) {
+  const rows = new Map();
+  for (const e of events) {
+    const key = [e.verdict, e.service, e.host].join();
+    const row = rows.get(key) ?? { ...e, count: 0, requests: [] };
+    const request = e.request !== 'CONNECT' ? e.request + (e.status >= 400 ? ` (answered ${e.status})` : '')
+      : e.verdict === 'allow' ? 'https, passed through unread' : 'https';
+    if (!row.requests.includes(request) && row.requests.length < 4) row.requests.push(request);
+    rows.set(key, { ...row, count: row.count + 1, time: e.time, detail: e.detail });
+  }
+  const rank = { deny: 0, error: 1, allow: 2 };
+  return [...rows.values()].sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.time.localeCompare(a.time));
+}

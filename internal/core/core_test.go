@@ -1,0 +1,138 @@
+package core
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func testCore(t *testing.T) *Core {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PIC_HOME", "")
+	c, err := Open(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestDefaultConfigIsValid(t *testing.T) {
+	if _, err := testCore(t).Config(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConfigRefusals(t *testing.T) {
+	good := string(defaultConfig)
+	for name, bad := range map[string]string{
+		"unknown field":       strings.Replace(good, `"allow"`, `"alow"`, 1),
+		"unknown service":     strings.Replace(good, `["local"]`, `["locol"]`, 1),
+		"not a host":          strings.Replace(good, `"github.com"`, `"https://github.com"`, 1),
+		"model not a service": strings.Replace(good, `"local/local"`, `"openai/gpt"`, 1),
+		"no default":          strings.Replace(good, `"default"`, `"main"`, 1),
+		"bad memory":          strings.Replace(good, `"4G"`, `"lots"`, 1),
+	} {
+		if bad == good {
+			t.Errorf("%s: the test changed nothing", name)
+		}
+		if _, err := ParseConfig([]byte(bad)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestPolicyAddsSecrets(t *testing.T) {
+	c := testCore(t)
+	for name, value := range map[string]string{"GITHUB_TOKEN": "tok", "ANTHROPIC_API_KEY": "key"} {
+		if err := c.SetSecret(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := c.policy("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up := p.Services["github"]; up.Value != "Basic eC1hY2Nlc3MtdG9rZW46dG9r" { // x-access-token:tok
+		t.Errorf("github: %+v", up)
+	}
+	if up := p.Services["anthropic"]; up.Header != "x-api-key" || up.Value != "key" {
+		t.Errorf("anthropic: %+v", up)
+	}
+	if up := p.Services["openai"]; up.Header != "" {
+		t.Errorf("openai has no key, yet sends %+v", up)
+	}
+}
+
+func TestSecretsMustBePrivate(t *testing.T) {
+	c := testCore(t)
+	os.WriteFile(c.path("secrets.env"), []byte("A=b\n"), 0o644)
+	if _, err := c.secrets(); err == nil {
+		t.Error("read a secrets file that others can read")
+	}
+}
+
+func TestSetSecretKeepsTheRest(t *testing.T) {
+	c := testCore(t)
+	os.WriteFile(c.path("secrets.env"), []byte("# mine\nA=1\nB=2"), 0o600)
+	c.SetSecret("A", "3")
+	c.SetSecret("B", "")
+	if data, _ := os.ReadFile(c.path("secrets.env")); string(data) != "# mine\nA=3\n" {
+		t.Errorf("got %q", data)
+	}
+}
+
+func TestWorkspaceRefusals(t *testing.T) {
+	c := testCore(t)
+	home := os.Getenv("HOME")
+	for _, d := range []string{"code/app", ".ssh/keys"} {
+		os.MkdirAll(filepath.Join(home, d), 0o755)
+	}
+	os.Symlink(filepath.Join(home, ".ssh"), filepath.Join(home, "code/innocent"))
+	if _, err := c.workspace(filepath.Join(home, "code/app")); err != nil {
+		t.Errorf("a project: %v", err)
+	}
+	for _, d := range []string{"/", home, filepath.Dir(home), c.Home, c.path("runs"),
+		filepath.Join(home, ".ssh"), filepath.Join(home, ".ssh/keys"), filepath.Join(home, "code/innocent"), filepath.Join(home, "missing")} {
+		if _, err := c.workspace(d); err == nil {
+			t.Errorf("shared %s", d)
+		}
+	}
+}
+
+func TestSessions(t *testing.T) {
+	c := testCore(t)
+	dir := c.path("sessions", "app-1234")
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "a.jsonl"), []byte(`{"type":"session","id":"s1","cwd":"/code/app"}
+{"type":"message","id":"1","message":{"role":"user","content":[{"type":"text","text":"Fix it\nplease"}]}}
+{"type":"message","id":"2","message":{"role":"assistant","model":"m","content":[],"usage":{"cost":{"total":0.5}}}}
+not json
+`), 0o600)
+	// What a hostile box could leave behind.
+	os.WriteFile(filepath.Join(os.Getenv("HOME"), "private"), []byte("secret"), 0o600)
+	os.Symlink(filepath.Join(os.Getenv("HOME"), "private"), filepath.Join(dir, "b.jsonl"))
+
+	got, err := c.Sessions()
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%v, %+v", err, got)
+	}
+	if s := got[0]; s.ID != "s1" || s.Dir != "/code/app" || s.Name != "Fix it" || s.Model != "m" || s.Messages != 2 || s.Cost != 0.5 {
+		t.Errorf("%+v", s)
+	}
+	for _, path := range []string{"app-1234/b.jsonl", "../secrets.env", "app-1234/../../config.json"} {
+		if _, err := c.ReadSession(path); err == nil {
+			t.Errorf("read %s", path)
+		}
+	}
+	if err := c.ImportSession(filepath.Join(dir, "a.jsonl")); err != nil {
+		t.Error(err)
+	}
+	if _, err := c.ReadSession(folderID("/code/app") + "/a.jsonl"); err != nil {
+		t.Errorf("the import is not where boxes look: %v", err)
+	}
+	if err := c.DeleteSession("app-1234/a.jsonl"); err != nil {
+		t.Error(err)
+	}
+}

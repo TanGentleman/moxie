@@ -1,9 +1,0 @@
-{
-  "v": 1,
-  "about": "Google's Gemini API (Google AI Studio key)",
-  "hosts": ["generativelanguage.googleapis.com"],
-  "key": "GEMINI_API_KEY",
-  "header": "x-goog-api-key",
-  "prefix": "",
-  "check": {"path": "/v1beta/models"}
-}
