@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -65,6 +66,8 @@ func (c *Core) Sessions() ([]Session, error) {
 	return sessions, nil
 }
 
+var sessionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
 func summarise(root *os.Root, file string) (Session, error) {
 	f, info, err := openSession(root, file)
 	if err != nil {
@@ -104,6 +107,9 @@ func summarise(root *os.Root, file string) (Session, error) {
 	if s.Name == "" {
 		s.Name = first
 	}
+	if !sessionID.MatchString(s.ID) { // the GUI puts it in a command to paste
+		return Session{}, fs.ErrInvalid
+	}
 	// Resuming shares s.Dir, so a box may only claim the folder it was given.
 	s.Offline = path.Dir(file) == sessionFolder(s.Dir, true)
 	if !s.Offline && path.Dir(file) != sessionFolder(s.Dir, false) {
@@ -116,7 +122,7 @@ func summarise(root *os.Root, file string) (Session, error) {
 // are apart, so that no other box can read them or send them on.
 func sessionFolder(dir string, offline bool) string {
 	sum := sha256.Sum256([]byte(dir))
-	name := fmt.Sprintf("%s-%x", slug(dir), sum[:4]) // readable, and unique per path
+	name := fmt.Sprintf("%s-%x", slug(dir), sum[:16]) // readable, and too long to forge
 	if offline {
 		name += "-offline"
 	}

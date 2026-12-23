@@ -37,8 +37,8 @@ func TestConfigRefusals(t *testing.T) {
 		"bad memory":          strings.Replace(good, `"4G"`, `"lots"`, 1),
 		"missing default":     strings.Replace(good, `{`, `{"default": "gone",`, 1),
 		"no context":          strings.Replace(good, `"contextWindow": 65536`, `"contextWindow": 0`, 1),
-		"offline, remote":     strings.Replace(good, `http://127.0.0.1:8090`, `https://example.com`, 1),
-		"offline, by a name":  strings.Replace(good, `http://127.0.0.1:8090`, `http://127.0.0.1.example.com`, 1),
+		"offline, remote":     strings.Replace(good, `http://127.0.0.1:8000`, `https://example.com`, 1),
+		"offline, by a name":  strings.Replace(good, `http://127.0.0.1:8000`, `http://127.0.0.1.example.com`, 1),
 		"offline, a site":     strings.Replace(good, `"allow": []`, `"allow": ["a.com"]`, 1),
 		"offline, a service":  strings.Replace(good, `["local"]`, `["local", "github"]`, 1),
 	} {
@@ -204,7 +204,11 @@ not json
 	os.WriteFile(filepath.Join(os.Getenv("HOME"), "private"), []byte("secret"), 0o600)
 	os.Symlink(filepath.Join(os.Getenv("HOME"), "private"), filepath.Join(dir, "b.jsonl"))
 	syscall.Mkfifo(filepath.Join(dir, "c.jsonl"), 0o600)
-	os.WriteFile(filepath.Join(dir, "d.jsonl"), []byte(`{"type":"session","id":"s2","cwd":"/code"}`+"\n"), 0o600) // to be resumed with more shared
+	os.WriteFile(filepath.Join(dir, "d.jsonl"), []byte(`{"type":"session","id":"s2","cwd":"/code"}`+"\n"), 0o600)                       // to be resumed with more shared
+	os.WriteFile(filepath.Join(dir, "e.jsonl"), []byte(`{"type":"session","id":"x\u0003touch owned\n","cwd":"/code/app"}`+"\n"), 0o600) // to be pasted
+	if hash := app[strings.LastIndex(app, "-")+1:]; len(hash) < 32 {
+		t.Errorf("a box could find another folder with the hash %s", hash)
+	}
 
 	got, err := c.Sessions()
 	if err != nil || len(got) != 2 {

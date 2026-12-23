@@ -51,7 +51,7 @@
       "pi": {}
     },
     "local": {
-      "upstream": "http://127.0.0.1:8090/v1",
+      "upstream": "http://127.0.0.1:8000/v1",
       "pi": {"api": "openai-completions", "models": [{"id": "local", "contextWindow": 65536, "maxTokens": 16384}]}
     },
     "github": {
