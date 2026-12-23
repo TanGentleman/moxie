@@ -18,12 +18,12 @@ import (
 // Apple runs boxes with Apple's `container` CLI, each in its own VM.
 //
 // The JSON shapes below were recorded from container 1.7.1; the structs name
-// only the fields pic reads. docs/REFERENCES.md links the source of each.
+// only the fields moxie reads. docs/REFERENCES.md links the source of each.
 type Apple struct {
 	CLI string // "container"
 }
 
-const boxLabel = "pic.box"
+const boxLabel = "moxie.box"
 
 func (a Apple) Run(ctx context.Context, s Spec, stdio Stdio) (int, error) {
 	args := []string{"run", "--rm", "-i", "--init", "--name", s.Name, "--label", boxLabel + "=" + s.Name,
@@ -78,7 +78,7 @@ func (a Apple) Stop(ctx context.Context, name string) error {
 }
 
 func (a Apple) Build(ctx context.Context, b Build, out io.Writer) error {
-	dir, err := os.MkdirTemp("", "pic-build-")
+	dir, err := os.MkdirTemp("", "moxie-build-")
 	if err != nil {
 		return err
 	}

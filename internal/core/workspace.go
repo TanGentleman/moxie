@@ -9,7 +9,7 @@ import (
 )
 
 // workspace resolves the folder a box will share, read-write, and refuses one
-// that holds secrets or pic's own state.
+// that holds secrets or moxie's own state.
 func (c *Core) workspace(dir string) (string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {

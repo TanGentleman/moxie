@@ -46,7 +46,7 @@ function App() {
   const Page = pages[page] ?? Boxes;
   return html`
     <nav>
-      <a class="brand" href="#boxes"><img src="icon.svg" alt="" />pic</a>
+      <a class="brand" href="#boxes"><img src="icon.svg" alt="" />moxie</a>
       ${Object.keys(pages).map((p) => html`<a href="#${p}" class=${p === page ? 'on' : ''}>${p}
         ${p === 'boxes' && state?.boxes?.length > 0 && html`<b>${state.boxes.length}</b>`}</a>`)}
     </nav>

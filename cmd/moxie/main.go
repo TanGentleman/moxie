@@ -1,5 +1,5 @@
-// Command pic runs the Pi coding agent in a box: a VM with no network card,
-// whose only way out is a proxy inside pic that holds the keys.
+// Command moxie runs the Pi coding agent in a box: a VM with no network card,
+// whose only way out is a proxy inside moxie that holds the keys.
 package main
 
 import (
@@ -22,31 +22,31 @@ import (
 	"strings"
 	"syscall"
 
-	"pic/internal/backend"
-	"pic/internal/core"
-	"pic/internal/web"
+	"moxie/internal/backend"
+	"moxie/internal/core"
+	"moxie/internal/web"
 )
 
-const usage = `pic runs the Pi coding agent in a box: a VM with no network card and none of your keys.
+const usage = `moxie runs the Pi coding agent in a box: a VM with no network card and none of your keys.
 
-  pic                                Pi in this folder
-  pic run [-p PROFILE] [-C DIR] [PROMPT | -- PI-FLAGS...]
-  pic sh  [-p PROFILE] [-C DIR] [COMMAND...]
-                                     a shell, or COMMAND, in the same box
-  pic allow [-p PROFILE] HOST        let boxes reach a site, running ones too
-  pic ui  [-port N] [-no-open]       the GUI: boxes, egress, sessions, profiles
-  pic ls                             running boxes
-  pic stop BOX
-  pic build [IMAGE]                  build an image now (run does it when needed)
-  pic check [-p PROFILE]             show what a box may reach, and test that the
-                                     seal holds, the keys work and models answer
-  pic secret NAME                    store a key, read from the terminal or stdin;
-                                     an empty one removes it
-  pic import FILE...                 adopt Pi sessions (.jsonl) made elsewhere
-  pic version
+  moxie                                Pi in this folder
+  moxie run [-p PROFILE] [-C DIR] [PROMPT | -- PI-FLAGS...]
+  moxie sh  [-p PROFILE] [-C DIR] [COMMAND...]
+                                       a shell, or COMMAND, in the same box
+  moxie allow [-p PROFILE] HOST        let boxes reach a site, running ones too
+  moxie ui  [-port N] [-no-open]       the GUI: boxes, egress, sessions, profiles
+  moxie ls                             running boxes
+  moxie stop BOX
+  moxie build [IMAGE]                  build an image now (run does it when needed)
+  moxie check [-p PROFILE]             show what a box may reach, and test that the
+                                       seal holds, the keys work and models answer
+  moxie secret NAME                    store a key, read from the terminal or stdin;
+                                       an empty one removes it
+  moxie import FILE...                 adopt Pi sessions (.jsonl) made elsewhere
+  moxie version
 
 PROFILE is "default" unless config.json names another; "offline" reaches only a
-model server on this Mac. Everything pic keeps is in ~/.pic.
+model server on this Mac. Everything moxie keeps is in ~/.moxie.
 `
 
 func main() {
@@ -55,7 +55,7 @@ func main() {
 	defer stop()
 	exit, err := run(ctx, os.Args[1:])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "pic:", err)
+		fmt.Fprintln(os.Stderr, "moxie:", err)
 		exit = max(exit, 1)
 	}
 	os.Exit(exit)
@@ -133,7 +133,7 @@ func run(ctx context.Context, args []string) (int, error) {
 		return 0, nil
 	case "version":
 		if info, ok := debug.ReadBuildInfo(); ok {
-			fmt.Println("pic", info.Main.Version)
+			fmt.Println("moxie", info.Main.Version)
 		}
 		return 0, nil
 	default:
@@ -147,7 +147,7 @@ type options struct {
 	noOpen       bool
 }
 
-func unknown(verb string) error { return fmt.Errorf("unknown command %q; see: pic help", verb) }
+func unknown(verb string) error { return fmt.Errorf("unknown command %q; see: moxie help", verb) }
 
 // parse splits a command line. It refuses what it does not understand: a -p
 // that is overlooked would run on another profile, perhaps a cloud one.
@@ -189,7 +189,7 @@ func parse(args []string) (verb string, o options, rest []string, err error) {
 	if i := slices.Index(args, "--"); verb == "run" && i >= 0 {
 		args, forPi = args[:i], args[i+1:]
 	}
-	piFlags := errors.New("pic's flags go before the prompt, and Pi's after --, as in: pic run -p offline -- --continue")
+	piFlags := errors.New("moxie's flags go before the prompt, and Pi's after --, as in: moxie run -p offline -- --continue")
 	if err := flags.Parse(args); err != nil {
 		if verb == "run" && !errors.Is(err, flag.ErrHelp) {
 			err = fmt.Errorf("%w; %w", err, piFlags)
@@ -202,7 +202,7 @@ func parse(args []string) (verb string, o options, rest []string, err error) {
 	}
 	rest = slices.Concat(rest, forPi)
 	if len(rest) < least || len(rest) > most {
-		return verb, o, nil, fmt.Errorf("wrong number of arguments for pic %s; see: pic help", verb)
+		return verb, o, nil, fmt.Errorf("wrong number of arguments for moxie %s; see: moxie help", verb)
 	}
 	return verb, o, rest, nil
 }
@@ -219,7 +219,7 @@ func withKeys(c *core.Core, tty bool, run func() (int, error)) (int, error) {
 		if missing.InBox {
 			where = "The profile puts it in the box."
 		}
-		fmt.Fprintf(os.Stderr, "pic: %s needs a key. %s\n", missing.For, where)
+		fmt.Fprintf(os.Stderr, "moxie: %s needs a key. %s\n", missing.For, where)
 		value, readErr := readSecret(missing.Name, "Enter to cancel")
 		if readErr != nil || value == "" {
 			return exit, errors.Join(err, readErr)
@@ -237,7 +237,7 @@ func serveUI(ctx context.Context, c *core.Core, port int, open bool) error {
 		return err
 	}
 	url := fmt.Sprintf("http://%s/#token=%s", listener.Addr(), token)
-	fmt.Println("pic: " + url + "   (Ctrl-C stops the GUI, not the boxes)")
+	fmt.Println("moxie: " + url + "   (Ctrl-C stops the GUI, not the boxes)")
 	if open && runtime.GOOS == "darwin" {
 		// Open a private file, not the URL: arguments show in ps.
 		page := filepath.Join(c.Home, "ui.html")

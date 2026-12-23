@@ -1,4 +1,4 @@
-// Package core is what pic does. The CLI (cmd/pic) and the GUI (internal/web)
+// Package core is what moxie does. The CLI (cmd/moxie) and the GUI (internal/web)
 // are two faces over it and hold no logic of their own.
 //
 // All state is plain files in Home, so the two never need to talk:
@@ -18,7 +18,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"pic/internal/backend"
+	"moxie/internal/backend"
 )
 
 type Core struct {
@@ -29,15 +29,15 @@ type Core struct {
 //go:embed files/config.json
 var defaultConfig []byte
 
-// Open prepares Home (PIC_HOME, or ~/.pic), writing the default config if there is none.
+// Open prepares Home (MOXIE_HOME, or ~/.moxie), writing the default config if there is none.
 func Open(b backend.Backend) (*Core, error) {
-	home := os.Getenv("PIC_HOME")
+	home := os.Getenv("MOXIE_HOME")
 	if home == "" {
 		user, err := os.UserHomeDir()
 		if err != nil {
 			return nil, err
 		}
-		home = filepath.Join(user, ".pic")
+		home = filepath.Join(user, ".moxie")
 	}
 	home, err := filepath.Abs(home)
 	if err != nil {

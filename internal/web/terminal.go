@@ -16,18 +16,18 @@ func openTerminal(home, profile, dir, session string) error {
 	if runtime.GOOS != "darwin" {
 		return errors.New("opening a terminal works on macOS only; copy the command instead")
 	}
-	pic, err := os.Executable()
+	moxie, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	line := []string{"env", "PIC_HOME=" + home, pic, "run", "-p", profile, "-C", dir}
+	line := []string{"env", "MOXIE_HOME=" + home, moxie, "run", "-p", profile, "-C", dir}
 	if session != "" {
 		line = append(line, "--", "--session", session)
 	}
 	for i := range line {
 		line[i] = "'" + strings.ReplaceAll(line[i], "'", `'\''`) + "'"
 	}
-	f, err := os.CreateTemp("", "pic-*.command")
+	f, err := os.CreateTemp("", "moxie-*.command")
 	if err != nil {
 		return err
 	}

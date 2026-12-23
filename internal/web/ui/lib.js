@@ -9,7 +9,7 @@ if (saved) {
 }
 
 export async function request(method, path, body) {
-  const res = await fetch('/api/' + path, { method, body, headers: { 'X-Pic-Token': sessionStorage.token ?? '' } });
+  const res = await fetch('/api/' + path, { method, body, headers: { 'X-Moxie-Token': sessionStorage.token ?? '' } });
   if (!res.ok) throw new Error((await res.text()).trim());
   return res;
 }
@@ -50,7 +50,7 @@ export function Field({ value, save, ...rest }) {
 export function Launch({ app, profile, dir, session, label = 'Open in Terminal' }) {
   const [copied, setCopied] = useState(false);
   const { home, homeIsSet, config } = app.state;
-  const cmd = [homeIsSet && `PIC_HOME=${quote(home)}`, 'pic run', profile !== defaultProfile(config) && `-p ${profile}`, `-C ${quote(dir)}`, session && `-- --session ${quote(session)}`]
+  const cmd = [homeIsSet && `MOXIE_HOME=${quote(home)}`, 'moxie run', profile !== defaultProfile(config) && `-p ${profile}`, `-C ${quote(dir)}`, session && `-- --session ${quote(session)}`]
     .filter(Boolean).join(' ');
   const copy = async () => {
     await navigator.clipboard.writeText(cmd);

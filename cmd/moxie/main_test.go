@@ -34,7 +34,7 @@ func TestParse(t *testing.T) {
 			got = "error"
 		}
 		if got != want {
-			t.Errorf("pic %s: got %q, want %q", line, got, want)
+			t.Errorf("moxie %s: got %q, want %q", line, got, want)
 		}
 	}
 	if _, _, rest, _ := parse([]string{"run", "two words"}); !slices.Equal(rest, []string{"two words"}) {

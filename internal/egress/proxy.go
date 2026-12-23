@@ -70,10 +70,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") { // gh shows no other kind
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
-			json.NewEncoder(w).Encode(map[string]string{"message": "pic: " + why})
+			json.NewEncoder(w).Encode(map[string]string{"message": "moxie: " + why})
 			return
 		}
-		http.Error(w, "pic: "+why, status)
+		http.Error(w, "moxie: "+why, status)
 	}
 	policy, err := p.Policy()
 	if err != nil {
@@ -92,7 +92,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusForbidden, "deny", fmt.Sprintf("%s is refused: profile %q is offline", ev.Host, policy.Profile))
 		case !Allowed(policy.Allow, ev.Host):
 			refuse(http.StatusForbidden, "deny", fmt.Sprintf(
-				"%s is not allowed by profile %q; ask the user to run `pic allow -p %s %s`, then retry", ev.Host, policy.Profile, policy.Profile, ev.Host))
+				"%s is not allowed by profile %q; ask the user to run `moxie allow -p %s %s`, then retry", ev.Host, policy.Profile, policy.Profile, ev.Host))
 		default:
 			p.tunnel(w, r, ev, refuse)
 		}
@@ -109,7 +109,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ev.Host, ev.Service, ev.Request = up.URL.Host, name, r.Method+" /"+path
 	if up.Missing != "" {
 		refuse(http.StatusForbidden, "deny", fmt.Sprintf(
-			"service %q has no key; ask the user to run `pic secret %s`, then retry", name, up.Missing))
+			"service %q has no key; ask the user to run `moxie secret %s`, then retry", name, up.Missing))
 		return
 	}
 	if strings.Contains("/"+path+"/", "/../") {

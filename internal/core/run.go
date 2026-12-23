@@ -24,8 +24,8 @@ import (
 	"syscall"
 	"time"
 
-	"pic/internal/backend"
-	"pic/internal/egress"
+	"moxie/internal/backend"
+	"moxie/internal/egress"
 )
 
 //go:embed files/boot.sh
@@ -36,7 +36,7 @@ var checkScript []byte
 
 const (
 	boxProxy   = "http://127.0.0.1:3128" // boot.sh listens here
-	dummyKey   = "held-by-pic"           // what a box has in place of each key
+	dummyKey   = "held-by-moxie"         // what a box has in place of each key
 	runHistory = 30 * 24 * time.Hour
 
 	maxEgressLines = 20_000 // per run
@@ -92,7 +92,7 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	c.pruneRuns(ctx)
 	random := make([]byte, 3)
 	rand.Read(random)
-	id := fmt.Sprintf("pic-%s-%x", slug(dir), random)
+	id := fmt.Sprintf("moxie-%s-%x", slug(dir), random)
 	sessions := c.path("sessions", sessionFolder(dir, profile.Offline))
 	if err := errors.Join(os.MkdirAll(c.path("runs", id, "box"), 0o700), os.MkdirAll(sessions, 0o700)); err != nil {
 		return 0, err
@@ -129,15 +129,15 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 		Dir: dir, EnvFile: envFile,
 		Mounts: []backend.Mount{
 			{Host: dir, Box: dir},
-			{Host: sessions, Box: "/pic/sessions"},
-			{Host: c.path("runs", id, "box"), Box: "/pic/run", ReadOnly: true},
-			{Host: c.path("agent"), Box: "/pic/agent", ReadOnly: true},
-			{Host: socket, Box: "/pic/proxy.sock"},
+			{Host: sessions, Box: "/moxie/sessions"},
+			{Host: c.path("runs", id, "box"), Box: "/moxie/run", ReadOnly: true},
+			{Host: c.path("agent"), Box: "/moxie/agent", ReadOnly: true},
+			{Host: socket, Box: "/moxie/proxy.sock"},
 		},
-		Command: append([]string{"bash", "/pic/run/boot.sh"}, o.Command...),
+		Command: append([]string{"bash", "/moxie/run/boot.sh"}, o.Command...),
 	}, o.Stdio)
 	if o.Stdio.TTY && !o.Check && err == nil { // tell a person what the box reached
-		fmt.Fprintln(o.Stdio.Err, "pic: this box "+seen.String())
+		fmt.Fprintln(o.Stdio.Err, "moxie: this box "+seen.String())
 	}
 	run.Ended, run.Exit = time.Now().UTC(), exit
 	return exit, errors.Join(err, c.saveRun(run))
@@ -157,7 +157,7 @@ func (c *Core) Check(ctx context.Context, name string, stdio backend.Stdio) (int
 	for _, s := range profile.Services {
 		note := ""
 		if missing := policy.Services[s].Missing; missing != "" {
-			note = "   (no key: pic secret " + missing + ")"
+			note = "   (no key: moxie secret " + missing + ")"
 		}
 		fmt.Fprintf(stdio.Out, "      %s at %s%s\n", s, cfg.Services[s].Upstream, note)
 	}
@@ -177,7 +177,7 @@ func (c *Core) Check(ctx context.Context, name string, stdio backend.Stdio) (int
 		expect = "allowed"
 	}
 
-	tmp, err := os.MkdirTemp("", "pic-")
+	tmp, err := os.MkdirTemp("", "moxie-")
 	if err != nil {
 		return 0, err
 	}
@@ -190,7 +190,7 @@ func (c *Core) Check(ctx context.Context, name string, stdio backend.Stdio) (int
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return 0, err
 	}
-	exit, err := c.Run(ctx, RunOptions{Profile: name, Dir: dir, Command: []string{"bash", "/pic/run/check.sh", expect}, Stdio: stdio, Check: true})
+	exit, err := c.Run(ctx, RunOptions{Profile: name, Dir: dir, Command: []string{"bash", "/moxie/run/check.sh", expect}, Stdio: stdio, Check: true})
 	if err == nil && exit == 0 && profile.Offline {
 		fmt.Fprintln(stdio.Out, "ok    offline: this box can reach the services above and nothing else")
 	}
@@ -204,7 +204,7 @@ func (c *Core) serveProxy(id, profile, socket string, seen *tally) (stop func(),
 	if err != nil {
 		return nil, err
 	}
-	// The lock tells pruneRuns that this pic lives; it goes when pic does.
+	// The lock tells pruneRuns that this moxie lives; it goes when moxie does.
 	if err := syscall.Flock(int(log.Fd()), syscall.LOCK_EX); err != nil {
 		return nil, errors.Join(err, log.Close())
 	}
@@ -222,7 +222,7 @@ func (c *Core) serveProxy(id, profile, socket string, seen *tally) (stop func(),
 			seen.add(e)
 			// The box chooses these strings and how often it asks.
 			if lines++; lines == maxEgressLines {
-				e = egress.Event{Time: e.Time, Verdict: "error", Host: "pic", Detail: "the log is full; later requests are not listed"}
+				e = egress.Event{Time: e.Time, Verdict: "error", Host: "moxie", Detail: "the log is full; later requests are not listed"}
 			}
 			if lines <= maxEgressLines {
 				e.Host, e.Request, e.Detail = clip(e.Host), clip(e.Request), clip(e.Detail)
@@ -283,15 +283,15 @@ func (t *tally) String() string {
 func boxEnv(cfg Config, profile string, secrets map[string]string) ([]byte, error) {
 	p := cfg.Profiles[profile]
 	env := map[string]string{
-		"PIC_PROFILE": profile,
-		"HTTP_PROXY":  boxProxy, "HTTPS_PROXY": boxProxy, "NO_PROXY": "localhost,127.0.0.1,::1",
+		"MOXIE_PROFILE": profile,
+		"HTTP_PROXY":    boxProxy, "HTTPS_PROXY": boxProxy, "NO_PROXY": "localhost,127.0.0.1,::1",
 		"http_proxy": boxProxy, "https_proxy": boxProxy, "no_proxy": "localhost,127.0.0.1,::1",
 		"NODE_USE_ENV_PROXY":          "1",
 		"GH_TOKEN":                    dummyKey, // gh wants one; boot.sh points it at the proxy
-		"PI_CODING_AGENT_SESSION_DIR": "/pic/sessions",
+		"PI_CODING_AGENT_SESSION_DIR": "/moxie/sessions",
 	}
 	if p.Offline {
-		env["PIC_OFFLINE"] = "1"
+		env["MOXIE_OFFLINE"] = "1"
 	}
 	for _, name := range []string{"TERM", "COLORTERM", "TZ"} {
 		if v := os.Getenv(name); v != "" {
@@ -407,7 +407,7 @@ func (c *Core) Runs() ([]Run, error) {
 
 // Egress returns a run's egress log, oldest first.
 func (c *Core) Egress(id string) ([]egress.Event, error) {
-	if !strings.HasPrefix(id, "pic-") || strings.ContainsAny(id, `/\`) { // it comes from a URL
+	if !strings.HasPrefix(id, "moxie-") || strings.ContainsAny(id, `/\`) { // it comes from a URL
 		return nil, fs.ErrNotExist
 	}
 	f, err := os.Open(c.path("runs", id, "egress.jsonl"))
@@ -426,7 +426,7 @@ func (c *Core) Egress(id string) ([]egress.Event, error) {
 }
 
 // pruneRuns deletes runs that have asked for nothing in a while, and ends
-// boxes whose pic was killed: they have no way out, and nobody to stop them.
+// boxes whose moxie was killed: they have no way out, and nobody to stop them.
 func (c *Core) pruneRuns(ctx context.Context) {
 	logs, _ := filepath.Glob(c.path("runs", "*", "egress.jsonl"))
 	for _, path := range logs {

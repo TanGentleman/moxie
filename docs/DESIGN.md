@@ -9,7 +9,7 @@ code, and the seal then rests on the guest's kernel.
 ```
  box (VM, --network none)                    your Mac
 ┌───────────────────────────┐              ┌─────────────────────────────────────┐
-│ Pi, git, curl, npm …      │              │ pic                                 │
+│ Pi, git, curl, npm …      │              │ moxie                               │
 │   │ http://127.0.0.1:3128 │  unix socket │  egress.Proxy                       │
 │   └─ socat ───────────────┼──────────────┼─▶ plain http    + key ─▶ service    │
 │                           │              │   CONNECT host  allowed? ─▶ site    │
@@ -23,7 +23,7 @@ Three facts make it this small:
    socket is relayed into the VM without any network.
 2. Each tool that needs a key can be told to speak plain http inside the box:
    Pi with `models.json`, git with `insteadOf`, gh with `http_unix_socket`. So
-   pic can add the key without intercepting TLS, and no CA is needed.
+   moxie can add the key without intercepting TLS, and no CA is needed.
 3. Files on the Mac can hold everything that must outlive a box. Nothing has
    to be exported from a volume, and the CLI and GUI meet in the file system.
 
@@ -33,7 +33,7 @@ Three facts make it this small:
 | --- | --- |
 | box | one VM running one command; deleted when it ends |
 | profile | a kind of box and what it may reach |
-| service | an API pic calls for a box, adding its key if it has one |
+| service | an API moxie calls for a box, adding its key if it has one |
 | image | the base Dockerfile plus your lines |
 | session | one Pi conversation, a `.jsonl` file |
 | run | the record of one box, kept after it is gone |
@@ -41,9 +41,9 @@ Three facts make it this small:
 ## Code
 
 ```
-cmd/pic            the CLI: flags to calls, nothing else
+cmd/moxie          the CLI: flags to calls, nothing else
 internal/web       the GUI: HTTP to calls; ui/ is the page, one file per tab, no build step
-internal/core      what pic does; run.go's Run is the one way a box starts
+internal/core      what moxie does; run.go's Run is the one way a box starts
 internal/egress    the proxy: what gets out, and the log of it
 internal/backend   the interface that runs boxes, and Apple's implementation
 scripts            build, end-to-end test, and stand-ins for a Mac and a model
@@ -62,8 +62,8 @@ box, and on exit close the socket and record the result. In the box,
 
 - **Go.** One static binary with the proxy, HTTP server and page inside it,
   from the standard library alone. That is what a download needs to be.
-- **The proxy lives in the `pic run` process**, not in a daemon. If pic dies,
-  the box has no way out, and the next `pic` run stops it. Boxes cannot affect each
+- **The proxy lives in the `moxie run` process**, not in a daemon. If moxie dies,
+  the box has no way out, and the next `moxie` run stops it. Boxes cannot affect each
   other's egress.
 - **Policy is read on each request.** That makes edits live without any
   channel between the GUI and running boxes. If `config.json` is invalid, every
@@ -86,7 +86,7 @@ box, and on exit close the socket and record the result. In the box,
   `os.Root`, so a symlink cannot lead out; a session is listed only under the
   folder it was made in, so resuming cannot share more; the page runs under a
   strict content policy.
-- **The GUI's API needs a token**, new each time `pic ui` starts. Other
+- **The GUI's API needs a token**, new each time `moxie ui` starts. Other
   websites, other accounts on the Mac, and boxes cannot use it.
 - **The GUI starts Pi in your terminal** instead of drawing one. Every start
   button shows the command for it.
@@ -96,23 +96,21 @@ box, and on exit close the socket and record the result. In the box,
 Implement the six methods of `backend.Backend` and keep its promise: no
 network, one mounted socket. `scripts/fake-container` shows that Docker needs
 little: it already takes the same `run` flags. Choose the backend in
-`cmd/pic/main.go`. A remote one needs a stream in place of the socket.
+`cmd/moxie/main.go`. A remote one needs a stream in place of the socket.
 
 ## Apple's container, and its next version
 
-pic uses six commands of the `container` CLI, all in `backend/apple.go`, and
+moxie uses six commands of the `container` CLI, all in `backend/apple.go`, and
 reads two of their JSON outputs. It has run end to end on 1.7.1, with real keys
 and a push to GitHub. In 1.8.0 the source of all it uses is unchanged.
 
 Apple neither documents nor tests `--network none`. So `boot.sh` looks for a
-network card in every box: if an upgrade dropped the option, pic would refuse to
-run, not run unsealed. After an upgrade, run `scripts/e2e.sh` or `pic check`. If
-the socket mount ever goes, the fallback is a host-only network and the iptables
-lock on the branch `container-bootstrap-9` (`pi-container/lib/netlock.sh`).
+network card in every box: if an upgrade dropped the option, moxie would refuse to
+run, not run unsealed. After an upgrade, run `scripts/e2e.sh` or `moxie check`.
 
 `scripts/e2e.sh` does not cover these; test them by hand on a Mac: *Open in
 Terminal*, *Resume*, and closing the terminal window (the box should disappear
-from `pic ls`).
+from `moxie ls`).
 
 ## Not done yet, likeliest first
 
@@ -124,5 +122,5 @@ from `pic ls`).
 5. Running Pi headless from the GUI (`pi --mode rpc`), which a phone view would need.
 6. A second backend.
 
-Left out on purpose: volumes, clone mode (`git clone`, then `pic`), several
-config directories (`PIC_HOME` gives you one), and per-binary rules.
+Left out on purpose: volumes, clone mode (`git clone`, then `moxie`), several
+config directories (`MOXIE_HOME` gives you one), and per-binary rules.

@@ -15,9 +15,9 @@ type MissingSecret struct {
 }
 
 func (e MissingSecret) Error() string {
-	msg := fmt.Sprintf("%s needs a key; set it with: pic secret %s", e.For, e.Name)
+	msg := fmt.Sprintf("%s needs a key; set it with: moxie secret %s", e.For, e.Name)
 	if !e.InBox {
-		msg += "\nNo key? Run a model on this Mac: pic run -p offline"
+		msg += "\nNo key? Run a model on this Mac: moxie run -p offline"
 	}
 	return msg
 }
@@ -49,7 +49,7 @@ func (c *Core) secrets() (map[string]string, error) {
 }
 
 // SetSecret stores a secret, or removes it when value is empty. Nothing in
-// pic reads one back out, except to put it in a request or a profile's env.
+// moxie reads one back out, except to put it in a request or a profile's env.
 func (c *Core) SetSecret(name, value string) error {
 	if !validEnv.MatchString(name) || strings.ContainsAny(value, "\r\n") {
 		return errors.New("a secret is NAME=value on one line")

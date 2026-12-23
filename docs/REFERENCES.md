@@ -6,7 +6,7 @@ Where to look things up. Checked 2026-12-22 against Apple container 1.7.1 and
 ## Apple container
 
 - [Command reference](https://github.com/apple/container/blob/main/docs/command-reference.md).
-- What changed below pic between versions: [container](https://github.com/apple/container/compare/1.7.1...1.8.0), and [containerization](https://github.com/apple/containerization/compare/0.54.0...0.60.1), which holds the socket relay (`UnixSocketRelay.swift`, `VsockProxy.swift`).
+- What changed below moxie between versions: [container](https://github.com/apple/container/compare/1.7.1...1.8.0), and [containerization](https://github.com/apple/containerization/compare/0.54.0...0.60.1), which holds the socket relay (`UnixSocketRelay.swift`, `VsockProxy.swift`).
 - [`Utility.swift`](https://github.com/apple/container/blob/1.7.1/Sources/Services/ContainerAPIService/Client/Utility.swift): `noNetworkName` gives a container no network attachments.
 - [`RuntimeService.swift`](https://github.com/apple/container/blob/1.7.1/Sources/Services/RuntimeLinux/Server/RuntimeService.swift): a `-v` source that is a socket is relayed into the VM, as `--ssh` is.
 - [`Vminitd.swift`](https://github.com/apple/containerization/blob/0.60.1/Sources/Containerization/Vminitd.swift): `standardSetup` brings `lo` up whatever the network.
@@ -23,7 +23,7 @@ Where to look things up. Checked 2026-12-22 against Apple container 1.7.1 and
 - [Containerization](https://pi.dev/docs/latest/containerization.md) and [RPC mode](https://pi.dev/docs/latest/rpc.md), for driving Pi from another program.
 
 To move Pi: change the version in `internal/core/files/Dockerfile`, run
-`scripts/e2e.sh`, then `pic check` with real keys.
+`scripts/e2e.sh`, then `moxie check` with real keys.
 
 ## git and gh
 

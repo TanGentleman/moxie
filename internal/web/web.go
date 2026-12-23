@@ -15,7 +15,7 @@ import (
 	"os"
 	"time"
 
-	"pic/internal/core"
+	"moxie/internal/core"
 )
 
 //go:embed ui
@@ -100,8 +100,8 @@ func Handler(c *core.Core, token string) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Pic-Token")), []byte(token)) != 1 {
-			http.Error(w, "open the address that `pic ui` prints", http.StatusUnauthorized)
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Moxie-Token")), []byte(token)) != 1 {
+			http.Error(w, "open the address that `moxie ui` prints", http.StatusUnauthorized)
 			return
 		}
 		api.ServeHTTP(w, r)
@@ -132,7 +132,7 @@ func state(ctx context.Context, c *core.Core) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"home": c.Home, "homeIsSet": os.Getenv("PIC_HOME") != "", "config": cfg, "missingSecrets": missing, "runs": runs}
+	out := map[string]any{"home": c.Home, "homeIsSet": os.Getenv("MOXIE_HOME") != "", "config": cfg, "missingSecrets": missing, "runs": runs}
 	// The page still works when the backend is down, and says so.
 	boxes, err := c.Backend.Boxes(ctx)
 	images, err2 := c.Images(ctx)

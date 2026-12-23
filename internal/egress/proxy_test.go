@@ -41,8 +41,8 @@ func TestServiceSwapsCredentials(t *testing.T) {
 		io.WriteString(w, r.URL.RequestURI())
 	})
 	req, _ := http.NewRequest("POST", u.String()+"/api/chat/a%2Fb?stream=1", strings.NewReader("{}"))
-	req.Header.Set("Authorization", "Bearer held-by-pic")
-	req.Header.Set("X-Api-Key", "held-by-pic")
+	req.Header.Set("Authorization", "Bearer held-by-moxie")
+	req.Header.Set("X-Api-Key", "held-by-moxie")
 	resp, err := http.DefaultTransport.RoundTrip(req)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestServiceByHost(t *testing.T) {
 	host.Path = ""
 	policy.Services["git"] = Upstream{URL: &host, Header: "Authorization", Value: "Bearer real"}
 	for _, line := range []string{"GET http://" + host.Host + "/o/r", "GET /o/r"} {
-		status := raw(t, u, line+" HTTP/1.1\r\nHost: "+host.Host+"\r\nAuthorization: token held-by-pic\r\n\r\n")
+		status := raw(t, u, line+" HTTP/1.1\r\nHost: "+host.Host+"\r\nAuthorization: token held-by-moxie\r\n\r\n")
 		if e := (*log)[len(*log)-1]; !strings.Contains(status, " 200") || e.Service != "git" {
 			t.Errorf("%s: %q, logged %+v", line, status, e)
 		}
@@ -131,7 +131,7 @@ func TestOfflineRefusesEvenWhatIsAllowed(t *testing.T) {
 	if status := raw(t, u, "CONNECT a.com:443 HTTP/1.1\r\nHost: a.com:443\r\n\r\n"); !strings.Contains(status, " 403") {
 		t.Errorf("answered %q", status)
 	}
-	if d := (*log)[0].Detail; strings.Contains(d, "pic allow") {
+	if d := (*log)[0].Detail; strings.Contains(d, "moxie allow") {
 		t.Errorf("suggests opening the seal: %s", d)
 	}
 }

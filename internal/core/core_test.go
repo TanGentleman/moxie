@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"pic/internal/backend"
-	"pic/internal/egress"
+	"moxie/internal/backend"
+	"moxie/internal/egress"
 )
 
 func testCore(t *testing.T) *Core {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("PIC_HOME", "")
+	t.Setenv("MOXIE_HOME", "")
 	c, err := Open(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestOfflineSessionsAreKeptApart(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range fake.spec.Mounts {
-			if m.Box == "/pic/sessions" {
+			if m.Box == "/moxie/sessions" {
 				mounted[profile] = m.Host
 			}
 		}

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17">
+<style>
+  svg { --cat: #2b2f2e; --eye: #f2c14e; --box: #d3a46f; --flap: #bb8a55; --hole: #5b3f22; --fg: #1d2321; --dim: #66706c; --ok: #1f6f5c; --no: #b3372c; --card: #fff }
+  @media (prefers-color-scheme: dark) { svg { --cat: #4a514f; --fg: #e9edeb; --dim: #98a29e; --ok: #5fc2a6; --no: #f08a7e; --card: #1c1f1e } }
+</style>
+<!-- the cat; its colors are the first two above -->
+<path d="M142 28l33 25a78 78 0 0 1 50 0l33-25v72a58 54 0 0 1-116 0z" fill="var(--cat)"/>
+<g fill="var(--eye)"><ellipse cx="177" cy="91" rx="10" ry="11"/><ellipse cx="223" cy="91" rx="10" ry="11"/></g>
+<g fill="#111"><ellipse cx="179" cy="91" rx="3" ry="9"/><ellipse cx="225" cy="91" rx="3" ry="9"/></g>
+<path d="M195 108h10l-5 6z" fill="#e39a9a"/>
+<!-- the box, and its one door -->
+<path d="M60 134h280v140H60z" fill="var(--box)"/>
+<path d="M60 134h280v12H60zM60 134l-38 30 12 12 26-20zM340 134l38 30-12 12-26-20z" fill="var(--flap)"/>
+<g fill="var(--cat)"><rect x="146" y="120" width="32" height="36" rx="15"/><rect x="222" y="120" width="32" height="36" rx="15"/></g>
+<text x="80" y="222" fill="var(--hole)" font-weight="700">no network</text>
+<text x="80" y="246" fill="var(--hole)" font-weight="700">no keys</text>
+<path d="M282 274v-44a19 19 0 0 1 38 0v44z" fill="var(--hole)"/>
+<!-- the way out -->
+<g fill="none" stroke-width="3" stroke-linecap="round">
+  <path d="M320 244h60c40 0 30-88 70-88" stroke="var(--ok)"/>
+  <path d="M570 156c40 0 30-110 70-110M570 156c40 0 30-37 70-37" stroke="var(--ok)"/>
+  <path d="M570 156c40 0 30 36 70 36M570 156c40 0 30 109 70 109" stroke="var(--no)" stroke-dasharray="2 8"/>
+</g>
+<rect x="450" y="130" width="120" height="52" rx="12" fill="var(--card)" stroke="var(--ok)" stroke-width="3"/>
+<text x="510" y="162" text-anchor="middle" fill="var(--fg)" font-weight="700" font-size="20">moxie</text>
+<g fill="var(--fg)"><text x="656" y="52">openrouter.ai</text><text x="656" y="125">github.com</text><text x="656" y="198">registry.npmjs.org</text><text x="656" y="271">192.168.1.1</text></g>
+<g text-anchor="end" fill="var(--ok)"><text x="940" y="52">+ key</text><text x="940" y="125">+ key</text></g>
+<g text-anchor="end" fill="var(--no)"><text x="940" y="198">refused</text><text x="940" y="271">refused</text></g>
+</svg>

@@ -1,4 +1,4 @@
-# The base of every pic image. ~/.pic/images/NAME.Dockerfile adds lines to it.
+# The base of every moxie image. ~/.moxie/images/NAME.Dockerfile adds lines to it.
 FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 # socat links the box to its proxy (boot.sh). Pi would download rg and fd.
 RUN apt-get update \
@@ -9,4 +9,4 @@ RUN apt-get update \
 RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.11.0
 # Updating Pi means changing the version above, not updating it inside a box.
 ENV LANG=C.UTF-8 PI_OFFLINE=1
-RUN mkdir -p /pic
+RUN mkdir -p /moxie

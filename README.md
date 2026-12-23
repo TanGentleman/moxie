@@ -1,50 +1,35 @@
-# pic
+<div align="center">
+
+<img src="docs/moxie.svg" alt="A cat in a box with no network and no keys. Its one door leads to moxie, which adds a key or refuses." width="820">
+
+# moxie
 
 **Run a coding agent without giving it your keys or your network.**
 
-`pic` runs [Pi](https://pi.dev) in a VM on your Mac with no network card and none
-of your keys. Its only way out is `pic`, which adds the keys, refuses what you
-haven't allowed, and shows you every request.
+[![test](https://github.com/TanGentleman/moxie/actions/workflows/test.yml/badge.svg)](https://github.com/TanGentleman/moxie/actions/workflows/test.yml)
+![macOS 26, Apple silicon](https://img.shields.io/badge/macOS_26-Apple_silicon-1f6f5c?logo=apple)
+![Docker: not needed](https://img.shields.io/badge/Docker-not_needed-1f6f5c?logo=docker&logoColor=white)
+![Go dependencies: 0](https://img.shields.io/badge/Go_dependencies-0-1f6f5c?logo=go&logoColor=white)
 
-![pic ui: each box, and what it reached or was refused](docs/gui-boxes.png)
+</div>
 
-## Install
-
-On an Apple silicon Mac with macOS 26 and Apple's
-[`container`](https://github.com/apple/container/releases) 1.7.1 or later:
+With Apple's [`container`](https://github.com/apple/container/releases) 1.7.1 or later:
 
 ```sh
 container system start
-git clone https://github.com/TanGentleman/tan-toolchains ~/code/pic
-cd ~/code/pic && scripts/build.sh
-mkdir -p ~/.local/bin && ln -sf ~/code/pic/pic ~/.local/bin/pic   # or anywhere on your PATH
+git clone https://github.com/TanGentleman/moxie ~/code/moxie
+cd ~/code/moxie && scripts/build.sh
+mkdir -p ~/.local/bin && ln -sf ~/code/moxie/moxie ~/.local/bin/moxie   # or anywhere on your PATH
 ```
-
-## Use
 
 ```sh
 cd ~/code/my-project
-pic                   # Pi, in this folder; asks once for an OpenRouter key
-pic allow pypi.org    # let it reach a site
-pic ui                # watch it, and change what it may reach
+moxie                   # Pi, in this folder; the first run builds its VM image, which takes minutes
+moxie allow pypi.org    # let it reach a site
+moxie run -p offline    # only a model on your Mac
+moxie ui                # every request, allowed or refused
 ```
 
-The first run builds the VM image, which takes a few minutes.
+![moxie ui: each box, and what it reached or was refused](docs/gui-boxes.png)
 
-## Zero egress
-
-[Serve a model on your Mac](docs/GUIDE.md#a-model-on-your-mac) with oMLX, Ollama or the like. No key needed.
-
-```sh
-pic check -p offline  # test that the box reaches that server and nothing else
-pic run -p offline
-```
-
-## Limits
-
-- Pi can change anything in the folder you share, git hooks included. Review before you run it.
-- Pi can send what it reads to anything you allow. GitHub counts.
-- Pi can't copy a key, but can use it while it runs.
-- Your model server is outside the box. What it sends is up to it.
-
-[Guide](docs/GUIDE.md) · [Design](docs/DESIGN.md) · [References](docs/REFERENCES.md) · [Working on pic](AGENTS.md)
+[Guide](docs/GUIDE.md) · [Limits](docs/GUIDE.md#limits) · [Design](docs/DESIGN.md) · [Working on moxie](AGENTS.md)

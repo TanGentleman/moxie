@@ -7,7 +7,7 @@ export function Boxes({ app, arg }) {
   const run = runs.find((r) => r.id === arg) ?? runs[0];
   return html`
     <${NewBox} app=${app} profiles=${Object.keys(config.profiles)} dirs=${[...new Set(runs.map((r) => r.dir))]} />
-    ${!run ? html`<p class="empty">No boxes yet. Pick a folder above, or type <code>pic</code> in one.</p>` : html`
+    ${!run ? html`<p class="empty">No boxes yet. Pick a folder above, or type <code>moxie</code> in one.</p>` : html`
     <div class="split">
       <ul class="list">${runs.map((r) => html`
         <li><a href="#boxes/${r.id}" class=${r.id === run.id ? 'on' : ''}>
@@ -56,7 +56,7 @@ function Detail({ app, run, live }) {
       <div><h2>${home(run.dir)}</h2>
         <small>${run.id} · <a href="#profiles/${run.profile}">${run.profile}</a> · image ${run.image} · ${run.command.join(' ')}</small></div>
       ${live ? html`<button class="danger" onClick=${() => app.act(() => request('DELETE', 'boxes/' + run.id))}>Stop</button>`
-        : html`<small>${!run.ended ? 'lost: pic did not see it end' : run.exit === 143 ? 'stopped' : run.exit ? `exit ${run.exit}` : 'finished'}</small>`}
+        : html`<small>${!run.ended ? 'lost: moxie did not see it end' : run.exit === 143 ? 'stopped' : run.exit ? `exit ${run.exit}` : 'finished'}</small>`}
     </header>
     <h3>What it reached</h3>
     ${events.length === 0 && html`<p class="empty">Nothing yet.</p>`}

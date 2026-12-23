@@ -1,4 +1,4 @@
-# `pic check` runs this inside a box. $1 says whether the profile lets boxes
+# `moxie check` runs this inside a box. $1 says whether the profile lets boxes
 # reach example.com: refused or allowed. It asks a model for one token only when
 # its server does not list it.
 bad=0
@@ -66,5 +66,5 @@ if git config --get-regexp '^url\..*github' >/dev/null; then
   else echo "note  gh cannot be used: $why"; fi
 fi
 
-env | grep -v held-by-pic | grep -oE '^[A-Z_]*(KEY|TOKEN|SECRET)=' | sed 's/^/note  the profile puts a secret in the box: /; s/=$//'
+env | grep -v held-by-moxie | grep -oE '^[A-Z_]*(KEY|TOKEN|SECRET)=' | sed 's/^/note  the profile puts a secret in the box: /; s/=$//'
 exit $bad

@@ -1,3 +1,3 @@
-module pic
+module moxie
 
 go 1.25

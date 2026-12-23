@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"pic/internal/egress"
+	"moxie/internal/egress"
 )
 
 // Config is config.json. It is read again on every use, so an edit by hand
@@ -110,7 +110,7 @@ func (c *Core) profile(name string) (Config, Profile, error) {
 	}
 	err = fmt.Errorf("no profile %q; there are: %s", name, strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ", "))
 	if shipped, _ := ParseConfig(defaultConfig); shipped.Profiles[name].Image != "" {
-		err = fmt.Errorf("%w\nconfig.json is from before pic had this profile. Rename it and pic writes a new one; keys and sessions stay", err)
+		err = fmt.Errorf("%w\nconfig.json is from before moxie had this profile. Rename it and moxie writes a new one; keys and sessions stay", err)
 	}
 	return cfg, Profile{}, err
 }

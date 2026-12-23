@@ -34,7 +34,7 @@ type Session struct {
 	Updated  time.Time `json:"updated"`
 }
 
-// sessionEntry has the fields pic reads from a line of Pi's session format.
+// sessionEntry has the fields moxie reads from a line of Pi's session format.
 type sessionEntry struct {
 	Type, ID, Cwd, Name string
 	Message             struct {
@@ -123,7 +123,7 @@ func sessionFolder(dir string, offline bool) string {
 	return name
 }
 
-// openSession refuses what would hang or exhaust pic, such as a named pipe.
+// openSession refuses what would hang or exhaust moxie, such as a named pipe.
 func openSession(root *os.Root, file string) (*os.File, fs.FileInfo, error) {
 	if ok, _ := path.Match("*/*.jsonl", file); !ok {
 		return nil, nil, fs.ErrNotExist

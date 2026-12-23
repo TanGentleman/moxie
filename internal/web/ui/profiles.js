@@ -22,7 +22,7 @@ export function Profiles({ app, arg }) {
       html`<a href="#profiles/${n}" class=${n === name ? 'on' : ''}>${n}</a>`)}
       <button onClick=${copy}>Duplicate</button>
       ${name !== defaultProfile(config) && html`
-        <button onClick=${() => app.edit((c) => (c.default = name))} title="Use it when pic is run without -p">Make default</button>
+        <button onClick=${() => app.edit((c) => (c.default = name))} title="Use it when moxie is run without -p">Make default</button>
         <button class="danger" onClick=${remove}>Delete</button>`}
     </div>
     <${Field} class="about" ...${field('about')} placeholder="What is this profile for?" />
@@ -42,9 +42,9 @@ export function Profiles({ app, arg }) {
       </section>
       <div class="arrow"><span>one socket</span></div>
       <section class="card">
-        <h3>The way out: pic, on this Mac</h3>
+        <h3>The way out: moxie, on this Mac</h3>
         <p><small>Changes apply at once, to running boxes too. Connections already open stay open.</small></p>
-        <h4>Services <small>pic adds the key, if there is one</small></h4>
+        <h4>Services <small>moxie adds the key, if there is one</small></h4>
         <div class="chips">${Object.entries(config.services).map(([s, service]) => {
           const on = p.services.includes(s);
           const missing = secretsIn(service.auth).some((x) => missingSecrets.includes(x));
@@ -52,7 +52,7 @@ export function Profiles({ app, arg }) {
             ${s}${on && missing && html` <a href="#services" onClick=${(e) => e.stopPropagation()}>no key</a>`}</button>`;
         })}</div>
         <h4>Sites <small>passed through over https, unread</small></h4>
-        ${p.offline ? html`<p><small>None. This profile is offline: pic refuses to add a site, or a service that is not on this Mac.</small></p>`
+        ${p.offline ? html`<p><small>None. This profile is offline: moxie refuses to add a site, or a service that is not on this Mac.</small></p>`
           : html`<${Hosts} hosts=${p.allow} add=${(host) => app.allow(name, host)} remove=${(host) => set((q) => (q.allow = q.allow.filter((x) => x !== host)))} />`}
         <h4>Everything else</h4>
         <p class="refused">${p.allow.includes('*') ? 'Your Mac, its network and your tailnet are refused, except through a service.' : 'Refused, and listed under the box that asked.'}</p>

@@ -1,17 +1,17 @@
-# Working on pic
+# Working on moxie
 
 Read `README.md` and `docs/GUIDE.md` for what it does, `docs/DESIGN.md` for how and why.
 
 ```sh
 go vet ./... && go test ./...    # fast; no container needed
-scripts/build.sh                 # builds ./pic
+scripts/build.sh                 # builds ./moxie
 scripts/e2e.sh                   # real boxes: on a Mac, or on Linux with Docker
 OFFLINE=1 scripts/e2e.sh         # where the internet is not reachable directly
 ```
 
 To work on the GUI without a Mac or keys: link `scripts/fake-container` onto
 `PATH` as `container`, run `scripts/fake-model`, copy `scripts/test-config.json`
-to `config.json` in a new `PIC_HOME`, `pic secret CANARY`, then `pic` and `pic ui`.
+to `config.json` in a new `MOXIE_HOME`, `moxie secret CANARY`, then `moxie` and `moxie ui`.
 The page is embedded, so rebuild after editing it.
 
 If you had no Mac, say that Apple's `container` was not exercised.
@@ -27,7 +27,7 @@ If you had no Mac, say that Apple's `container` was not exercised.
 - `core` holds the behaviour. If the CLI and the GUI both need it, it goes there.
 - Keep the backend interface to what a run needs, and Apple's flags and JSON
   inside `backend/apple.go`.
-- State is files in `~/.pic`. No daemon, no database.
+- State is files in `~/.moxie`. No daemon, no database.
 - Standard library only. Plain JavaScript, no build step.
 - Test what would be a security bug or data loss; let `scripts/e2e.sh` cover the rest.
 - Each fact has one home in the docs. Update it with the code and delete what

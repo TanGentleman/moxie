@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"pic/internal/backend"
+	"moxie/internal/backend"
 )
 
 //go:embed files/Dockerfile
@@ -22,7 +22,7 @@ var baseDockerfile string
 
 const (
 	baseImage   = "pi"
-	sourceLabel = "pic.source" // hash of the Dockerfile an image was built from
+	sourceLabel = "moxie.source" // hash of the Dockerfile an image was built from
 	imageSuffix = ".Dockerfile"
 )
 
@@ -52,7 +52,7 @@ func (c *Core) dockerfile(name string) (string, error) {
 
 // imageTag has no slash on purpose: such names belong to Docker's own library,
 // so a missing image can never be pulled from a stranger.
-func imageTag(name string) string { return "pic-" + name + ":local" }
+func imageTag(name string) string { return "moxie-" + name + ":local" }
 
 func sourceHash(dockerfile string) string {
 	sum := sha256.Sum256([]byte(dockerfile))
@@ -117,7 +117,7 @@ func (c *Core) ensureImage(ctx context.Context, name string, out io.Writer) erro
 	}
 	for _, img := range images {
 		if img.Name == name && img.State != "ready" {
-			fmt.Fprintf(out, "pic: building image %q (%s)\n", name, img.State)
+			fmt.Fprintf(out, "moxie: building image %q (%s)\n", name, img.State)
 			return c.BuildImage(ctx, name, out)
 		}
 	}
