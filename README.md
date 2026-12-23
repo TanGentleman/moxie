@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/moxie.svg" alt="A cat in a box with no network and no keys. Its one door leads to moxie, which adds a key or refuses." width="820">
+<img src="docs/moxie.svg" alt="A cat in a box with no network and no keys. Its one door leads to moxie, which adds a key, passes a request on or refuses it." width="820">
 
 # moxie
 
@@ -13,22 +13,22 @@
 
 </div>
 
-With Apple's [`container`](https://github.com/apple/container/releases) 1.7.1 or later:
+With Apple's [`container`](https://github.com/apple/container/releases) 1.7.1 or later, started with `container system start`:
 
 ```sh
-container system start
 git clone https://github.com/TanGentleman/moxie ~/code/moxie
 cd ~/code/moxie && scripts/build.sh
-mkdir -p ~/.local/bin && ln -sf ~/code/moxie/moxie ~/.local/bin/moxie   # or anywhere on your PATH
+mkdir -p ~/.local/bin && ln -sf ~/code/moxie/moxie ~/.local/bin/moxie
 ```
 
-```sh
-cd ~/code/my-project
-moxie                   # Pi, in this folder; the first run builds its VM image, which takes minutes
-moxie allow pypi.org    # let it reach a site
-moxie run -p offline    # only a model on your Mac
-moxie ui                # every request, allowed or refused
-```
+Then, with `~/.local/bin` on your `PATH`, in a project's folder:
+
+| | |
+| --- | --- |
+| `moxie` | run Pi here; asks for an OpenRouter key, and the first run takes minutes |
+| `moxie allow pypi.org` | let it reach a site |
+| `moxie run -p offline` | use only [a model on your Mac](docs/GUIDE.md#a-model-on-your-mac) |
+| `moxie ui` | see what each box reached or was refused |
 
 ![moxie ui: each box, and what it reached or was refused](docs/gui-boxes.png)
 

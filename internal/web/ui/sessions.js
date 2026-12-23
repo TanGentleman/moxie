@@ -7,7 +7,7 @@ export function Sessions({ app, arg }) {
   const load = () => getJSON('sessions').then(setSessions);
   useEffect(() => { load(); }, []);
   if (!sessions) return null;
-  if (!sessions.length) return html`<p class="empty">No sessions yet. Every conversation in a box is saved here as it happens.</p>`;
+  if (!sessions.length) return html`<p class="empty">No sessions yet. Conversations are saved here as they happen.</p>`;
 
   const shown = sessions.filter((s) => (s.name + s.dir + s.model).toLowerCase().includes(query.toLowerCase()));
   const open = sessions.find((s) => s.path === arg) ?? shown[0];

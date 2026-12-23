@@ -1,72 +1,7 @@
 [
   {
-    "id": "pi-proxy",
-    "configuration": {
-      "id": "pi-proxy",
-      "labels": {
-        "moxie.box": "pi-proxy"
-      },
-      "image": {
-        "descriptor": {
-          "annotations": {
-            "com.apple.containerization.image.name": "docker.io/library/pi-proxy:local",
-            "io.containerd.image.name": "docker.io/library/pi-proxy:local",
-            "org.opencontainers.image.created": "2026-12-13T07:34:23Z",
-            "org.opencontainers.image.ref.name": "local"
-          },
-          "digest": "sha256:08f4b93dc054cd0f59498474d36caf77acff22fb1472b660de8e8ba865f55809",
-          "mediaType": "application/vnd.oci.image.index.v1+json",
-          "size": 375
-        },
-        "reference": "docker.io/library/pi-proxy:local"
-      },
-      "networks": [
-        {
-          "network": "default",
-          "options": {
-            "hostname": "pi-proxy",
-            "mtu": 1280
-          }
-        },
-        {
-          "network": "pi-locked",
-          "options": {
-            "hostname": "pi-proxy",
-            "mtu": 1280
-          }
-        }
-      ],
-      "resources": {
-        "cpuOverhead": 1,
-        "cpus": 1,
-        "memoryInBytes": 1073741824
-      }
-    },
-    "status": {
-      "networks": [
-        {
-          "hostname": "pi-proxy",
-          "ipv4Address": "192.168.64.8/24",
-          "ipv4Gateway": "192.168.64.1",
-          "ipv6Address": "2001:db8::/64",
-          "macAddress": "02:00:00:00:00:00",
-          "mtu": 1280,
-          "network": "default",
-          "variant": "reserved"
-        },
-        {
-          "hostname": "pi-proxy",
-          "ipv4Address": "172.30.240.17/24",
-          "ipv4Gateway": "172.30.240.1",
-          "ipv6Address": "2001:db8::/64",
-          "macAddress": "02:00:00:00:00:00",
-          "mtu": 1280,
-          "network": "pi-locked",
-          "variant": "reserved"
-        }
-      ],
-      "startedDate": "2026-12-13T07:41:43Z",
-      "state": "running"
-    }
+    "id": "moxie-app-0a1b2c",
+    "configuration": {"labels": {"moxie.box": "moxie-app-0a1b2c"}},
+    "status": {"startedDate": "2026-12-13T07:41:43Z", "state": "running"}
   }
 ]

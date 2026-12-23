@@ -1,6 +1,6 @@
 # References
 
-Where to look things up. Checked 2026-12-22 against Apple container 1.7.1 and
+Checked 2026-12-22 against Apple container 1.7.1 and
 1.8.0, and Pi 1.11.0.
 
 ## Apple container
@@ -12,7 +12,7 @@ Where to look things up. Checked 2026-12-22 against Apple container 1.7.1 and
 - [`Vminitd.swift`](https://github.com/apple/containerization/blob/0.60.1/Sources/Containerization/Vminitd.swift): `standardSetup` brings `lo` up whatever the network.
 - [`Parser.swift`](https://github.com/apple/container/blob/1.7.1/Sources/Services/ContainerAPIService/Client/Parser.swift): `-v` splits on `:`; `--env-file` takes values literally, quotes included.
 - [Container](https://github.com/apple/container/tree/1.7.1/Sources/ContainerResource/Container) and [output](https://github.com/apple/container/tree/1.7.1/Sources/ContainerResource/Output) structs: the source of the JSON in `backend/apple.go`.
-- [Releases](https://github.com/apple/container/releases). `container machine` is not a sandbox: it mounts your home folder.
+- `container machine` is not a sandbox: it mounts your home folder.
 
 ## Pi
 
@@ -22,7 +22,7 @@ Where to look things up. Checked 2026-12-22 against Apple container 1.7.1 and
 - [Environment variables](https://pi.dev/docs/latest/environment-variables.md): `PI_OFFLINE` stops update checks and downloads.
 - [Containerization](https://pi.dev/docs/latest/containerization.md) and [RPC mode](https://pi.dev/docs/latest/rpc.md), for driving Pi from another program.
 
-To move Pi: change the version in `internal/core/files/Dockerfile`, run
+To upgrade Pi: change the version in `internal/core/files/Dockerfile`, run
 `scripts/e2e.sh`, then `moxie check` with real keys.
 
 ## git and gh
@@ -44,5 +44,5 @@ To move Pi: change the version in `internal/core/files/Dockerfile`, run
 ## The page
 
 [Preact](https://preactjs.com) and [htm](https://github.com/developit/htm),
-vendored as one file, `internal/web/ui/preact.js` (htm 3.1.1, Apache-2.0 and
-MIT). In this version an `<option>` needs an explicit `value`.
+vendored in `internal/web/ui/preact.js`. In this version an `<option>` needs an
+explicit `value`.

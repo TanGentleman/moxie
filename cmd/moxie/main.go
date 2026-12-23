@@ -32,9 +32,9 @@ const usage = `moxie runs the Pi coding agent in a box: a VM with no network car
   moxie                                Pi in this folder
   moxie run [-p PROFILE] [-C DIR] [PROMPT | -- PI-FLAGS...]
   moxie sh  [-p PROFILE] [-C DIR] [COMMAND...]
-                                       a shell, or COMMAND, in the same box
+                                       a shell, or COMMAND, in a box of its own
   moxie allow [-p PROFILE] HOST        let boxes reach a site, running ones too
-  moxie ui  [-port N] [-no-open]       the GUI: boxes, egress, sessions, profiles
+  moxie ui  [-port N] [-no-open]       the GUI: boxes, sessions, profiles, images, keys
   moxie ls                             running boxes
   moxie stop BOX
   moxie build [IMAGE]                  build an image now (run does it when needed)
@@ -126,11 +126,9 @@ func run(ctx context.Context, args []string) (int, error) {
 		return 0, c.SetSecret(args[0], value)
 	case "import":
 		for _, file := range args {
-			if err := c.ImportSession(file); err != nil {
-				return 1, err
-			}
+			err = errors.Join(err, c.ImportSession(file))
 		}
-		return 0, nil
+		return 0, err
 	case "version":
 		if info, ok := debug.ReadBuildInfo(); ok {
 			fmt.Println("moxie", info.Main.Version)

@@ -91,7 +91,6 @@ func (c *Core) Images(ctx context.Context) ([]Image, error) {
 	return images, nil
 }
 
-// BuildImage builds an image from its current Dockerfile.
 func (c *Core) BuildImage(ctx context.Context, name string, out io.Writer) error {
 	src, err := c.dockerfile(name)
 	if err != nil {

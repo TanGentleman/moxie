@@ -1,6 +1,6 @@
 # Working on moxie
 
-Read `README.md` and `docs/GUIDE.md` for what it does, `docs/DESIGN.md` for how and why.
+Read `README.md` and `docs/GUIDE.md` for what it does, `docs/DESIGN.md` for how and why, `docs/REFERENCES.md` for sources.
 
 ```sh
 go vet ./... && go test ./...    # fast; no container needed
@@ -9,7 +9,7 @@ scripts/e2e.sh                   # real boxes: on a Mac, or on Linux with Docker
 OFFLINE=1 scripts/e2e.sh         # where the internet is not reachable directly
 ```
 
-To work on the GUI without a Mac or keys: link `scripts/fake-container` onto
+To work on the GUI without a Mac or keys, with Docker and jq: link `scripts/fake-container` onto
 `PATH` as `container`, run `scripts/fake-model`, copy `scripts/test-config.json`
 to `config.json` in a new `MOXIE_HOME`, `moxie secret CANARY`, then `moxie` and `moxie ui`.
 The page is embedded, so rebuild after editing it.

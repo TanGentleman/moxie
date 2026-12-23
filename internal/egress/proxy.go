@@ -1,5 +1,5 @@
 // Package egress is a box's only way out. A box has no network card; it has
-// one Unix socket, and a Proxy answers it from the host. There are two doors:
+// one Unix socket, and a Proxy answers it from the host. It answers two kinds of request:
 //
 //	plain http        to a service, as /NAME/... or by its host: forwarded to
 //	                  its upstream, with its credential, if any, added here

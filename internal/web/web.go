@@ -116,7 +116,7 @@ func Handler(c *core.Core, token string) http.Handler {
 	})
 }
 
-// state is everything the page shows except transcripts and egress logs.
+// state is what every tab reads; sessions and egress logs load on their own.
 func state(ctx context.Context, c *core.Core) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

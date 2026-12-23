@@ -4,7 +4,7 @@
 #
 #   scripts/e2e.sh          on a Mac, with Apple's container running
 #                           on Linux, with Docker playing it (fake-container)
-#   OFFLINE=1 scripts/e2e.sh   skips the checks that need the internet
+#   OFFLINE=1 scripts/e2e.sh   skips the checks that need the internet; building the image still does
 set -uo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD

@@ -2,9 +2,10 @@
 
 ## The idea
 
-The box starts with no network and gets one door. Giving it a network and then
-blocking it (iptables in the guest, a proxy VM, a TLS interceptor) takes far more
-code, and the seal then rests on the guest's kernel.
+A box is one VM running one command, deleted when it ends. It starts with no
+network and gets one door. Giving it a network and then blocking it (iptables in
+the guest, a proxy VM, a TLS interceptor) takes far more code, and the seal then
+rests on the guest's kernel.
 
 ```
  box (VM, --network none)                    your Mac
@@ -23,26 +24,15 @@ Three facts make it this small:
    socket is relayed into the VM without any network.
 2. Each tool that needs a key can be told to speak plain http inside the box:
    Pi with `models.json`, git with `insteadOf`, gh with `http_unix_socket`. So
-   moxie can add the key without intercepting TLS, and no CA is needed.
-3. Files on the Mac can hold everything that must outlive a box. Nothing has
-   to be exported from a volume, and the CLI and GUI meet in the file system.
-
-## Words
-
-| Word | Means |
-| --- | --- |
-| box | one VM running one command; deleted when it ends |
-| profile | a kind of box and what it may reach |
-| service | an API moxie calls for a box, adding its key if it has one |
-| image | the base Dockerfile plus your lines |
-| session | one Pi conversation, a `.jsonl` file |
-| run | the record of one box, kept after it is gone |
+   moxie adds the key without intercepting TLS.
+3. Everything that must outlive a box is a file on the Mac, so the CLI and GUI
+   need no daemon between them.
 
 ## Code
 
 ```
 cmd/moxie          the CLI: flags to calls, nothing else
-internal/web       the GUI: HTTP to calls; ui/ is the page, one file per tab, no build step
+internal/web       the GUI: HTTP to calls; ui/ is the page, one file per tab
 internal/core      what moxie does; run.go's Run is the one way a box starts
 internal/egress    the proxy: what gets out, and the log of it
 internal/backend   the interface that runs boxes, and Apple's implementation
@@ -60,16 +50,15 @@ box, and on exit close the socket and record the result. In the box,
 
 ## Decisions
 
-- **Go.** One static binary with the proxy, HTTP server and page inside it,
-  from the standard library alone. That is what a download needs to be.
+- **Go.** One static binary holds the proxy, HTTP server and page, from the
+  standard library alone.
 - **The proxy lives in the `moxie run` process**, not in a daemon. If moxie dies,
   the box has no way out, and the next `moxie` run stops it. Boxes cannot affect each
   other's egress.
-- **Policy is read on each request.** That makes edits live without any
-  channel between the GUI and running boxes. If `config.json` is invalid, every
+- **Policy is read on each request**, so edits are live with no channel between
+  the GUI and running boxes. If `config.json` is invalid, every
   request is refused until it is fixed.
-- **A refused request fails at once** and shows up in the GUI to be allowed.
-  Holding it open would hang tools.
+- **A refused request fails at once.** Holding it open would hang tools.
 - **Tunnels go only to public addresses, checked after DNS**, so an allowed
   name cannot lead to the Mac or the LAN. Services may be local: only you can
   edit `config.json`.
@@ -88,39 +77,32 @@ box, and on exit close the socket and record the result. In the box,
   strict content policy.
 - **The GUI's API needs a token**, new each time `moxie ui` starts. Other
   websites, other accounts on the Mac, and boxes cannot use it.
-- **The GUI starts Pi in your terminal** instead of drawing one. Every start
-  button shows the command for it.
+- **The GUI starts Pi in your terminal** instead of drawing one.
 
 ## Another backend
 
-Implement the six methods of `backend.Backend` and keep its promise: no
-network, one mounted socket. `scripts/fake-container` shows that Docker needs
-little: it already takes the same `run` flags. Choose the backend in
-`cmd/moxie/main.go`. A remote one needs a stream in place of the socket.
+Implement `backend.Backend`, keep the promise in its package comment, and choose
+it in `cmd/moxie/main.go`. `scripts/fake-container` shows how little Docker needs.
+A remote one needs a stream in place of the socket.
 
-## Apple's container, and its next version
+## Apple's container
 
-moxie uses six commands of the `container` CLI, all in `backend/apple.go`, and
-reads two of their JSON outputs. It has run end to end on 1.7.1, with real keys
-and a push to GitHub. In 1.8.0 the source of all it uses is unchanged.
+Run end to end on 1.7.1, with real keys and a push to GitHub. 1.8.0 keeps the
+flags and JSON moxie uses, but has not been run.
 
-Apple neither documents nor tests `--network none`. So `boot.sh` looks for a
-network card in every box: if an upgrade dropped the option, moxie would refuse to
-run, not run unsealed. After an upgrade, run `scripts/e2e.sh` or `moxie check`.
+Apple neither documents nor tests `--network none`; that is why `boot.sh` checks
+for a network card. After upgrading `container`, run `scripts/e2e.sh` or `moxie check`.
 
-`scripts/e2e.sh` does not cover these; test them by hand on a Mac: *Open in
-Terminal*, *Resume*, and closing the terminal window (the box should disappear
-from `moxie ls`).
+Test by hand on a Mac: *Open in Terminal*, *Resume*, and closing the terminal
+window (the box should leave `moxie ls`).
 
 ## Not done yet, likeliest first
 
-1. A release to download, notarised for people who use a browser, and the image
-   on a registry, for a faster first run.
+1. A notarised release, and the image on a registry for a faster first run.
 2. Keys in the macOS Keychain instead of `secrets.env` (`core/secrets.go`).
 3. CPU and memory per box in the GUI (`container stats --format json`).
 4. Provider subscriptions (`/login`), which refresh tokens inside the box.
-5. Running Pi headless from the GUI (`pi --mode rpc`), which a phone view would need.
-6. A second backend.
+5. Running Pi headless from the GUI (`pi --mode rpc`), for a phone view.
 
-Left out on purpose: volumes, clone mode (`git clone`, then `moxie`), several
-config directories (`MOXIE_HOME` gives you one), and per-binary rules.
+Left out on purpose: volumes, cloning a repo for you, several config directories
+(`MOXIE_HOME` gives you one), and per-binary rules.

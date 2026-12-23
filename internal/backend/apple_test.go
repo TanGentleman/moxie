@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// testdata was captured from container 1.7.1 on a Mac, then trimmed. Refresh
-// it with: container list --format json; container image list --format json
+// testdata has the shape of container 1.7.1's output, cut to what moxie reads.
+// Compare it with: container list --format json; container image list --format json
 func recorded(t *testing.T, file string) Apple {
 	abs, _ := filepath.Abs("testdata/" + file)
 	cli := filepath.Join(t.TempDir(), "container")
@@ -20,7 +20,7 @@ func TestBoxes(t *testing.T) {
 	if err != nil || len(boxes) != 1 {
 		t.Fatalf("%v, %+v", err, boxes)
 	}
-	if b := boxes[0]; b.Name != "pi-proxy" || b.Started.IsZero() {
+	if b := boxes[0]; b.Name != "moxie-app-0a1b2c" || b.Started.IsZero() {
 		t.Errorf("%+v", b)
 	}
 }
@@ -30,7 +30,7 @@ func TestImages(t *testing.T) {
 	if err != nil || len(images) != 1 {
 		t.Fatalf("%v, %+v", err, images)
 	}
-	if i := images[0]; i.Tag != "pi-full:local" || i.Labels["pi-container.pi-version"] != "1.10.0" || i.Size == 0 || i.Created.IsZero() {
+	if i := images[0]; i.Tag != "moxie-pi:local" || i.Labels["moxie.source"] != "0123456789abcdef" || i.Size == 0 || i.Created.IsZero() {
 		t.Errorf("%+v", i)
 	}
 }

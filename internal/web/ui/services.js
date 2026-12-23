@@ -5,7 +5,7 @@ export function Services({ app }) {
   const { config } = app.state;
   const inBoxes = [...new Set(Object.values(config.profiles).flatMap((p) => Object.values(p.env ?? {})).flatMap((v) => secretsIn(v)))];
   return html`
-    <p class="empty">moxie adds these keys to requests after they leave the box. This page cannot show a saved key.</p>
+    <p class="empty">moxie adds these keys outside the box. A saved key is never shown.</p>
     ${Object.entries(config.services).map(([name, s]) => html`<section class="card service">
       <div><h2>${name}</h2><small>${s.upstream}</small></div>
       <small>${[s.pi && 'Pi models', s.git && 'git clone and push'].filter(Boolean).join(', ')}</small>

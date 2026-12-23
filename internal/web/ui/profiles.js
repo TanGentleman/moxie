@@ -43,7 +43,7 @@ export function Profiles({ app, arg }) {
       <div class="arrow"><span>one socket</span></div>
       <section class="card">
         <h3>The way out: moxie, on this Mac</h3>
-        <p><small>Changes apply at once, to running boxes too. Connections already open stay open.</small></p>
+        <p><small>Changes reach running boxes at once; open connections stay open.</small></p>
         <h4>Services <small>moxie adds the key, if there is one</small></h4>
         <div class="chips">${Object.entries(config.services).map(([s, service]) => {
           const on = p.services.includes(s);
@@ -52,7 +52,7 @@ export function Profiles({ app, arg }) {
             ${s}${on && missing && html` <a href="#services" onClick=${(e) => e.stopPropagation()}>no key</a>`}</button>`;
         })}</div>
         <h4>Sites <small>passed through over https, unread</small></h4>
-        ${p.offline ? html`<p><small>None. This profile is offline: moxie refuses to add a site, or a service that is not on this Mac.</small></p>`
+        ${p.offline ? html`<p><small>None: this profile is offline.</small></p>`
           : html`<${Hosts} hosts=${p.allow} add=${(host) => app.allow(name, host)} remove=${(host) => set((q) => (q.allow = q.allow.filter((x) => x !== host)))} />`}
         <h4>Everything else</h4>
         <p class="refused">${p.allow.includes('*') ? 'Your Mac, its network and your tailnet are refused, except through a service.' : 'Refused, and listed under the box that asked.'}</p>

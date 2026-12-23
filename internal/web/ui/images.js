@@ -13,8 +13,8 @@ export function Images({ app }) {
   return html`
     ${images.map((i) => html`<${Image} key=${i.name} app=${app} image=${i}
       users=${Object.keys(config.profiles).filter((p) => config.profiles[p].image === i.name)} />`)}
-    <p class="empty">To add tools, put the lines to add in <code>${home(dir)}/images/NAME.Dockerfile</code>, such as${' '}
-      <code>RUN apt-get update && apt-get install -y golang</code>, then pick NAME in a profile.</p>`;
+    <p class="empty">To add tools, put lines such as <code>RUN apt-get update && apt-get install -y golang</code> in${' '}
+      <code>${home(dir)}/images/NAME.Dockerfile</code>, then pick NAME in a profile.</p>`;
 }
 
 function Image({ app, image, users }) {

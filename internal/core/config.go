@@ -108,11 +108,7 @@ func (c *Core) profile(name string) (Config, Profile, error) {
 	if p, ok := cfg.Profiles[name]; ok {
 		return cfg, p, nil
 	}
-	err = fmt.Errorf("no profile %q; there are: %s", name, strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ", "))
-	if shipped, _ := ParseConfig(defaultConfig); shipped.Profiles[name].Image != "" {
-		err = fmt.Errorf("%w\nconfig.json is from before moxie had this profile. Rename it and moxie writes a new one; keys and sessions stay", err)
-	}
-	return cfg, Profile{}, err
+	return cfg, Profile{}, fmt.Errorf("no profile %q; there are: %s", name, strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ", "))
 }
 
 // local reports whether a service runs on this Mac.
