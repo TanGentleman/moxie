@@ -24,10 +24,12 @@ mkdir -p ~/.local/bin && ln -sf ~/code/pic/pic ~/.local/bin/pic   # or anywhere 
 
 ```sh
 cd ~/code/my-project
-pic                   # Pi, in this folder; the first run asks for an OpenRouter key and builds the VM image
+pic                   # Pi, in this folder; asks once for an OpenRouter key
 pic allow pypi.org    # let it reach a site
 pic ui                # watch it, and change what it may reach
 ```
+
+The first run builds the VM image, which takes a few minutes.
 
 ## Zero egress
 
