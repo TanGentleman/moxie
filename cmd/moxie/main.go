@@ -218,11 +218,21 @@ func withKeys(c *core.Core, tty bool, run func() (int, error)) (int, error) {
 			where = "The profile puts it in the box."
 		}
 		fmt.Fprintf(os.Stderr, "moxie: %s needs a key. %s\n", missing.For, where)
-		value, readErr := readSecret(missing.Name, "Enter to cancel")
+		name, value := "", ""
+		var readErr error
+		names := append([]string{missing.Name}, missing.Others...)
+		for i := 0; i < len(names) && value == "" && readErr == nil; i++ {
+			name = names[i]
+			empty := "Enter to cancel"
+			if i+1 < len(names) {
+				empty = "Enter if yours is for another provider"
+			}
+			value, readErr = readSecret(name, empty)
+		}
 		if readErr != nil || value == "" {
 			return exit, errors.Join(err, readErr)
 		}
-		if err := c.SetSecret(missing.Name, value); err != nil {
+		if err := c.SetSecret(name, value); err != nil {
 			return 1, err
 		}
 	}

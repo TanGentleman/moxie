@@ -80,7 +80,14 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	models, settings, err := c.piFiles(cfg, profile, secrets, o.Check)
+	model := profile.Model
+	if profile.Model, err = cfg.usableModel(profile, secrets); err != nil && !o.Check {
+		return 0, err
+	}
+	if profile.Model != model {
+		fmt.Fprintf(o.Stdio.Err, "moxie: no key for %s, so Pi picks a model of a provider that has one\n", model)
+	}
+	models, settings, err := c.piFiles(cfg, profile, secrets)
 	if err != nil {
 		return 0, err
 	}
@@ -337,9 +344,32 @@ func boxEnv(cfg Config, profile string, secrets map[string]string) ([]byte, erro
 	return []byte(out.String()), nil
 }
 
+// usableModel returns the profile's model, or none, which lets Pi pick, when
+// only other providers of the profile have their key: any one key is enough.
+func (cfg Config) usableModel(p Profile, secrets map[string]string) (string, error) {
+	provider, _, _ := strings.Cut(p.Model, "/")
+	_, missing := expand(cfg.Services[provider].Auth, secrets)
+	if len(missing) == 0 {
+		return p.Model, nil
+	}
+	var others []string
+	for _, name := range p.Services {
+		s := cfg.Services[name]
+		if name == provider || s.Pi == nil || s.Auth == "" {
+			continue
+		}
+		_, unset := expand(s.Auth, secrets)
+		if len(unset) == 0 {
+			return "", nil
+		}
+		others = append(others, unset[0])
+	}
+	return p.Model, MissingSecret{Name: missing[0], For: "model " + p.Model, Others: others}
+}
+
 // piFiles writes Pi's models.json, which sends each provider that has its key
 // through the proxy, and settings.json, which starts Pi on the profile's model.
-func (c *Core) piFiles(cfg Config, p Profile, secrets map[string]string, noKey bool) (models, settings []byte, err error) {
+func (c *Core) piFiles(cfg Config, p Profile, secrets map[string]string) (models, settings []byte, err error) {
 	provider, model, _ := strings.Cut(p.Model, "/")
 	providers := map[string]map[string]any{}
 	for _, name := range p.Services {
@@ -348,9 +378,6 @@ func (c *Core) piFiles(cfg Config, p Profile, secrets map[string]string, noKey b
 			continue
 		}
 		if _, missing := expand(s.Auth, secrets); len(missing) > 0 {
-			if name == provider && !noKey {
-				return nil, nil, MissingSecret{Name: missing[0], For: "model " + p.Model}
-			}
 			continue
 		}
 		entry := map[string]any{}

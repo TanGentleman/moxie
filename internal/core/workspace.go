@@ -9,7 +9,7 @@ import (
 )
 
 // workspace resolves the folder a box will share, read-write, and refuses one
-// that holds secrets or moxie's own state.
+// that holds secrets, moxie's own state or moxie itself.
 func (c *Core) workspace(dir string) (string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -39,6 +39,15 @@ func (c *Core) workspace(dir string) (string, error) {
 		if inside(dir, p) || inside(p, dir) {
 			return "", fmt.Errorf("refusing to share %s, which overlaps %s", dir, p)
 		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(exe); err != nil {
+		return "", err
+	} else if inside(exe, dir) || inside(real, dir) {
+		return "", fmt.Errorf("refusing to share %s: a box could replace the moxie you are running, %s; move that out first", dir, real)
 	}
 	return dir, nil
 }

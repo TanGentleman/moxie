@@ -11,11 +11,15 @@ import (
 // MissingSecret says that a box cannot start before a secret is set.
 type MissingSecret struct {
 	Name, For string
-	InBox     bool // the profile's env puts it in the box
+	InBox     bool     // the profile's env puts it in the box
+	Others    []string // any of these would do instead
 }
 
 func (e MissingSecret) Error() string {
 	msg := fmt.Sprintf("%s needs a key; set it with: moxie secret %s", e.For, e.Name)
+	if len(e.Others) > 0 {
+		msg += "\nAnother provider's key will do: " + strings.Join(e.Others, ", ")
+	}
 	if !e.InBox {
 		msg += "\nNo key? Run a model on this Mac: moxie run -p offline"
 	}

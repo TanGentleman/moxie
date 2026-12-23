@@ -90,6 +90,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusForbidden, "deny", "only port 443 is tunnelled, not "+r.Host)
 		case policy.Offline:
 			refuse(http.StatusForbidden, "deny", fmt.Sprintf("%s is refused: profile %q is offline", ev.Host, policy.Profile))
+		case !Allowed(policy.Allow, ev.Host) && policy.serviceAt(ev.Host) != "":
+			// Do not suggest allowing it: in a tunnel, a box can use a key of its own.
+			ev.Service = policy.serviceAt(ev.Host)
+			why := fmt.Sprintf("%s is reached through service %q of profile %q, not over https", ev.Host, ev.Service, policy.Profile)
+			if policy.Services[ev.Service].URL.Path == "" {
+				why += "; ask for http://" + ev.Host + " instead"
+			}
+			refuse(http.StatusForbidden, "deny", why)
 		case !Allowed(policy.Allow, ev.Host):
 			refuse(http.StatusForbidden, "deny", fmt.Sprintf(
 				"%s is not allowed by profile %q; ask the user to run `moxie allow -p %s %s`, then retry", ev.Host, policy.Profile, policy.Profile, ev.Host))
@@ -128,10 +136,21 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if up.Header != "" {
 				pr.Out.Header.Set(up.Header, up.Value)
 			}
+			if strings.EqualFold(up.Header, "X-Goog-Api-Key") { // Google also takes credentials here
+				query := pr.Out.URL.Query()
+				for _, name := range []string{"key", "access_token", "oauth_token"} {
+					query.Del(name)
+				}
+				pr.Out.URL.RawQuery = query.Encode()
+			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			ev.Verdict, ev.Status = "allow", resp.StatusCode
 			p.Log(ev)
+			// GitHub redirects git from a repo's old name. Over https, git would leave the service.
+			if path, ok := strings.CutPrefix(resp.Header.Get("Location"), "https://"+up.URL.Host+"/"); ok && up.URL.Path == "" {
+				resp.Header.Set("Location", "http://"+up.URL.Host+"/"+path)
+			}
 			return nil
 		},
 		ErrorHandler: func(_ http.ResponseWriter, _ *http.Request, err error) {
@@ -153,6 +172,16 @@ func (p Policy) route(r *http.Request) (name, path string) {
 	}
 	name, path, _ = strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
 	return name, path
+}
+
+// serviceAt names the service whose upstream is on host, if there is one.
+func (p Policy) serviceAt(host string) string {
+	for _, name := range slices.Sorted(maps.Keys(p.Services)) {
+		if strings.EqualFold(p.Services[name].URL.Hostname(), host) {
+			return name
+		}
+	}
+	return ""
 }
 
 func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, ev Event, refuse func(int, string, string)) {

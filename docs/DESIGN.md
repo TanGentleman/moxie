@@ -62,6 +62,12 @@ box, and on exit close the socket and record the result. In the box,
 - **Tunnels go only to public addresses, checked after DNS**, so an allowed
   name cannot lead to the Mac or the LAN. Services may be local: only you can
   edit `config.json`.
+- **GitHub is a service, not a site.** In a tunnel moxie cannot see whose token
+  is used, so a box could push to an account of its own. A service drops the
+  box's credentials, and a refusal never suggests allowing a service's host.
+- **Any one provider's key is enough.** If the profile's model has no key and
+  another of its providers does, moxie says so and lets Pi pick a model.
+- **The folder that holds the running moxie is not shared**: a box could replace it.
 - **`offline` is a rule, not a label.** A config that breaks it is invalid, so a
   later edit cannot open the box by mistake. A service is on this Mac if its
   address is a loopback one.

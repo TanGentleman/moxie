@@ -33,6 +33,13 @@ export const secretsIn = (text = '') => [...text.matchAll(/\$([A-Za-z_]\w*)/g)].
 export const missingFor = (profile, { config, missingSecrets }) =>
   secretsIn(config.services[profile?.model?.split('/')[0]]?.auth).filter((s) => missingSecrets.includes(s));
 
+// Whether another of the profile's providers has its key; then Pi picks a model of it.
+export const otherProvider = (profile, { config, missingSecrets }) =>
+  profile.services.some((name) => {
+    const { pi, auth } = config.services[name];
+    return pi && auth && !secretsIn(auth).some((s) => missingSecrets.includes(s));
+  });
+
 export const defaultProfile = (config) => config.default || 'default';
 
 // An input that saves when left or on Enter. The page redraws every 2 seconds;

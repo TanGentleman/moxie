@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -31,7 +32,7 @@ func TestConfigRefusals(t *testing.T) {
 	for name, bad := range map[string]string{
 		"unknown field":       strings.Replace(good, `"allow"`, `"alow"`, 1),
 		"unknown service":     strings.Replace(good, `"github-api"]`, `"gihtub-api"]`, 1),
-		"not a host":          strings.Replace(good, `"github.com"`, `"https://github.com"`, 1),
+		"not a host":          strings.Replace(good, `["*"]`, `["https://github.com"]`, 1),
 		"model not a service": strings.Replace(good, `"openrouter/`, `"github/`, 1),
 		"no default":          strings.Replace(good, `"default"`, `"main"`, 1),
 		"bad memory":          strings.Replace(good, `"4G"`, `"lots"`, 1),
@@ -39,7 +40,7 @@ func TestConfigRefusals(t *testing.T) {
 		"no context":          strings.Replace(good, `"contextWindow": 65536`, `"contextWindow": 0`, 1),
 		"offline, remote":     strings.Replace(good, `http://127.0.0.1:8000`, `https://example.com`, 1),
 		"offline, by a name":  strings.Replace(good, `http://127.0.0.1:8000`, `http://127.0.0.1.example.com`, 1),
-		"offline, a site":     strings.Replace(good, `"allow": []`, `"allow": ["a.com"]`, 1),
+		"offline, a site":     strings.Replace(good, "[\"local\"],\n      \"allow\": []", "[\"local\"],\n      \"allow\": [\"a.com\"]", 1),
 		"offline, a service":  strings.Replace(good, `["local"]`, `["local", "github"]`, 1),
 	} {
 		if bad == good {
@@ -70,6 +71,49 @@ func TestPolicyAddsSecrets(t *testing.T) {
 	}
 	if up := p.Services["openai"]; up.Missing != "OPENAI_API_KEY" {
 		t.Errorf("openai has no key, yet goes out: %+v", up)
+	}
+}
+
+// In a tunnel to GitHub or a provider, a box could use an account of its own.
+func TestDefaultProfileOpensNoTunnel(t *testing.T) {
+	c := testCore(t)
+	if p, err := c.policy("default"); err != nil || len(p.Allow) > 0 || p.Services["github"].URL == nil {
+		t.Errorf("%v, %+v", err, p)
+	}
+}
+
+func TestAnyProviderKeyIsEnough(t *testing.T) {
+	c := testCore(t)
+	fake := &fakeBackend{}
+	c.Backend = fake
+	run := func() (string, error) {
+		var notes strings.Builder
+		_, err := c.Run(t.Context(), RunOptions{Profile: "default", Dir: t.TempDir(), Stdio: backend.Stdio{Err: &notes}})
+		return notes.String(), err
+	}
+	settings := func() string {
+		for _, m := range fake.spec.Mounts {
+			if m.Box == "/moxie/run" {
+				data, _ := os.ReadFile(filepath.Join(m.Host, "settings.json"))
+				return string(data)
+			}
+		}
+		return ""
+	}
+
+	c.SetSecret("GITHUB_TOKEN", "not a provider's")
+	var missing MissingSecret
+	if _, err := run(); !errors.As(err, &missing) || missing.Name != "OPENROUTER_API_KEY" ||
+		!slices.Equal(missing.Others, []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"}) {
+		t.Errorf("without a key: %#v", err)
+	}
+	c.SetSecret("ANTHROPIC_API_KEY", "k")
+	if notes, err := run(); err != nil || !strings.Contains(notes, "Pi picks") || strings.Contains(settings(), "defaultModel") {
+		t.Errorf("with another key: %v, %q, %s", err, notes, settings())
+	}
+	c.SetSecret("OPENROUTER_API_KEY", "k")
+	if notes, err := run(); err != nil || notes != "" || !strings.Contains(settings(), `"defaultProvider": "openrouter"`) {
+		t.Errorf("with its key: %v, %q, %s", err, notes, settings())
 	}
 }
 
@@ -183,6 +227,18 @@ func TestWorkspaceRefusals(t *testing.T) {
 		if _, err := c.workspace(d); err == nil {
 			t.Errorf("shared %s", d)
 		}
+	}
+}
+
+// A box that can replace moxie runs on the Mac the next time moxie does.
+func TestWorkspaceRefusesMoxieItself(t *testing.T) {
+	c := testCore(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.workspace(filepath.Dir(exe)); err == nil || !strings.Contains(err.Error(), "replace the moxie") {
+		t.Errorf("got %v", err)
 	}
 }
 

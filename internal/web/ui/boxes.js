@@ -1,5 +1,5 @@
 // Boxes: start one, see what runs and ran, and what each one tried to reach.
-import { html, useState, useEffect, getJSON, request, home, ago, missingFor, defaultProfile, Launch, Select } from './lib.js';
+import { html, useState, useEffect, getJSON, request, home, ago, missingFor, otherProvider, defaultProfile, Launch, Select } from './lib.js';
 
 export function Boxes({ app, arg }) {
   const { runs, boxes, config } = app.state;
@@ -36,7 +36,9 @@ function NewBox({ app, profiles, dirs }) {
         <${Select} options=${profiles} value=${profile} onChange=${setProfile} /></label>
     </div>
     <small>${chosen?.about} ${chosen?.model && `Model: ${chosen.model}.`}
-      ${missing.length > 0 && html` <a href="#services">Set ${missing[0]}</a>, <a href="#profiles/${profile}">pick another model</a>, or use a profile with a model on this Mac.`}</small>
+      ${missing.length > 0 && (otherProvider(chosen, app.state)
+        ? html` It has no key, so Pi picks a model of a provider that has one. <a href="#services">Set ${missing[0]}</a>, or <a href="#profiles/${profile}">pick another model</a>.`
+        : html` <a href="#services">Set ${missing[0]}</a> or another provider's key, <a href="#profiles/${profile}">pick another model</a>, or use a profile with a model on this Mac.`)}</small>
     <${Launch} app=${app} profile=${profile} dir=${value} />
   </section>`;
 }
@@ -63,12 +65,13 @@ function Detail({ app, run, live }) {
     <table>${byHost(events).map((h) => html`
       <tr class=${h.verdict}>
         <td class="verdict">${{ allow: 'allowed', deny: 'refused', error: 'failed' }[h.verdict]}</td>
-        <td><strong>${h.host}</strong> ${h.service && html`<span class="tag">through ${h.service}</span>`}
+        <td><strong>${h.host}</strong> ${h.service && h.request !== 'CONNECT' && html`<span class="tag">through ${h.service}</span>`}
           <small>${h.verdict === 'error' ? h.detail : h.requests.join(', ')}</small></td>
         <td class="num">${h.count}×</td>
         <td class="num"><small>${ago(h.time)}</small></td>
         <td>${h.verdict === 'deny' && h.request === 'CONNECT' && profile && !profile.offline && (profile.allow.includes(h.host)
           ? html`<small>allowed now</small>`
+          : h.service ? html`<small>only as a service</small>`
           : html`<button onClick=${() => app.allow(run.profile, h.host)} title="Also applies to running boxes of this profile">Allow in ${run.profile}</button>`)}</td>
       </tr>`)}</table>
   </section>`;

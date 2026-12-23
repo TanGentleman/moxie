@@ -25,6 +25,13 @@ Checked 2026-12-22 against Apple container 1.7.1 and
 To upgrade Pi: change the version in `internal/core/files/Dockerfile`, run
 `scripts/e2e.sh`, then `moxie check` with real keys.
 
+## Providers
+
+What makes a provider a way out:
+
+- OpenRouter: [web fetch](https://openrouter.ai/docs/guides/features/server-tools/web-fetch.md) of any URL.
+- OpenAI: [remote MCP servers](https://developers.openai.com/api/docs/guides/tools-connectors-mcp), at any address.
+
 ## git and gh
 
 - [`url.BASE.insteadOf`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-urlltbasegtinsteadOf); `git remote -v` shows the rewritten URL, and gh reads the host from it.

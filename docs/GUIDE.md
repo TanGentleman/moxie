@@ -6,9 +6,10 @@ ahead of time.
 
 ## Models and keys
 
-- **OpenRouter:** `moxie` asks for the key.
-- **Anthropic, OpenAI or Google:** `moxie secret ANTHROPIC_API_KEY` (or
-  `OPENAI_API_KEY`, `GEMINI_API_KEY`), then change the profile's model in `moxie ui`.
+- **A model provider:** `moxie` asks for an OpenRouter key; press Enter to give
+  one for Anthropic, OpenAI or Google instead. Any one is enough. Without
+  OpenRouter's, Pi picks a model of a provider that has a key; to choose, set
+  the profile's model in `moxie ui`.
 - **GitHub:** `moxie secret GITHUB_TOKEN`. Without it git can read public repos, and gh does not work.
   Use a fine-grained token for only the repos you need, with *Contents* and
   *Pull requests* read and write.
@@ -68,6 +69,10 @@ once; open connections stay open.
 
 - **`allow`** lists sites passed through untouched: `pypi.org`, `*.npmjs.org`
   or `*`. moxie sees the name, not the content. Only public addresses, only https.
+  Do not allow the host of a service, such as `github.com`: a box could then
+  send your files to an account of its own there. git and gh do not need it, and
+  curl can use `http://github.com`. For raw files and release downloads, allow
+  `raw.githubusercontent.com` and `release-assets.githubusercontent.com`.
 - **`services`** names APIs moxie calls for the box, adding the key if there is one.
   To add one:
 
@@ -98,7 +103,8 @@ All of it is in `~/.moxie`:
 `moxie import ~/.pi/agent/sessions/*/*.jsonl` adopts sessions from a Pi on the Mac.
 
 An upgrade never changes your `config.json`. To get the profiles of a newer moxie,
-rename it and run moxie; keys and sessions stay.
+rename it and run moxie; keys and sessions stay. If yours is from before
+2026-12-23, remove the GitHub sites from `default`.
 
 ## What the box protects
 
@@ -109,7 +115,10 @@ if Pi or something it installs turns hostile.
 
 - Pi can change anything in the folder you share, git hooks and build scripts
   included. Review before you run it, or share a clone you only pull from.
-- Pi can send what it reads to anything you allow. GitHub counts.
+- Pi can send what it reads to anything you allow. GitHub counts, as far as your
+  token reaches.
+- Model providers count too: some fetch web pages or call other servers when a
+  request [asks them to](REFERENCES.md#providers). If nothing may leave, use `offline`.
 - Pi can use a service's key while it runs, but not copy it. A key in `env` it can.
 - Your model server is outside the box. What it sends is up to it.
 - A box is limited in CPU and memory, not in how much it writes to your disk.

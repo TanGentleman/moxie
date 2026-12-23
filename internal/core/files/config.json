@@ -5,7 +5,7 @@
       "image": "pi",
       "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
       "services": ["openrouter", "anthropic", "openai", "google", "github", "github-api"],
-      "allow": ["github.com", "*.github.com", "*.githubusercontent.com"],
+      "allow": [],
       "cpus": 4,
       "memory": "4G"
     },

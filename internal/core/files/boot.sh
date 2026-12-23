@@ -25,8 +25,9 @@ else cat >> ~/.pi/agent/AGENTS.md <<END
 
 You run in a sealed box. Only some sites are reachable, by https. When a tool
 reports 403 from the proxy, do not look for a way around it: ask the user to
-run \`moxie allow -p $MOXIE_PROFILE HOST\` on their Mac, then retry. Keys are added
-outside the box, so "held-by-moxie" in place of one is right.
+run \`moxie allow -p $MOXIE_PROFILE HOST\` on their Mac, then retry. GitHub is the
+exception: use git and gh, or curl with http://github.com, not https. Keys are
+added outside the box, so "held-by-moxie" in place of one is right.
 END
 fi
 

@@ -78,6 +78,60 @@ func TestServiceByHost(t *testing.T) {
 	}
 }
 
+// Google takes a key in the query too: a box must not get to use its own.
+func TestServiceDropsKeysInTheQuery(t *testing.T) {
+	u, policy, _ := start(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "alt=sse" || r.Header.Get("X-Goog-Api-Key") != "real" {
+			t.Errorf("upstream got %q with %q", r.URL.RawQuery, r.Header.Get("X-Goog-Api-Key"))
+		}
+	})
+	policy.Services["api"] = Upstream{URL: policy.Services["api"].URL, Header: "x-goog-api-key", Value: "real"}
+	for _, query := range []string{"key=mine", "%6bey=mine", "access_token=mine", "key=a&key=b"} {
+		if status := raw(t, u, "GET /api/files?alt=sse&"+query+" HTTP/1.1\r\nHost: x\r\n\r\n"); !strings.Contains(status, " 200") {
+			t.Errorf("%s: %q", query, status)
+		}
+	}
+}
+
+// A renamed repo redirects to https, where git would leave the service.
+func TestRedirectStaysOnTheService(t *testing.T) {
+	var to string
+	u, policy, _ := start(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", to)
+		w.WriteHeader(http.StatusMovedPermanently)
+	})
+	host := *policy.Services["api"].URL
+	host.Path = ""
+	policy.Services["git"] = Upstream{URL: &host}
+	for location, want := range map[string]string{
+		"https://" + host.Host + "/new/name?a=b": "http://" + host.Host + "/new/name?a=b",
+		"https://elsewhere.com/x":                "https://elsewhere.com/x",
+		"https://" + host.Host + ".evil.com/x":   "https://" + host.Host + ".evil.com/x",
+	} {
+		to = location
+		req, _ := http.NewRequest("GET", u.String()+"/git/old/name", nil)
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Location"); got != want {
+			t.Errorf("%s became %s, want %s", location, got, want)
+		}
+	}
+}
+
+// A tunnel to a service's host would let a box use a key of its own there.
+func TestRefusalDoesNotSuggestAllowingAService(t *testing.T) {
+	u, policy, log := start(t, func(http.ResponseWriter, *http.Request) { t.Error("went out") })
+	github, _ := url.Parse("https://github.com")
+	policy.Services["github"] = Upstream{URL: github}
+	raw(t, u, "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n")
+	if e := (*log)[0]; e.Verdict != "deny" || e.Service != "github" || strings.Contains(e.Detail, "moxie allow") {
+		t.Errorf("logged %+v", e)
+	}
+}
+
 func TestTunnelHalfClose(t *testing.T) {
 	site, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer site.Close()

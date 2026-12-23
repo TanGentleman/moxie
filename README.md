@@ -18,18 +18,18 @@ With Apple's [`container`](https://github.com/apple/container/releases) 1.7.1 or
 ```sh
 git clone https://github.com/TanGentleman/moxie ~/code/moxie
 cd ~/code/moxie && scripts/build.sh
-mkdir -p ~/.local/bin && ln -sf ~/code/moxie/moxie ~/.local/bin/moxie
+mkdir -p ~/.local/bin && mv moxie ~/.local/bin/
 ```
 
 Then, with `~/.local/bin` on your `PATH`, in a project's folder:
 
 | | |
 | --- | --- |
-| `moxie` | run Pi here; asks for an OpenRouter key, and the first run takes minutes |
+| `moxie` | run Pi here; asks for a key (OpenRouter, Anthropic, OpenAI or Google), and the first run takes minutes |
 | `moxie allow pypi.org` | let it reach a site |
 | `moxie run -p offline` | use only [a model on your Mac](docs/GUIDE.md#a-model-on-your-mac) |
 | `moxie ui` | see what each box reached or was refused |
 
 ![moxie ui: each box, and what it reached or was refused](docs/gui-boxes.png)
 
-[Guide](docs/GUIDE.md) · [Limits](docs/GUIDE.md#limits) · [Design](docs/DESIGN.md) · [Working on moxie](AGENTS.md)
+[Guide](docs/GUIDE.md) · [Limits](docs/GUIDE.md#limits) · [Design](docs/DESIGN.md) · [Working on moxie](AGENTS.md) · [MIT](LICENSE)
