@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TanGentleman/pi-container/internal/backend"
-	"github.com/TanGentleman/pi-container/internal/egress"
+	"pic/internal/backend"
+	"pic/internal/egress"
 )
 
 func testCore(t *testing.T) *Core {

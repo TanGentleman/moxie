@@ -15,7 +15,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/TanGentleman/pi-container/internal/core"
+	"pic/internal/core"
 )
 
 //go:embed ui

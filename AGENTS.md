@@ -1,6 +1,6 @@
 # Working on pic
 
-Read `README.md` for what it does and `docs/DESIGN.md` for how and why.
+Read `README.md` and `docs/GUIDE.md` for what it does, `docs/DESIGN.md` for how and why.
 
 ```sh
 go vet ./... && go test ./...    # fast; no container needed

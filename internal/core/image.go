@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TanGentleman/pi-container/internal/backend"
+	"pic/internal/backend"
 )
 
 //go:embed files/Dockerfile

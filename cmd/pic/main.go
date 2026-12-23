@@ -22,9 +22,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/TanGentleman/pi-container/internal/backend"
-	"github.com/TanGentleman/pi-container/internal/core"
-	"github.com/TanGentleman/pi-container/internal/web"
+	"pic/internal/backend"
+	"pic/internal/core"
+	"pic/internal/web"
 )
 
 const usage = `pic runs the Pi coding agent in a box: a VM with no network card and none of your keys.

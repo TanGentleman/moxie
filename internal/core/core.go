@@ -18,7 +18,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/TanGentleman/pi-container/internal/backend"
+	"pic/internal/backend"
 )
 
 type Core struct {

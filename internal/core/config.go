@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TanGentleman/pi-container/internal/egress"
+	"pic/internal/egress"
 )
 
 // Config is config.json. It is read again on every use, so an edit by hand

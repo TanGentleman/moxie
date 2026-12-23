@@ -1,3 +1,3 @@
-module github.com/TanGentleman/pi-container
+module pic
 
 go 1.25
