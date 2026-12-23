@@ -21,8 +21,10 @@ chmod +x ~/.local/bin/pic
 cd ~/code/my-project && pic      # asks for your OpenRouter key, builds the image once, starts Pi
 ```
 
-For another provider, first run `pic secret ANTHROPIC_API_KEY` (or `OPENAI_`,
-`GEMINI_`) and change the profile's model in `pic ui`. For GitHub, run
+OpenRouter is only the default. For Anthropic, OpenAI or Google, run
+`pic secret ANTHROPIC_API_KEY` (or `OPENAI_`, `GEMINI_`) and change the
+profile's model in `pic ui`. For no key at all, see
+[a model on your Mac](#a-model-on-your-mac). For GitHub, run
 `pic secret GITHUB_TOKEN`; without it Pi can only read public repos. `pic check`
 proves the seal and the keys. From source: `scripts/build.sh`.
 
@@ -47,12 +49,13 @@ session stay. `/login` inside a box is lost with it, so use `pic secret`.
 
 ## Profiles
 
-A profile is a kind of box and what it may reach. Two come ready:
+A profile is a kind of box and what it may reach. Three come ready:
 
 | Profile | Reaches |
 | --- | --- |
 | `default` | model providers you have a key for, and GitHub |
 | `open` | the same, and any public https site |
+| `offline` | only a model server on this Mac |
 
 ![A profile: the box on the left, its way out on the right](docs/gui-profiles.png)
 
@@ -70,17 +73,24 @@ changes reach running boxes at once.
 
   `$NAME` is a secret. `pi` makes it a Pi model provider: `{}` for one Pi
   knows by that name, else its entry in Pi's
-  [`models.json`](https://pi.dev/docs/latest/models-configuration.md). A model
-  server on your Mac needs that:
-
-  ```json
-  "local": {"upstream": "http://127.0.0.1:8090/v1", "pi": {"api": "openai-completions", "models": [{"id": "local", "contextWindow": 65536, "maxTokens": 16384}]}}
-  ```
-
-  A profile with only that service, the model `local/local` and an empty
-  `allow` lets nothing leave the Mac.
+  [`models.json`](https://pi.dev/docs/latest/models-configuration.md).
 - **`env`** puts variables in the box. `{"NPM_TOKEN": "$NPM_TOKEN"}` hands Pi
   the real secret, so use it only for what no service covers.
+
+## A model on your Mac
+
+Start any server with an OpenAI-compatible API: llama.cpp, Ollama, LM Studio.
+In `pic ui`, under *Services*, set the address of `local` (Ollama's is
+`http://127.0.0.1:11434/v1`), the model's name as the server knows it, and the
+context the server gives it. Then:
+
+```sh
+pic run -p offline
+```
+
+`127.0.0.1` is your Mac: pic makes the call, not the box, so the server need
+not listen on a network. For a local model with GitHub, add the `github`
+services to the profile, or `local` to `default`.
 
 ## Your files
 

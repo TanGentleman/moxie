@@ -17,6 +17,15 @@
       "allow": ["*"],
       "cpus": 4,
       "memory": "4G"
+    },
+    "offline": {
+      "about": "Only a model server on this Mac. Needs no key; nothing leaves the machine.",
+      "image": "pi",
+      "model": "local/local",
+      "services": ["local"],
+      "allow": [],
+      "cpus": 4,
+      "memory": "4G"
     }
   },
   "services": {
@@ -39,6 +48,10 @@
       "upstream": "https://generativelanguage.googleapis.com/v1beta",
       "auth": "x-goog-api-key: $GEMINI_API_KEY",
       "pi": {}
+    },
+    "local": {
+      "upstream": "http://127.0.0.1:8090/v1",
+      "pi": {"api": "openai-completions", "models": [{"id": "local", "contextWindow": 65536, "maxTokens": 16384}]}
     },
     "github": {
       "upstream": "https://github.com",

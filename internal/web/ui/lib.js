@@ -31,6 +31,10 @@ export const secretsOf = (service, state) =>
   [...(service.auth ?? '').matchAll(/\$([A-Za-z_]\w*)/g)]
     .map(([, name]) => ({ name, set: !state.missingSecrets.includes(name) }));
 
+// The secrets that a profile's model still needs.
+export const missingFor = (profile, state) =>
+  secretsOf(state.config.services[profile?.model?.split('/')[0]] ?? {}, state).filter((s) => !s.set).map((s) => s.name);
+
 // Starts Pi: shows the exact command, and can open a terminal with it.
 export function Launch({ app, profile, dir, session, label = 'Open in Terminal' }) {
   const [copied, setCopied] = useState(false);

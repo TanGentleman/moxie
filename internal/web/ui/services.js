@@ -9,8 +9,23 @@ export function Services({ app }) {
       <div><h2>${name}</h2><small>${s.upstream}</small></div>
       <small class="kind">${[s.pi && 'Pi models', s.git && 'git clone and push'].filter(Boolean).join(', ')}</small>
       <div class="keys">${secretsOf(s, app.state).map((k) => html`<${Key} app=${app} ...${k} />`)}
+        ${s.pi?.models?.length > 0 && html`<${Server} app=${app} name=${name} service=${s} />`}
         ${!s.auth && html`<small>needs no key</small>`}</div>
     </section>`)}`;
+}
+
+// A model server of your own: where it listens and what it calls its model.
+function Server({ app, name, service }) {
+  const model = service.pi.models[0];
+  const field = (value, change) => ({ value, onChange: (e) => app.edit((c) => change(c.services[name], e.target.value.trim(), c)) });
+  return html`<div class="fields">
+    <label class="grow">Address <input ...${field(service.upstream, (s, v) => (s.upstream = v))} /></label>
+    <label>Model <input ...${field(model.id, (s, v, c) => {
+      s.pi.models[0].id = v;
+      for (const p of Object.values(c.profiles)) if (p.model === `${name}/${model.id}`) p.model = `${name}/${v}`;
+    })} /></label>
+    <label>Context <input type="number" ...${field(model.contextWindow, (s, v) => (s.pi.models[0].contextWindow = Number(v)))} /></label>
+  </div>`;
 }
 
 function Key({ app, name, set }) {

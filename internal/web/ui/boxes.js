@@ -1,5 +1,5 @@
 // Boxes: start one, see what runs and ran, and what each one tried to reach.
-import { html, useState, useEffect, getJSON, request, home, ago, Launch, Select, Empty } from './lib.js';
+import { html, useState, useEffect, getJSON, request, home, ago, missingFor, Launch, Select, Empty } from './lib.js';
 
 export function Boxes({ app, arg }) {
   const { runs, boxes, config } = app.state;
@@ -25,6 +25,8 @@ function NewBox({ app, profiles, dirs }) {
   const [dir, setDir] = useState(null);
   const [profile, setProfile] = useState('default');
   const value = dir ?? dirs[0] ?? '';
+  const chosen = app.state.config.profiles[profile];
+  const missing = missingFor(chosen, app.state);
   return html`<section class="card new">
     <div class="fields">
       <label class="grow">Folder to share
@@ -33,7 +35,8 @@ function NewBox({ app, profiles, dirs }) {
       <label>Profile
         <${Select} options=${profiles} value=${profile} onChange=${setProfile} /></label>
     </div>
-    <small>${app.state.config.profiles[profile]?.about}</small>
+    <small>${chosen?.about} ${chosen?.model && `Model: ${chosen.model}.`}
+      ${missing.length > 0 && html` <a href="#services">Set ${missing[0]}</a>, or <a href="#profiles/${profile}">pick another model</a>.`}</small>
     <${Launch} app=${app} profile=${profile} dir=${value} />
   </section>`;
 }

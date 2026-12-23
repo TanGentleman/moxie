@@ -1,5 +1,5 @@
 // Profiles: a picture of a kind of box and its way out, edited in place.
-import { html, useState, secretsOf, Select } from './lib.js';
+import { html, useState, secretsOf, missingFor, Select } from './lib.js';
 
 export function Profiles({ app, arg }) {
   const { config, images } = app.state;
@@ -27,7 +27,9 @@ export function Profiles({ app, arg }) {
         <h3>The box</h3>
         <p><small>A VM with no network card and none of your keys. Changes apply to the next box.</small></p>
         <label>Image <${Select} options=${images?.map((i) => i.name) ?? [p.image]} value=${p.image} onChange=${(v) => set((q) => (q.image = v))} /></label>
-        <label>Model <input ...${field('model')} placeholder="service/model, or empty for Pi's choice" /></label>
+        <label>Model <input ...${field('model')} placeholder="Pi's choice" /></label>
+        <p><small>One of ${p.services.filter((s) => config.services[s].pi).join(', ')}, then / and its name for the model.
+          Empty lets Pi pick. ${missingFor(p, app.state).map((s) => html`<a href="#services">Set ${s}</a> to use this one.`)}</small></p>
         <div class="fields">
           <label>CPUs <input type="number" min="1" ...${field('cpus', Number)} /></label>
           <label>Memory <input ...${field('memory')} /></label>
