@@ -15,6 +15,7 @@ die() { echo "not migrated: $*" >&2; exit 1; }
 
 [ -f "$old/config.json" ] || die "there is no pic folder at $old"
 [ ! -e "$new" ] && [ ! -L "$new" ] || die "$new already exists; move it away first"
+[ -d "$(dirname "$new")" ] || die "there is no folder $(dirname "$new")"
 for tool in container jq pgrep; do
   command -v $tool >/dev/null || die "this needs $tool"
 done
@@ -32,7 +33,10 @@ for run in "$old"/runs/pic-*; do
   [ -d "$run" ] || continue
   id=moxie-${run##*/pic-}
   if [ -f "$run/run.json" ]; then
-    jq --arg id "$id" '.id = $id' "$run/run.json" >"$run/run.json.new"
+    jq --arg id "$id" '.id = $id' "$run/run.json" >"$run/run.json.new" || {
+      rm -f "$run/run.json.new"
+      die "cannot read $run/run.json; delete that folder, a past box's record, and run this again"
+    }
     chmod 600 "$run/run.json.new"
     mv "$run/run.json.new" "$run/run.json"
   fi
@@ -52,13 +56,18 @@ container image list --format json |
     container image delete "$image" >/dev/null </dev/null && echo "deleted the image $image" || echo "could not delete the image $image"
   done || echo "could not list the old images; see: container image list"
 
+# One chain, so that a failed build leaves pic in place. No comments in it: zsh
+# would run them.
 cat <<END
 
 Next, in $(cd "$(dirname "$0")/.." && pwd):
 
-  git fetch origin moxie && git checkout moxie && scripts/build.sh
-  ln -sf "\$PWD/moxie" ~/.local/bin/moxie
-  rm -f ~/.local/bin/pic pic      # or an old pic starts over in a new ~/.pic
-
-If your shell sets PIC_HOME, set MOXIE_HOME instead.
+  git fetch origin && git switch moxie && scripts/build.sh &&
+    ln -sf "\$PWD/moxie" ~/.local/bin/moxie && rm -f ~/.local/bin/pic pic
 END
+if [ "$new" != "$HOME/.moxie" ]; then echo; echo "Keep MOXIE_HOME=$new set in your shell."; fi
+if [ -n "${PIC_HOME:-}" ]; then echo; echo "Your shell sets PIC_HOME; remove that."; fi
+jq -e .profiles.offline "$new/config.json" >/dev/null || {
+  echo; echo "Your config.json is from before the offline profile. To get it, rename that file and"
+  echo "run moxie, which writes a new one; keys and sessions stay, your edits to it do not."
+}
