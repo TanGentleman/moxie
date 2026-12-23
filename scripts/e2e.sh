@@ -19,6 +19,7 @@ if ! command -v container >/dev/null; then
 fi
 "$root/scripts/fake-model" >"$PIC_HOME/model.log" &
 model=$!
+disown # or bash reports its end as if something broke
 trap 'kill $model; rm -rf "$PIC_HOME" "$work"' EXIT
 
 bad=0
