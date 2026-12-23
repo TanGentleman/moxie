@@ -1,8 +1,6 @@
 package core
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,10 +67,4 @@ var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
 func slug(dir string) string {
 	s := strings.Trim(notSlug.ReplaceAllString(strings.ToLower(filepath.Base(dir)), "-"), "-")
 	return strings.TrimRight(s[:min(len(s), 20)], "-")
-}
-
-// folderID names a project's session folder: readable, and unique per path.
-func folderID(dir string) string {
-	sum := sha256.Sum256([]byte(dir))
-	return slug(dir) + "-" + hex.EncodeToString(sum[:4])
 }

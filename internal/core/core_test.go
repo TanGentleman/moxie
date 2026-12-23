@@ -26,12 +26,6 @@ func testCore(t *testing.T) *Core {
 	return c
 }
 
-func TestDefaultConfigIsValid(t *testing.T) {
-	if _, err := testCore(t).Config(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestConfigRefusals(t *testing.T) {
 	good := string(defaultConfig)
 	for name, bad := range map[string]string{
@@ -194,7 +188,7 @@ func TestWorkspaceRefusals(t *testing.T) {
 
 func TestSessions(t *testing.T) {
 	c := testCore(t)
-	app := folderID("/code/app")
+	app := sessionFolder("/code/app", false)
 	dir := c.path("sessions", app)
 	os.MkdirAll(dir, 0o700)
 	os.WriteFile(filepath.Join(dir, "a.jsonl"), []byte(`{"type":"session","id":"s1","cwd":"/code/app"}

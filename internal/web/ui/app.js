@@ -16,10 +16,9 @@ function App() {
   const [route, setRoute] = useState(location.hash.slice(1) || 'boxes');
 
   const refresh = () => getJSON('state').then(setState, (e) => setError(e.message));
+  const queue = (what) => (edits = edits.then(() => app.act(what)));
   const app = {
     state,
-    refresh,
-    go: (to) => (location.hash = to),
     // Do something that may fail, then show the result.
     act: async (what) => {
       setError('');
@@ -28,13 +27,12 @@ function App() {
     },
     // Change config.json; the server refuses an invalid one. Edits queue, and
     // each starts from the file as it is, so none undoes another.
-    edit: (change) => app.queue(async () => {
+    edit: (change) => queue(async () => {
       const config = await getJSON('config');
       change(config);
       await request('PUT', 'config', JSON.stringify(config));
     }),
-    allow: (profile, host) => app.queue(() => request('POST', `profiles/${profile}/allow`, host)),
-    queue: (what) => (edits = edits.then(() => app.act(what))),
+    allow: (profile, host) => queue(() => request('POST', `profiles/${profile}/allow`, host)),
   };
 
   useEffect(() => {

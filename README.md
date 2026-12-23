@@ -124,12 +124,12 @@ All of it is in `~/.pic`:
 | `secrets.env` | keys, readable only by you |
 | `agent/` | Pi's folder for every box: `AGENTS.md`, `skills/`, `extensions/`, `settings.json` |
 | `images/NAME.Dockerfile` | lines added to the base image, such as `RUN apt-get update && apt-get install -y golang`; use it with `"image": "NAME"` |
-| `sessions/` | every conversation, one folder per project, and one for its offline boxes |
+| `sessions/` | every conversation, by project |
 | `runs/` | per box: what it was given, and `egress.jsonl`, for 30 days |
 
 `pic import ~/.pi/agent/sessions/*/*.jsonl` adopts sessions from a Pi on the Mac.
 
-pic never changes an existing `config.json`. To get the profiles of a newer pic,
+An upgrade never changes your `config.json`. To get the profiles of a newer pic,
 rename it and run pic; keys and sessions stay.
 
 ## What the box does and does not protect
@@ -154,7 +154,7 @@ It does not protect:
 to do. [docs/REFERENCES.md](docs/REFERENCES.md) links what it is built on.
 [AGENTS.md](AGENTS.md) is for changing it.
 
-**Coming from tan-toolchains v10?** First push any work in clone volumes and run
-`clear.sh save` for each instance. Then `cp ~/.pic/config/env ~/.pic/secrets.env`,
-and `pic import` the `.jsonl` files under `~/.pic/backups`. The rest of it stays
-on the branch `container-bootstrap-9`.
+**Coming from the shell version (branch `container-bootstrap-9`)?** First push any
+work in clone volumes and run `clear.sh save` for each instance. Then
+`cp ~/.pic/config/env ~/.pic/secrets.env`, and `pic import` the `.jsonl` files
+under `~/.pic/backups`. The rest of it stays on that branch.

@@ -14,6 +14,7 @@ func TestParse(t *testing.T) {
 		"run -p offline hi":           "run offline hi",
 		"run -- --continue -p x":      "run  --continue|-p|x",
 		"run hi -- --continue":        "run  hi|--continue",
+		"run hi -- a -- b":            "run  hi|a|--|b",
 		"-p offline -- --continue":    "run offline --continue",
 		"sh -p offline ls -la":        "sh offline ls|-la",
 		"check -p offline":            "check offline ",

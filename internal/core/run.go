@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	_ "embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,17 +59,12 @@ type RunOptions struct {
 	Dir     string
 	Command []string
 	Stdio   backend.Stdio
-	NoKey   bool // start even if the profile's model has no key
-	Report  bool // when it ends, say on Stdio.Err what the box reached
+	Check   bool // for Check: start even if the model has no key, and print no summary
 }
 
 // Run starts a box; nothing else does. It returns the command's exit status.
 func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
-	cfg, err := c.Config()
-	if err != nil {
-		return 0, err
-	}
-	profile, err := cfg.profile(o.Profile)
+	cfg, profile, err := c.profile(o.Profile)
 	if err != nil {
 		return 0, err
 	}
@@ -86,7 +80,7 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	models, settings, err := c.piFiles(cfg, profile, secrets, o.NoKey)
+	models, settings, err := c.piFiles(cfg, profile, secrets, o.Check)
 	if err != nil {
 		return 0, err
 	}
@@ -96,7 +90,9 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 
 	// What the box is given: box/ is mounted, the rest stays on the host.
 	c.pruneRuns(ctx)
-	id := "pic-" + slug(dir) + "-" + randomHex(3)
+	random := make([]byte, 3)
+	rand.Read(random)
+	id := fmt.Sprintf("pic-%s-%x", slug(dir), random)
 	sessions := c.path("sessions", sessionFolder(dir, profile.Offline))
 	if err := errors.Join(os.MkdirAll(c.path("runs", id, "box"), 0o700), os.MkdirAll(sessions, 0o700)); err != nil {
 		return 0, err
@@ -140,7 +136,7 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 		},
 		Command: append([]string{"bash", "/pic/run/boot.sh"}, o.Command...),
 	}, o.Stdio)
-	if o.Report && err == nil {
+	if o.Stdio.TTY && !o.Check && err == nil { // tell a person what the box reached
 		fmt.Fprintln(o.Stdio.Err, "pic: this box "+seen.String())
 	}
 	run.Ended, run.Exit = time.Now().UTC(), exit
@@ -149,11 +145,7 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 
 // Check says what a profile may reach, then runs check.sh in a box of it.
 func (c *Core) Check(ctx context.Context, name string, stdio backend.Stdio) (int, error) {
-	cfg, err := c.Config()
-	if err != nil {
-		return 0, err
-	}
-	profile, err := cfg.profile(name)
+	cfg, profile, err := c.profile(name)
 	if err != nil {
 		return 0, err
 	}
@@ -162,14 +154,12 @@ func (c *Core) Check(ctx context.Context, name string, stdio backend.Stdio) (int
 		return 0, err
 	}
 	fmt.Fprintf(stdio.Out, "profile %q may reach:\n", name)
-	onlyLocal := len(profile.Allow) == 0
 	for _, s := range profile.Services {
 		note := ""
 		if missing := policy.Services[s].Missing; missing != "" {
 			note = "   (no key: pic secret " + missing + ")"
 		}
 		fmt.Fprintf(stdio.Out, "      %s at %s%s\n", s, cfg.Services[s].Upstream, note)
-		onlyLocal = onlyLocal && cfg.Services[s].local()
 	}
 	for _, host := range profile.Allow {
 		fmt.Fprintf(stdio.Out, "      %s, over https\n", host)
@@ -177,7 +167,9 @@ func (c *Core) Check(ctx context.Context, name string, stdio backend.Stdio) (int
 	if len(profile.Services)+len(profile.Allow) == 0 {
 		fmt.Fprintln(stdio.Out, "      nothing")
 	}
-	if onlyLocal && !profile.Offline {
+	asOffline := profile
+	asOffline.Offline = true
+	if !profile.Offline && cfg.checkProfile(name, asOffline) == nil {
 		fmt.Fprintln(stdio.Out, `note  only this Mac, for now; "offline": true in the profile would keep it so`)
 	}
 	expect := "refused"
@@ -198,7 +190,7 @@ func (c *Core) Check(ctx context.Context, name string, stdio backend.Stdio) (int
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return 0, err
 	}
-	exit, err := c.Run(ctx, RunOptions{Profile: name, Dir: dir, Command: []string{"bash", "/pic/run/check.sh", expect}, Stdio: stdio, NoKey: true})
+	exit, err := c.Run(ctx, RunOptions{Profile: name, Dir: dir, Command: []string{"bash", "/pic/run/check.sh", expect}, Stdio: stdio, Check: true})
 	if err == nil && exit == 0 && profile.Offline {
 		fmt.Fprintln(stdio.Out, "ok    offline: this box can reach the services above and nothing else")
 	}
@@ -415,7 +407,7 @@ func (c *Core) Runs() ([]Run, error) {
 
 // Egress returns a run's egress log, oldest first.
 func (c *Core) Egress(id string) ([]egress.Event, error) {
-	if !validRun(id) {
+	if !strings.HasPrefix(id, "pic-") || strings.ContainsAny(id, `/\`) { // it comes from a URL
 		return nil, fs.ErrNotExist
 	}
 	f, err := os.Open(c.path("runs", id, "egress.jsonl"))
@@ -460,13 +452,3 @@ func locked(path string) bool {
 }
 
 func clip(s string) string { return s[:min(len(s), 300)] }
-
-func validRun(id string) bool {
-	return strings.HasPrefix(id, "pic-") && !strings.ContainsAny(id, "/\\")
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	rand.Read(b)
-	return hex.EncodeToString(b)
-}

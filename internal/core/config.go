@@ -83,11 +83,7 @@ func (c *Core) Allow(profile, host string) error {
 		host = host[:i]
 	}
 	host = strings.TrimSuffix(host, ":443")
-	cfg, err := c.Config()
-	if err != nil {
-		return err
-	}
-	p, err := cfg.profile(profile)
+	cfg, p, err := c.profile(profile)
 	if err != nil || slices.Contains(p.Allow, host) {
 		return err
 	}
@@ -101,23 +97,22 @@ func (c *Core) Allow(profile, host string) error {
 }
 
 // DefaultProfile names the profile to use when none is given.
-func (c *Core) DefaultProfile() (string, error) {
+func (cfg Config) DefaultProfile() string { return cmp.Or(cfg.Default, "default") }
+
+// profile reads the config and one of its profiles.
+func (c *Core) profile(name string) (Config, Profile, error) {
 	cfg, err := c.Config()
-	return cfg.defaultProfile(), err
-}
-
-func (cfg Config) defaultProfile() string { return cmp.Or(cfg.Default, "default") }
-
-func (cfg Config) profile(name string) (Profile, error) {
-	p, ok := cfg.Profiles[name]
-	if ok {
-		return p, nil
+	if err != nil {
+		return cfg, Profile{}, err
 	}
-	err := fmt.Errorf("no profile %q; there are: %s", name, strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ", "))
+	if p, ok := cfg.Profiles[name]; ok {
+		return cfg, p, nil
+	}
+	err = fmt.Errorf("no profile %q; there are: %s", name, strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ", "))
 	if shipped, _ := ParseConfig(defaultConfig); shipped.Profiles[name].Image != "" {
 		err = fmt.Errorf("%w\nconfig.json is from before pic had this profile. Rename it and pic writes a new one; keys and sessions stay", err)
 	}
-	return p, err
+	return cfg, Profile{}, err
 }
 
 // local reports whether a service runs on this Mac.
@@ -176,8 +171,8 @@ func ParseConfig(data []byte) (Config, error) {
 			}
 		}
 	}
-	if _, ok := cfg.Profiles[cfg.defaultProfile()]; !ok {
-		return cfg, fmt.Errorf("there must be a profile named %q: it is the default", cfg.defaultProfile())
+	if _, ok := cfg.Profiles[cfg.DefaultProfile()]; !ok {
+		return cfg, fmt.Errorf("there must be a profile named %q: it is the default", cfg.DefaultProfile())
 	}
 	for name, p := range cfg.Profiles {
 		p.Services, p.Allow = append([]string{}, p.Services...), append([]string{}, p.Allow...) // never null
@@ -228,11 +223,7 @@ func (cfg Config) checkProfile(name string, p Profile) error {
 
 // policy is what the proxy enforces for a profile right now.
 func (c *Core) policy(profile string) (egress.Policy, error) {
-	cfg, err := c.Config()
-	if err != nil {
-		return egress.Policy{}, err
-	}
-	p, err := cfg.profile(profile)
+	cfg, p, err := c.profile(profile)
 	if err != nil {
 		return egress.Policy{}, err
 	}

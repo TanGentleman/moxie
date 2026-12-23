@@ -26,14 +26,12 @@ export function ago(time) {
   return new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-// The secrets a service's auth line names, and whether each is set.
-export const secretsOf = (service, state) =>
-  [...(service.auth ?? '').matchAll(/\$([A-Za-z_]\w*)/g)]
-    .map(([, name]) => ({ name, set: !state.missingSecrets.includes(name) }));
+// The secrets that a service's auth, or a value in a profile's env, names as $NAME.
+export const secretsIn = (text = '') => [...text.matchAll(/\$([A-Za-z_]\w*)/g)].map((match) => match[1]);
 
 // The secrets that a profile's model still needs.
-export const missingFor = (profile, state) =>
-  secretsOf(state.config.services[profile?.model?.split('/')[0]] ?? {}, state).filter((s) => !s.set).map((s) => s.name);
+export const missingFor = (profile, { config, missingSecrets }) =>
+  secretsIn(config.services[profile?.model?.split('/')[0]]?.auth).filter((s) => missingSecrets.includes(s));
 
 export const defaultProfile = (config) => config.default || 'default';
 
@@ -69,5 +67,3 @@ export function Launch({ app, profile, dir, session, label = 'Open in Terminal' 
 
 export const Select = ({ options, value, onChange }) => html`<select onChange=${(e) => onChange(e.target.value)}>
   ${options.map((o) => html`<option value=${o} selected=${o === value}>${o}</option>`)}</select>`;
-
-export const Empty = ({ children }) => html`<p class="empty">${children}</p>`;

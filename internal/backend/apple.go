@@ -51,7 +51,7 @@ func (a Apple) Run(ctx context.Context, s Spec, stdio Stdio) (int, error) {
 	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
 		return exit.ExitCode(), nil
 	}
-	return 0, explain(err, nil)
+	return 0, explain(err)
 }
 
 func (a Apple) Boxes(ctx context.Context) ([]Box, error) {
@@ -93,7 +93,7 @@ func (a Apple) Build(ctx context.Context, b Build, out io.Writer) error {
 	}
 	cmd := exec.CommandContext(ctx, a.CLI, append(args, dir)...)
 	cmd.Stdout, cmd.Stderr = out, out
-	return explain(cmd.Run(), nil)
+	return explain(cmd.Run())
 }
 
 func (a Apple) Images(ctx context.Context) ([]Image, error) {
@@ -142,22 +142,20 @@ func (a Apple) json(ctx context.Context, into any, args ...string) error {
 }
 
 func (a Apple) output(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, a.CLI, args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	return out, explain(err, stderr.Bytes())
+	out, err := exec.CommandContext(ctx, a.CLI, args...).Output()
+	return out, explain(err)
 }
 
 // explain turns a failed call into something a person can act on.
-func explain(err error, stderr []byte) error {
-	switch msg := string(bytes.TrimSpace(stderr)); {
+func explain(err error) error {
+	var exit *exec.ExitError
+	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, exec.ErrNotFound):
 		return errors.New("Apple `container` is not installed: https://github.com/apple/container/releases")
-	case msg != "":
-		return fmt.Errorf("container: %s (is it running? `container system start`)", msg)
+	case errors.As(err, &exit) && len(exit.Stderr) > 0:
+		return fmt.Errorf("container: %s (is it running? `container system start`)", bytes.TrimSpace(exit.Stderr))
 	default:
 		return fmt.Errorf("container: %w", err)
 	}

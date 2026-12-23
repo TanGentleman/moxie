@@ -66,17 +66,16 @@ box, and on exit close the socket and record the result. In the box,
   the box has no way out, and the next `pic` run stops it. Boxes cannot affect each
   other's egress.
 - **Policy is read on each request.** That makes edits live without any
-  channel between the GUI and running boxes. Removing a site does not close
-  connections already open to it. If `config.json` is invalid, every request is
-  refused until it is fixed.
+  channel between the GUI and running boxes. If `config.json` is invalid, every
+  request is refused until it is fixed.
 - **A refused request fails at once** and shows up in the GUI to be allowed.
   Holding it open would hang tools.
 - **Tunnels go only to public addresses, checked after DNS**, so an allowed
   name cannot lead to the Mac or the LAN. Services may be local: only you can
   edit `config.json`.
-- **`offline` is a rule, not a label.** A config where an offline profile allows a
-  site, or uses a service not on a loopback address, is invalid. `pic check` tests
-  the result from inside a box.
+- **`offline` is a rule, not a label.** A config that breaks it is invalid, so a
+  later edit cannot open the box by mistake. A service is on this Mac if its
+  address is a loopback one.
 - **A `-p` in the wrong place is an error.** Overlooked, it would send the prompt
   to another profile's model.
 - **A service needs no per-path rules.** The key's own scope is the limit.
@@ -126,4 +125,4 @@ from `pic ls`).
 6. A second backend.
 
 Left out on purpose: volumes, clone mode (`git clone`, then `pic`), several
-config directories (`PIC_HOME` gives you one), and per-binary or per-path rules.
+config directories (`PIC_HOME` gives you one), and per-binary rules.

@@ -1,5 +1,5 @@
 // Images: what boxes are made from, whether it is built, and building it.
-import { html, useState, request, home, ago, Empty } from './lib.js';
+import { html, useState, request, home, ago } from './lib.js';
 
 const about = {
   ready: 'Built from the Dockerfile below.',
@@ -9,12 +9,12 @@ const about = {
 
 export function Images({ app }) {
   const { images, home: dir, config } = app.state;
-  if (!images) return html`<${Empty}>Images are listed when the container service runs.<//>`;
+  if (!images) return html`<p class="empty">Images are listed when the container service runs.</p>`;
   return html`
     ${images.map((i) => html`<${Image} key=${i.name} app=${app} image=${i}
       users=${Object.keys(config.profiles).filter((p) => config.profiles[p].image === i.name)} />`)}
-    <${Empty}>To add tools, put the lines to add in <code>${home(dir)}/images/NAME.Dockerfile</code>, such as${' '}
-      <code>RUN apt-get update && apt-get install -y golang</code>, then pick NAME in a profile.<//>`;
+    <p class="empty">To add tools, put the lines to add in <code>${home(dir)}/images/NAME.Dockerfile</code>, such as${' '}
+      <code>RUN apt-get update && apt-get install -y golang</code>, then pick NAME in a profile.</p>`;
 }
 
 function Image({ app, image, users }) {

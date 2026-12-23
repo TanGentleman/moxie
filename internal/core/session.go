@@ -3,6 +3,7 @@ package core
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -114,10 +115,12 @@ func summarise(root *os.Root, file string) (Session, error) {
 // sessionFolder names where a project's sessions are. Those of offline boxes
 // are apart, so that no other box can read them or send them on.
 func sessionFolder(dir string, offline bool) string {
+	sum := sha256.Sum256([]byte(dir))
+	name := fmt.Sprintf("%s-%x", slug(dir), sum[:4]) // readable, and unique per path
 	if offline {
-		return folderID(dir) + "-offline"
+		name += "-offline"
 	}
-	return folderID(dir)
+	return name
 }
 
 // openSession refuses what would hang or exhaust pic, such as a named pipe.

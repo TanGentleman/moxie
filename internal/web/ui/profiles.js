@@ -1,21 +1,21 @@
 // Profiles: a picture of a kind of box and its way out, edited in place.
-import { html, useState, secretsOf, missingFor, defaultProfile, Field, Select } from './lib.js';
+import { html, useState, secretsIn, missingFor, defaultProfile, Field, Select } from './lib.js';
 
 export function Profiles({ app, arg }) {
-  const { config, images } = app.state;
+  const { config, images, missingSecrets } = app.state;
   const name = config.profiles[arg] ? arg : defaultProfile(config);
   const p = config.profiles[name];
   const set = (change) => app.edit((c) => change(c.profiles[name]));
   const field = (key, read = (v) => v) => ({ key: name + key, value: p[key], save: (v) => set((q) => (q[key] = read(v))) });
   const models = p.services.filter((s) => config.services[s].pi);
-  const held = Object.values(p.env ?? {}).flatMap((v) => v.match(/\$[A-Za-z_]\w*/g) ?? []).map((s) => s.slice(1));
+  const held = Object.values(p.env ?? {}).flatMap((v) => secretsIn(v));
 
   const copy = () => {
     const to = prompt('Name of the new profile', name + '-2');
-    if (to && !config.profiles[to]) app.edit((c) => (c.profiles[to] = structuredClone(p))).then(() => app.go('profiles/' + to));
+    if (to && !config.profiles[to]) app.edit((c) => (c.profiles[to] = structuredClone(p))).then(() => (location.hash = 'profiles/' + to));
   };
   const remove = () => confirm(`Delete profile ${name}?`)
-    && app.edit((c) => delete c.profiles[name]).then(() => app.go('profiles'));
+    && app.edit((c) => delete c.profiles[name]).then(() => (location.hash = 'profiles'));
 
   return html`
     <div class="tabs">${Object.keys(config.profiles).map((n) =>
@@ -47,7 +47,7 @@ export function Profiles({ app, arg }) {
         <h4>Services <small>pic adds the key, if there is one</small></h4>
         <div class="chips">${Object.entries(config.services).map(([s, service]) => {
           const on = p.services.includes(s);
-          const missing = secretsOf(service, app.state).some((x) => !x.set);
+          const missing = secretsIn(service.auth).some((x) => missingSecrets.includes(x));
           return html`<button class="chip ${on ? 'on' : ''}" onClick=${() => set((q) => (q.services = on ? q.services.filter((x) => x !== s) : [...q.services, s]))}>
             ${s}${on && missing && html` <a href="#services" onClick=${(e) => e.stopPropagation()}>no key</a>`}</button>`;
         })}</div>

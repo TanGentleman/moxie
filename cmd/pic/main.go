@@ -77,14 +77,16 @@ func run(ctx context.Context, args []string) (int, error) {
 	}
 	stdio := backend.Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, TTY: isTerminal(os.Stdin) && isTerminal(os.Stdout)}
 	if o.profile == "" && (verb == "run" || verb == "sh" || verb == "check" || verb == "allow") {
-		if o.profile, err = c.DefaultProfile(); err != nil {
+		cfg, err := c.Config()
+		if err != nil {
 			return 1, err
 		}
+		o.profile = cfg.DefaultProfile()
 	}
 	box := func(command []string) (int, error) {
 		return withKeys(c, stdio.TTY, func() (int, error) {
 			signal.Notify(make(chan os.Signal, 1), syscall.SIGINT) // not Ignore, which the child would inherit
-			return c.Run(ctx, core.RunOptions{Profile: o.profile, Dir: o.dir, Command: command, Stdio: stdio, Report: stdio.TTY})
+			return c.Run(ctx, core.RunOptions{Profile: o.profile, Dir: o.dir, Command: command, Stdio: stdio})
 		})
 	}
 
@@ -183,6 +185,10 @@ func parse(args []string) (verb string, o options, rest []string, err error) {
 	default:
 		return verb, o, nil, unknown(verb)
 	}
+	var forPi []string // what follows "--", untouched
+	if i := slices.Index(args, "--"); verb == "run" && i >= 0 {
+		args, forPi = args[:i], args[i+1:]
+	}
 	piFlags := errors.New("pic's flags go before the prompt, and Pi's after --, as in: pic run -p offline -- --continue")
 	if err := flags.Parse(args); err != nil {
 		if verb == "run" && !errors.Is(err, flag.ErrHelp) {
@@ -191,17 +197,10 @@ func parse(args []string) (verb string, o options, rest []string, err error) {
 		return verb, o, nil, err
 	}
 	rest = flags.Args()
-	if n := len(args) - len(rest); verb == "run" && (n == 0 || args[n-1] != "--") {
-		for i, arg := range rest {
-			if arg == "--" {
-				rest = slices.Delete(rest, i, i+1)
-				break
-			}
-			if strings.HasPrefix(arg, "-") {
-				return verb, o, nil, piFlags
-			}
-		}
+	if verb == "run" && slices.ContainsFunc(rest, func(arg string) bool { return strings.HasPrefix(arg, "-") }) {
+		return verb, o, nil, piFlags
 	}
+	rest = slices.Concat(rest, forPi)
 	if len(rest) < least || len(rest) > most {
 		return verb, o, nil, fmt.Errorf("wrong number of arguments for pic %s; see: pic help", verb)
 	}

@@ -1,5 +1,5 @@
 // Sessions: Pi's transcripts, kept on this Mac after their boxes are gone.
-import { html, useState, useEffect, getJSON, request, home, ago, defaultProfile, Launch, Select, Empty } from './lib.js';
+import { html, useState, useEffect, getJSON, request, home, ago, defaultProfile, Launch, Select } from './lib.js';
 
 export function Sessions({ app, arg }) {
   const [sessions, setSessions] = useState(null);
@@ -7,7 +7,7 @@ export function Sessions({ app, arg }) {
   const load = () => getJSON('sessions').then(setSessions);
   useEffect(() => { load(); }, []);
   if (!sessions) return null;
-  if (!sessions.length) return html`<${Empty}>No sessions yet. Every conversation in a box is saved here as it happens.<//>`;
+  if (!sessions.length) return html`<p class="empty">No sessions yet. Every conversation in a box is saved here as it happens.</p>`;
 
   const shown = sessions.filter((s) => (s.name + s.dir + s.model).toLowerCase().includes(query.toLowerCase()));
   const open = sessions.find((s) => s.path === arg) ?? shown[0];
@@ -31,8 +31,8 @@ function Transcript({ app, session, onDelete }) {
   // Offline sessions are kept apart: only an offline profile can resume one.
   const { config, runs } = app.state;
   const profiles = Object.keys(config.profiles).filter((p) => !config.profiles[p].offline === !session.offline);
-  const last = [runs.find((r) => r.dir === session.dir && profiles.includes(r.profile))?.profile, defaultProfile(config)];
-  const [profile, setProfile] = useState(last.find((p) => profiles.includes(p)) ?? profiles[0]);
+  const last = runs.find((r) => r.dir === session.dir && profiles.includes(r.profile))?.profile;
+  const [profile, setProfile] = useState(last ?? profiles.find((p) => p === defaultProfile(config)) ?? profiles[0]);
   useEffect(() => { request('GET', 'sessions/' + session.path).then((r) => r.text()).then(setText); }, [session.path]);
 
   const download = () => {
@@ -42,12 +42,12 @@ function Transcript({ app, session, onDelete }) {
   };
   const remove = () => confirm('Delete this session? This cannot be undone.')
     && app.act(() => request('DELETE', 'sessions/' + session.path)).then(onDelete);
-  return html`<section class="card detail">
+  return html`<section class="card">
     <header>
       <div><h2>${session.name || 'Untitled'}</h2><small>${home(session.dir)} · ${session.model}${session.offline && ' · offline'}</small></div>
       <button onClick=${download}>Download</button><button class="danger" onClick=${remove}>Delete</button>
     </header>
-    ${!profile ? html`<${Empty}>To resume it, add an offline profile.<//>` : html`<div class="resume">
+    ${!profile ? html`<p class="empty">To resume it, add an offline profile.</p>` : html`<div class="resume">
       <label>Resume with <${Select} options=${profiles} value=${profile} onChange=${setProfile} /></label>
       <${Launch} app=${app} profile=${profile} dir=${session.dir} session=${session.id} label="Resume" />
     </div>`}

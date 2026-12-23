@@ -1,5 +1,5 @@
 // Boxes: start one, see what runs and ran, and what each one tried to reach.
-import { html, useState, useEffect, getJSON, request, home, ago, missingFor, defaultProfile, Launch, Select, Empty } from './lib.js';
+import { html, useState, useEffect, getJSON, request, home, ago, missingFor, defaultProfile, Launch, Select } from './lib.js';
 
 export function Boxes({ app, arg }) {
   const { runs, boxes, config } = app.state;
@@ -7,7 +7,7 @@ export function Boxes({ app, arg }) {
   const run = runs.find((r) => r.id === arg) ?? runs[0];
   return html`
     <${NewBox} app=${app} profiles=${Object.keys(config.profiles)} dirs=${[...new Set(runs.map((r) => r.dir))]} />
-    ${!run ? html`<${Empty}>No boxes yet. Pick a folder above, or type <code>pic</code> in one.<//>` : html`
+    ${!run ? html`<p class="empty">No boxes yet. Pick a folder above, or type <code>pic</code> in one.</p>` : html`
     <div class="split">
       <ul class="list">${runs.map((r) => html`
         <li><a href="#boxes/${r.id}" class=${r.id === run.id ? 'on' : ''}>
@@ -19,7 +19,7 @@ export function Boxes({ app, arg }) {
 }
 
 const Dot = ({ run, live }) =>
-  html`<i class="dot ${live.has(run.id) ? 'live' : run.ended && [0, 143].includes(run.exit) ? 'done' : 'failed'}"></i>`;
+  html`<i class="dot ${live.has(run.id) ? 'live' : run.ended && [0, 143].includes(run.exit) ? '' : 'failed'}"></i>`;
 
 function NewBox({ app, profiles, dirs }) {
   const [dir, setDir] = useState(null);
@@ -51,7 +51,7 @@ function Detail({ app, run, live }) {
   }, [run.id, live]);
 
   const profile = app.state.config.profiles[run.profile];
-  return html`<section class="card detail">
+  return html`<section class="card">
     <header>
       <div><h2>${home(run.dir)}</h2>
         <small>${run.id} · <a href="#profiles/${run.profile}">${run.profile}</a> · image ${run.image} · ${run.command.join(' ')}</small></div>
@@ -59,7 +59,7 @@ function Detail({ app, run, live }) {
         : html`<small>${!run.ended ? 'lost: pic did not see it end' : run.exit === 143 ? 'stopped' : run.exit ? `exit ${run.exit}` : 'finished'}</small>`}
     </header>
     <h3>What it reached</h3>
-    ${events.length === 0 && html`<${Empty}>Nothing yet.<//>`}
+    ${events.length === 0 && html`<p class="empty">Nothing yet.</p>`}
     <table>${byHost(events).map((h) => html`
       <tr class=${h.verdict}>
         <td class="verdict">${{ allow: 'allowed', deny: 'refused', error: 'failed' }[h.verdict]}</td>
