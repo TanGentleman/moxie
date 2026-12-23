@@ -125,16 +125,16 @@ func TestAllow(t *testing.T) {
 	c := testCore(t)
 	before, _ := c.Config()
 	for _, bad := range []string{"", "localhost", "a.com:22", "user@a.com"} {
-		if err := c.Allow("default", bad); err == nil {
+		if _, err := c.Allow("default", bad); err == nil {
 			t.Errorf("allowed %q", bad)
 		}
 	}
-	if err := c.Allow("offline", "pypi.org"); err == nil {
+	if _, err := c.Allow("offline", "pypi.org"); err == nil {
 		t.Error("allowed a site for an offline profile")
 	}
 	for _, good := range []string{"pypi.org", "https://PyPI.org/simple?x"} {
-		if err := c.Allow("default", good); err != nil {
-			t.Fatal(err)
+		if warning, err := c.Allow("default", good); err != nil || warning != "" {
+			t.Fatal(warning, err)
 		}
 	}
 	after, _ := c.Config()
@@ -143,6 +143,18 @@ func TestAllow(t *testing.T) {
 	}
 	if len(after.Services) != len(before.Services) || after.Services["openrouter"].Pi == nil || len(after.Profiles["open"].Allow) != 1 {
 		t.Errorf("the rest of the config changed: %+v", after)
+	}
+}
+
+func TestAllowWarnsOfAServiceHost(t *testing.T) {
+	c := testCore(t)
+	for host, want := range map[string]bool{"github.com": true, "gist.github.com": true, "*.github.com": true, "api.openai.com": true, "*": true,
+		"raw.githubusercontent.com": false, "notgithub.com": false} {
+		for range 2 { // also when it was allowed before
+			if warning, err := c.Allow("default", host); err != nil || (warning != "") != want {
+				t.Errorf("%s: %q, %v", host, warning, err)
+			}
+		}
 	}
 }
 
@@ -158,6 +170,7 @@ func TestMissingSecretsIncludesEnv(t *testing.T) {
 type fakeBackend struct {
 	backend.Backend
 	spec backend.Spec
+	box  func(backend.Spec) // what the box does, if anything
 }
 
 func (f *fakeBackend) Images(context.Context) ([]backend.Image, error) {
@@ -165,6 +178,9 @@ func (f *fakeBackend) Images(context.Context) ([]backend.Image, error) {
 }
 func (f *fakeBackend) Run(_ context.Context, s backend.Spec, _ backend.Stdio) (int, error) {
 	f.spec = s
+	if f.box != nil {
+		f.box(s)
+	}
 	return 0, nil
 }
 
@@ -193,7 +209,8 @@ func TestTallyPrintsNothingHostile(t *testing.T) {
 	seen := &tally{}
 	seen.add(egress.Event{Verdict: "allow", Host: "127.0.0.1:8090"})
 	seen.add(egress.Event{Verdict: "deny", Host: "\x1b]0;owned\x07"})
-	if got := seen.String(); got != "reached 127.0.0.1:8090 (1×); refused or failed: other (1×)" {
+	seen.add(egress.Event{Verdict: "end", Host: "127.0.0.1:8090", Sent: 2500})
+	if got := seen.String(); got != "reached 127.0.0.1:8090 (1×, sent 2 kB); refused or failed: other (1×)" {
 		t.Errorf("%q", got)
 	}
 }

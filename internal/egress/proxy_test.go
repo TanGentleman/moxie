@@ -50,7 +50,7 @@ func TestServiceSwapsCredentials(t *testing.T) {
 	if body, _ := io.ReadAll(resp.Body); string(body) != "/v1/chat/a%2Fb?stream=1" {
 		t.Errorf("upstream saw %s", body)
 	}
-	if e := (*log)[0]; e.Verdict != "allow" || e.Service != "api" || e.Request != "POST /chat/a/b" {
+	if e := (*log)[0]; e.Verdict != "allow" || e.Service != "api" || e.Request != "POST /chat/a/b" || e.Sent != int64(len("/api/chat/a%2Fb?stream=1{}")) {
 		t.Errorf("logged %+v", e)
 	}
 }
@@ -156,6 +156,41 @@ func TestTunnelHalfClose(t *testing.T) {
 	conn.(*net.TCPConn).CloseWrite()
 	if got, _ := io.ReadAll(conn); !strings.HasSuffix(string(got), "answer") {
 		t.Errorf("got %q", got)
+	}
+}
+
+// A box may send all it wants and end; the log must still say how much.
+func TestTunnelLogsWhatWasSentWhenTheBoxEnds(t *testing.T) {
+	site, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer site.Close()
+	got := make(chan struct{})
+	go func() { // takes it, says nothing and stays
+		conn, _ := site.Accept()
+		io.ReadFull(conn, make([]byte, 9000))
+		close(got)
+	}()
+	log := make(chan Event, 2)
+	ended, end := context.WithCancel(t.Context())
+	proxy := httptest.NewServer(&Proxy{
+		Ended:  ended,
+		Policy: func() (Policy, error) { return Policy{Allow: []string{"a.com"}}, nil },
+		Log:    func(e Event) { log <- e },
+		Dial:   func(context.Context, string, string) (net.Conn, error) { return net.Dial("tcp", site.Addr().String()) },
+	})
+	defer proxy.Close()
+	conn, err := net.Dial("tcp", proxy.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	io.WriteString(conn, "CONNECT a.com:443 HTTP/1.1\r\nHost: a.com:443\r\n\r\n"+strings.Repeat("a", 9000))
+	<-got
+	end()
+	if e := <-log; e.Verdict != "allow" {
+		t.Errorf("%+v", e)
+	}
+	if e := <-log; e.Verdict != "end" || e.Host != "a.com" || e.Sent != 9000 {
+		t.Errorf("%+v", e)
 	}
 }
 

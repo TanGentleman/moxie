@@ -67,6 +67,9 @@ box, and on exit close the socket and record the result. In the box,
   box's credentials, and a refusal never suggests allowing a service's host.
 - **Any one provider's key is enough.** If the profile's model has no key and
   another of its providers does, moxie says so and lets Pi pick a model.
+- **Changed git settings are named, not undone or mounted read-only**: a plain
+  `git push -u` writes them too. What everyday git writes is not named
+  (`core/git.go`).
 - **The folder that holds the running moxie is not shared**: a box could replace it.
 - **`offline` is a rule, not a label.** A config that breaks it is invalid, so a
   later edit cannot open the box by mistake. A service is on this Mac if its

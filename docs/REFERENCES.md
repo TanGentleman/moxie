@@ -22,7 +22,7 @@ Checked 2026-12-22 against Apple container 1.7.1 and
 - [Environment variables](https://pi.dev/docs/latest/environment-variables.md): `PI_OFFLINE` stops update checks and downloads.
 - [Containerization](https://pi.dev/docs/latest/containerization.md) and [RPC mode](https://pi.dev/docs/latest/rpc.md), for driving Pi from another program.
 
-To upgrade Pi: change the version in `internal/core/files/Dockerfile`, run
+To upgrade Pi: change the version and day in `internal/core/files/Dockerfile`, run
 `scripts/e2e.sh`, then `moxie check` with real keys.
 
 ## Providers

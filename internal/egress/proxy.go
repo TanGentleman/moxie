@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -46,12 +47,16 @@ type Upstream struct {
 // Event is one line of a box's egress log.
 type Event struct {
 	Time    time.Time `json:"time"`
-	Verdict string    `json:"verdict"` // allow, deny or error
+	Verdict string    `json:"verdict"` // allow, deny or error; end when a tunnel closes
 	Host    string    `json:"host"`
 	Service string    `json:"service,omitempty"`
 	Request string    `json:"request"` // "CONNECT", or method and path
 	Status  int       `json:"status,omitempty"`
 	Detail  string    `json:"detail,omitempty"`
+	// What the box sent: a service request's path, query and body so far, or
+	// all that went into a tunnel, which is known when it ends.
+	Sent     int64 `json:"sent,omitempty"`
+	Received int64 `json:"received,omitempty"` // from a tunnel
 }
 
 type Proxy struct {
@@ -60,6 +65,8 @@ type Proxy struct {
 	Log    func(Event)
 	// Dial opens tunnels. Nil means DialPublic.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Ended closes the tunnels when it is done. Nil means never.
+	Ended context.Context
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +131,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "deny", "path leaves the service")
 		return
 	}
+	body := &counted{ReadCloser: r.Body}
+	if r.Body != nil && r.Body != http.NoBody {
+		r.Body = body
+	}
+	sent := func() int64 { return int64(len(r.URL.RequestURI())) + body.n.Load() }
 	(&httputil.ReverseProxy{
 		FlushInterval: -1,                         // model replies stream
 		ErrorLog:      log.New(io.Discard, "", 0), // the terminal is Pi's
@@ -145,7 +157,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			ev.Verdict, ev.Status = "allow", resp.StatusCode
+			ev.Verdict, ev.Status, ev.Sent = "allow", resp.StatusCode, sent()
 			p.Log(ev)
 			// GitHub redirects git from a repo's old name. Over https, git would leave the service.
 			if path, ok := strings.CutPrefix(resp.Header.Get("Location"), "https://"+up.URL.Host+"/"); ok && up.URL.Path == "" {
@@ -154,9 +166,22 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		ErrorHandler: func(_ http.ResponseWriter, _ *http.Request, err error) {
+			ev.Sent = sent()
 			refuse(http.StatusBadGateway, "error", err.Error())
 		},
 	}).ServeHTTP(w, r)
+}
+
+// counted counts what is read of a request's body.
+type counted struct {
+	io.ReadCloser
+	n atomic.Int64
+}
+
+func (c *counted) Read(p []byte) (int, error) {
+	n, err := c.ReadCloser.Read(p)
+	c.n.Add(int64(n))
+	return n, err
 }
 
 // route finds the service a request is for, and the path to ask it for. Pi is
@@ -205,18 +230,24 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, ev Event, refuse 
 	defer client.Close()
 	ev.Verdict, ev.Status = "allow", http.StatusOK
 	p.Log(ev)
+	if p.Ended != nil { // not r.Context(), which also ends when the box has finished sending
+		defer context.AfterFunc(p.Ended, func() { client.Close(); remote.Close() })()
+	}
 	io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n")
 	// One side may finish sending and still be owed an answer.
 	done := make(chan struct{})
-	pipe := func(dst net.Conn, src io.Reader) {
-		io.Copy(dst, src)
+	pipe := func(dst net.Conn, src io.Reader) int64 {
+		n, _ := io.Copy(dst, src)
 		if c, ok := dst.(interface{ CloseWrite() error }); ok {
 			c.CloseWrite()
 		}
+		return n
 	}
-	go func() { pipe(remote, buf); close(done) }()
-	pipe(client, remote)
+	go func() { ev.Sent = pipe(remote, buf); close(done) }()
+	received := pipe(client, remote)
 	<-done
+	ev.Time, ev.Verdict, ev.Received = time.Now().UTC(), "end", received
+	p.Log(ev)
 }
 
 // Allowed reports whether host matches a pattern: a name, "*.DOMAIN" for any

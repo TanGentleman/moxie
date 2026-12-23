@@ -67,7 +67,7 @@ func Handler(c *core.Core, token string) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return nil, c.Allow(r.PathValue("name"), string(host))
+		return c.Allow(r.PathValue("name"), string(host))
 	})
 	handle("PUT /api/secrets/{name}", func(r *http.Request) (any, error) {
 		value, err := io.ReadAll(r.Body)

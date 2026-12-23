@@ -52,6 +52,7 @@ type Run struct {
 	Started time.Time `json:"started"`
 	Ended   time.Time `json:"ended,omitzero"`
 	Exit    int       `json:"exit"`
+	Git     []string  `json:"git,omitempty"` // see gitChanges
 }
 
 type RunOptions struct {
@@ -131,6 +132,7 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	if err := c.saveRun(run); err != nil {
 		return 0, err
 	}
+	repos, scanErr := gitFiles(dir)
 	exit, err := c.Backend.Run(ctx, backend.Spec{
 		Name: id, Image: imageTag(profile.Image), CPUs: profile.CPUs, Memory: profile.Memory,
 		Dir: dir, EnvFile: envFile,
@@ -143,6 +145,18 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 		},
 		Command: append([]string{"bash", "/moxie/run/boot.sh"}, o.Command...),
 	}, o.Stdio)
+	stopProxy() // counts what open connections sent
+	if scanErr == nil {
+		// Even if moxie is being ended: this is when a box would like to go unseen.
+		run.Git, scanErr = gitChanges(context.WithoutCancel(ctx), repos, dir)
+	}
+	if scanErr != nil {
+		run.Git = append(run.Git, "not all was checked: "+printable(scanErr.Error()))
+	}
+	if len(run.Git) > 0 {
+		fmt.Fprintf(o.Stdio.Err, "moxie: careful: these git settings or hooks changed while the box ran, in %s:\n  %s\n"+
+			"moxie: they can make git run commands on this Mac; read them before you use git there, or an editor or prompt that does\n", dir, strings.Join(run.Git, "\n  "))
+	}
 	if o.Stdio.TTY && !o.Check && err == nil { // tell a person what the box reached
 		fmt.Fprintln(o.Stdio.Err, "moxie: this box "+seen.String())
 	}
@@ -221,7 +235,9 @@ func (c *Core) serveProxy(id, profile, socket string, seen *tally) (stop func(),
 	}
 	var mu sync.Mutex
 	lines := 0
-	server := &http.Server{ReadHeaderTimeout: 30 * time.Second, MaxHeaderBytes: 64 << 10, ErrorLog: quiet, Handler: &egress.Proxy{
+	ctx, cancel := context.WithCancel(context.Background())
+	proxy := &egress.Proxy{
+		Ended:  ctx,
 		Policy: func() (egress.Policy, error) { return c.policy(profile) },
 		Log: func(e egress.Event) {
 			mu.Lock()
@@ -236,25 +252,42 @@ func (c *Core) serveProxy(id, profile, socket string, seen *tally) (stop func(),
 				json.NewEncoder(log).Encode(e)
 			}
 		},
-	}}
+	}
+	var busy sync.RWMutex // held for reading by each request
+	server := &http.Server{
+		ReadHeaderTimeout: 30 * time.Second, MaxHeaderBytes: 64 << 10, ErrorLog: quiet,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			busy.RLock()
+			defer busy.RUnlock()
+			proxy.ServeHTTP(w, r)
+		}),
+	}
 	go server.Serve(listener)
-	return func() { server.Close(); log.Close() }, nil
+	return func() {
+		cancel() // closes tunnels, which server.Close does not
+		server.Close()
+		busy.Lock() // each has logged what it sent
+		defer busy.Unlock()
+		log.Close()
+	}, nil
 }
 
 // tally counts what a box asked for, by host.
 type tally struct {
 	mu               sync.Mutex
 	reached, refused map[string]int
+	sent             map[string]int64
 }
 
 func (t *tally) add(e egress.Event) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.reached == nil {
-		t.reached, t.refused = map[string]int{}, map[string]int{}
+		t.reached, t.refused, t.sent = map[string]int{}, map[string]int{}, map[string]int64{}
 	}
 	hosts := t.reached
-	if e.Verdict != "allow" {
+	if e.Verdict != "allow" && e.Verdict != "end" {
 		hosts = t.refused
 	}
 	host := e.Host
@@ -262,7 +295,10 @@ func (t *tally) add(e egress.Event) {
 	if !printableHost.MatchString(host) || hosts[host] == 0 && len(hosts) >= 1000 {
 		host = "other"
 	}
-	hosts[host]++
+	t.sent[host] += e.Sent
+	if e.Verdict != "end" { // it was counted when it began
+		hosts[host]++
+	}
 }
 
 var printableHost = regexp.MustCompile(`^[A-Za-z0-9.:_\[\]-]{1,100}$`)
@@ -270,7 +306,7 @@ var printableHost = regexp.MustCompile(`^[A-Za-z0-9.:_\[\]-]{1,100}$`)
 func (t *tally) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	list := func(hosts map[string]int) string {
+	list := func(hosts map[string]int, sent map[string]int64) string {
 		names := slices.Sorted(maps.Keys(hosts))
 		slices.SortStableFunc(names, func(a, b string) int { return hosts[b] - hosts[a] })
 		var out []string
@@ -279,11 +315,26 @@ func (t *tally) String() string {
 				out = append(out, fmt.Sprintf("%d more", len(names)-i))
 				break
 			}
-			out = append(out, fmt.Sprintf("%s (%d×)", name, hosts[name]))
+			note := ""
+			if n := sent[name]; n > 0 {
+				note = ", sent " + size(n)
+			}
+			out = append(out, fmt.Sprintf("%s (%d×%s)", name, hosts[name], note))
 		}
 		return cmp.Or(strings.Join(out, ", "), "nothing")
 	}
-	return "reached " + list(t.reached) + "; refused or failed: " + list(t.refused)
+	return "reached " + list(t.reached, t.sent) + "; refused or failed: " + list(t.refused, nil)
+}
+
+func size(n int64) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprintf("%d B", n)
+	case n < 1e6:
+		return fmt.Sprintf("%d kB", n/1000)
+	default:
+		return fmt.Sprintf("%.1f MB", float64(n)/1e6)
+	}
 }
 
 // boxEnv is the box's environment file.

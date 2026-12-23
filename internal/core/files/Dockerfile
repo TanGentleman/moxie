@@ -6,7 +6,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources
-RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.11.0
-# Updating Pi means changing the version above, not updating it inside a box.
+# --before keeps what Pi depends on as it was that day, so a rebuild changes nothing.
+RUN npm install -g --ignore-scripts --before=2026-12-23 @earendil-works/pi-coding-agent@1.11.0
+# Updating Pi means changing the version and day above, not updating it inside a box.
 ENV LANG=C.UTF-8 PI_OFFLINE=1
 RUN mkdir -p /moxie

@@ -101,7 +101,11 @@ func run(ctx context.Context, args []string) (int, error) {
 	case "check":
 		return withKeys(c, stdio.TTY, func() (int, error) { return c.Check(ctx, o.profile, stdio) })
 	case "allow":
-		return 0, c.Allow(o.profile, args[0])
+		warning, err := c.Allow(o.profile, args[0])
+		if warning != "" {
+			fmt.Fprintln(os.Stderr, "moxie: careful:", warning)
+		}
+		return 0, err
 	case "ui":
 		return 0, serveUI(ctx, c, o.port, !o.noOpen)
 	case "ls":

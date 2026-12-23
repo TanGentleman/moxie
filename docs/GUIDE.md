@@ -71,7 +71,7 @@ once; open connections stay open.
   or `*`. moxie sees the name, not the content. Only public addresses, only https.
   Do not allow the host of a service, such as `github.com`: a box could then
   send your files to an account of its own there. git and gh do not need it, and
-  curl can use `http://github.com`. For raw files and release downloads, allow
+  curl can use `http://github.com`. `moxie allow` warns about it. For raw files and release downloads, allow
   `raw.githubusercontent.com` and `release-assets.githubusercontent.com`.
 - **`services`** names APIs moxie calls for the box, adding the key if there is one.
   To add one:
@@ -98,7 +98,7 @@ All of it is in `~/.moxie`:
 | `agent/` | Pi's folder for every box: `AGENTS.md`, `skills/`, `extensions/`, `settings.json` |
 | `images/NAME.Dockerfile` | lines added to the base image, such as `RUN apt-get update && apt-get install -y golang`; use it with `"image": "NAME"` |
 | `sessions/` | every conversation, by project |
-| `runs/` | per box: what it was given, and `egress.jsonl`, for 30 days |
+| `runs/` | per box: what it was given, and `egress.jsonl`, with the bytes it sent, for 30 days |
 
 `moxie import ~/.pi/agent/sessions/*/*.jsonl` adopts sessions from a Pi on the Mac.
 
@@ -113,8 +113,11 @@ if Pi or something it installs turns hostile.
 
 ## Limits
 
-- Pi can change anything in the folder you share, git hooks and build scripts
-  included. Review before you run it, or share a clone you only pull from.
+- Pi can change anything in the folder you share: build scripts, editor settings,
+  and `.git`, whose settings can make a mere `git status` run a command on your
+  Mac. When a box ends, moxie names the git hooks and settings that changed; read
+  those files before you use git there. Until then, and if moxie was killed,
+  nothing warns you. To be safe, share a clone you only pull from.
 - Pi can send what it reads to anything you allow. GitHub counts, as far as your
   token reaches.
 - Model providers count too: some fetch web pages or call other servers when a

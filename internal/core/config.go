@@ -75,8 +75,9 @@ func (c *Core) SetConfig(data []byte) error {
 	return writeFile(c.path("config.json"), append(pretty.Bytes(), '\n'))
 }
 
-// Allow adds a host, or the host of a pasted URL, to a profile.
-func (c *Core) Allow(profile, host string) error {
+// Allow adds a host, or the host of a pasted URL, to a profile. The warning, if
+// any, says what that opens.
+func (c *Core) Allow(profile, host string) (warning string, err error) {
 	host = strings.ToLower(strings.TrimSpace(host))
 	host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
 	if i := strings.IndexAny(host, "/?#"); i >= 0 {
@@ -84,16 +85,30 @@ func (c *Core) Allow(profile, host string) error {
 	}
 	host = strings.TrimSuffix(host, ":443")
 	cfg, p, err := c.profile(profile)
-	if err != nil || slices.Contains(p.Allow, host) {
-		return err
+	if err != nil {
+		return "", err
+	}
+	for _, name := range p.Services {
+		u, _ := url.Parse(cfg.Services[name].Upstream) // ParseConfig checked it
+		if s := u.Hostname(); egress.Allowed([]string{host}, s) || strings.HasSuffix(host, "."+s) {
+			warning = fmt.Sprintf("%s is now open to profile %q, and it covers or belongs to service %q (%s): "+
+				"a box can log in there as someone else and send your files to them. git, gh and Pi do not need it; moxie ui can remove it", host, profile, name, s)
+			break
+		}
+	}
+	if slices.Contains(p.Allow, host) {
+		return warning, nil
 	}
 	p.Allow = append(p.Allow, host)
 	cfg.Profiles[profile] = p
 	data, err := json.Marshal(cfg)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return c.SetConfig(data)
+	if err := c.SetConfig(data); err != nil {
+		return "", err
+	}
+	return warning, nil
 }
 
 // DefaultProfile names the profile to use when none is given.

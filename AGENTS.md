@@ -14,6 +14,9 @@ To work on the GUI without a Mac or keys, with Docker and jq: link `scripts/fake
 to `config.json` in a new `MOXIE_HOME`, `moxie secret CANARY`, then `moxie` and `moxie ui`.
 The page is embedded, so rebuild after editing it.
 
+To release, push a tag `vN.N.N`, run `scripts/e2e.sh` on a Mac, then publish the
+draft that CI made. CI has only Docker.
+
 If you had no Mac, say that Apple's `container` was not exercised.
 
 ## Rules

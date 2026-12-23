@@ -18,6 +18,8 @@ export const getJSON = async (path) => (await request('GET', path)).json();
 export const home = (path) => path.replace(/^\/(Users|home)\/[^/]+/, '~');
 const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
 
+export const size = (n) => (n < 1000 ? n + ' B' : n < 1e6 ? Math.floor(n / 1000) + ' kB' : (n / 1e6).toFixed(1) + ' MB');
+
 export function ago(time) {
   const s = Math.max(0, (Date.now() - new Date(time)) / 1000);
   if (s < 60) return 'just now';

@@ -32,7 +32,10 @@ function App() {
       change(config);
       await request('PUT', 'config', JSON.stringify(config));
     }),
-    allow: (profile, host) => queue(() => request('POST', `profiles/${profile}/allow`, host)),
+    allow: (profile, host) => queue(async () => {
+      const warning = await (await request('POST', `profiles/${profile}/allow`, host)).json();
+      if (warning) setError('Careful: ' + warning);
+    }),
   };
 
   useEffect(() => {

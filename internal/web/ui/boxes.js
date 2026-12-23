@@ -1,5 +1,5 @@
 // Boxes: start one, see what runs and ran, and what each one tried to reach.
-import { html, useState, useEffect, getJSON, request, home, ago, missingFor, otherProvider, defaultProfile, Launch, Select } from './lib.js';
+import { html, useState, useEffect, getJSON, request, home, ago, size, missingFor, otherProvider, defaultProfile, Launch, Select } from './lib.js';
 
 export function Boxes({ app, arg }) {
   const { runs, boxes, config } = app.state;
@@ -60,6 +60,9 @@ function Detail({ app, run, live }) {
       ${live ? html`<button class="danger" onClick=${() => app.act(() => request('DELETE', 'boxes/' + run.id))}>Stop</button>`
         : html`<small>${!run.ended ? 'lost: moxie did not see it end' : run.exit === 143 ? 'stopped' : run.exit ? `exit ${run.exit}` : 'finished'}</small>`}
     </header>
+    ${run.git?.length > 0 && html`<div class="banner warn">These git settings or hooks changed while the box ran. They can make git
+      run commands on this Mac; read them before you use git in that folder, or an editor or prompt that does:
+      ${run.git.map((line) => html`<br /><code>${line}</code>`)}</div>`}
     <h3>What it reached</h3>
     ${events.length === 0 && html`<p class="empty">Nothing yet.</p>`}
     <table>${byHost(events).map((h) => html`
@@ -67,7 +70,7 @@ function Detail({ app, run, live }) {
         <td class="verdict">${{ allow: 'allowed', deny: 'refused', error: 'failed' }[h.verdict]}</td>
         <td><strong>${h.host}</strong> ${h.service && h.request !== 'CONNECT' && html`<span class="tag">through ${h.service}</span>`}
           <small>${h.verdict === 'error' ? h.detail : h.requests.join(', ')}</small></td>
-        <td class="num">${h.count}×</td>
+        <td class="num">${h.count}×${h.sent > 0 && html` <small>sent ${size(h.sent)}</small>`}</td>
         <td class="num"><small>${ago(h.time)}</small></td>
         <td>${h.verdict === 'deny' && h.request === 'CONNECT' && profile && !profile.offline && (profile.allow.includes(h.host)
           ? html`<small>allowed now</small>`
@@ -81,12 +84,17 @@ function Detail({ app, run, live }) {
 function byHost(events) {
   const rows = new Map();
   for (const e of events) {
-    const key = [e.verdict, e.service, e.host].join();
-    const row = rows.get(key) ?? { ...e, count: 0, requests: [] };
+    const ended = e.verdict === 'end'; // of a tunnel that its own line allowed
+    const key = [ended ? 'allow' : e.verdict, e.service, e.host].join();
+    const row = rows.get(key) ?? { ...e, sent: 0, count: 0, requests: [] };
+    if (ended) {
+      if (rows.has(key)) row.sent += e.sent ?? 0;
+      continue;
+    }
     const request = e.request !== 'CONNECT' ? e.request + (e.status >= 400 ? ` (answered ${e.status})` : '')
       : e.verdict === 'allow' ? 'https, passed through unread' : 'https';
     if (!row.requests.includes(request) && row.requests.length < 4) row.requests.push(request);
-    rows.set(key, { ...row, count: row.count + 1, time: e.time, detail: e.detail });
+    rows.set(key, { ...row, count: row.count + 1, sent: row.sent + (e.sent ?? 0), time: e.time, detail: e.detail });
   }
   const rank = { deny: 0, error: 1, allow: 2 };
   return [...rows.values()].sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.time.localeCompare(a.time));

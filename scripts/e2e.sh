@@ -81,6 +81,9 @@ echo "== boxes"
 moxie sh sh -c 'exit 7'; is "exit status comes through" [ $? = 7 ]
 is "refuses to share the home folder" not moxie sh -C "$HOME" true
 is "refuses to share moxie's own folder" not moxie sh -C "$MOXIE_HOME/runs" true
+git init -q . && moxie sh git config core.fsmonitor "touch owned; false" 2>"$MOXIE_HOME/git"
+is "a git setting that runs a command is named" has "core.fsmonitor = touch owned" "$MOXIE_HOME/git"
+rm -rf .git # before git here acts on it
 moxie sh sleep 60 &
 soon running; is "ls shows a running box" running
 moxie stop "$(box)" >/dev/null; wait $!; is "stop ends it" [ -z "$(box)" ]
