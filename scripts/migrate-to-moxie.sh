@@ -16,7 +16,7 @@ die() { echo "not migrated: $*" >&2; exit 1; }
 [ -f "$old/config.json" ] || die "there is no pic folder at $old"
 [ ! -e "$new" ] && [ ! -L "$new" ] || die "$new already exists; move it away first"
 [ -d "$(dirname "$new")" ] || die "there is no folder $(dirname "$new")"
-for tool in container jq pgrep; do
+for tool in container jq pgrep shasum; do
   command -v $tool >/dev/null || die "this needs $tool"
 done
 
@@ -41,6 +41,18 @@ for run in "$old"/runs/pic-*; do
     mv "$run/run.json.new" "$run/run.json"
   fi
   mv "$run" "${run%/*}/$id"
+done
+
+# moxie names a project's session folder by 32 digits of its path's hash, pic by 8.
+for folder in "$old"/sessions/*/; do
+  folder=${folder%/}; name=${folder%-offline}; short=${name##*-}
+  for file in "$folder"/*.jsonl; do
+    [ -f "$file" ] && [ ! -L "$file" ] || continue # a box can write here
+    hash=$(head -n 1 "$file" | jq -j '.cwd // empty' 2>/dev/null | shasum -a 256 | cut -c1-32) || continue
+    [ "${hash:0:8}" = "$short" ] || continue
+    mv "$folder" "${name%-*}-$hash${folder#"$name"}"
+    break
+  done
 done
 
 mv "$old" "$new"
