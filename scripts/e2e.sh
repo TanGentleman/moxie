@@ -86,11 +86,11 @@ is "a box outlives a killed pic" running
 pic sh true; is "the next box ends it" [ -z "$(box)" ]
 
 if [ -z "${OFFLINE:-}" ]; then
-  echo "== egress"
-  pic sh sh -c 'curl -s https://example.com -o /dev/null && echo early
-    for i in $(seq 40); do curl -s -m 5 https://example.com -o /dev/null && echo opened && exit; sleep 0.5; done' >"$PIC_HOME/egress" 2>&1 &
-  soon sh -c "grep -q example.com '$PIC_HOME'/runs/*/egress.jsonl"
-  pic allow example.com
+  echo "== egress" # not example.com, which every check has already asked for
+  pic sh sh -c 'curl -s https://example.org -o /dev/null && echo early
+    for i in $(seq 40); do curl -s -m 5 https://example.org -o /dev/null && echo opened && exit; sleep 0.5; done' >"$PIC_HOME/egress" 2>&1 &
+  soon sh -c "grep -q example.org '$PIC_HOME'/runs/*/egress.jsonl"
+  pic allow example.org
   wait $!
   is "a refused site stays refused until allowed" sh -c "! grep -q early '$PIC_HOME/egress'"
   is "allowing it reaches the running box" has opened "$PIC_HOME/egress"
