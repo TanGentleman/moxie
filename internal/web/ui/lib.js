@@ -35,10 +35,24 @@ export const secretsOf = (service, state) =>
 export const missingFor = (profile, state) =>
   secretsOf(state.config.services[profile?.model?.split('/')[0]] ?? {}, state).filter((s) => !s.set).map((s) => s.name);
 
-// Starts Pi: shows the exact command, and can open a terminal with it.
+export const defaultProfile = (config) => config.default || 'default';
+
+// An input that saves when left or on Enter. The page redraws every 2 seconds;
+// what is being typed stays.
+export function Field({ value, save, ...rest }) {
+  const [draft, setDraft] = useState(null);
+  const change = async (typed) => {
+    await save(typed.trim());
+    setDraft((now) => (now === typed ? null : now));
+  };
+  return html`<input ...${rest} value=${draft ?? value ?? ''} onInput=${(e) => setDraft(e.target.value)} onChange=${(e) => change(e.target.value)} />`;
+}
+
+// Starts Pi: shows the command, and can open a terminal with it.
 export function Launch({ app, profile, dir, session, label = 'Open in Terminal' }) {
   const [copied, setCopied] = useState(false);
-  const cmd = ['pic run', profile !== 'default' && `-p ${profile}`, `-C ${quote(dir)}`, session && `-- --session ${quote(session)}`]
+  const { home, homeIsSet, config } = app.state;
+  const cmd = [homeIsSet && `PIC_HOME=${quote(home)}`, 'pic run', profile !== defaultProfile(config) && `-p ${profile}`, `-C ${quote(dir)}`, session && `-- --session ${quote(session)}`]
     .filter(Boolean).join(' ');
   const copy = async () => {
     await navigator.clipboard.writeText(cmd);

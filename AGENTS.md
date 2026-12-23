@@ -31,7 +31,7 @@ If you had no Mac, say that Apple's `container` was not exercised.
 - Standard library only. Plain JavaScript, no build step.
 - Test what would be a security bug or data loss; let `scripts/e2e.sh` cover the rest.
 - Each fact has one home in the docs. Update it with the code and delete what
-  is stale. Paths in docs start with `~`.
+  is stale. Write home-folder paths as `~/...`.
 
 Commits: `scope: lowercase imperative summary`, then why. Commit or push only
 when asked.

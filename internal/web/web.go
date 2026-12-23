@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/TanGentleman/pi-container/internal/core"
@@ -60,6 +61,13 @@ func Handler(c *core.Core, token string) http.Handler {
 			return nil, err
 		}
 		return nil, c.SetConfig(body)
+	})
+	handle("POST /api/profiles/{name}/allow", func(r *http.Request) (any, error) {
+		host, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		return nil, c.Allow(r.PathValue("name"), string(host))
 	})
 	handle("PUT /api/secrets/{name}", func(r *http.Request) (any, error) {
 		value, err := io.ReadAll(r.Body)
@@ -124,7 +132,7 @@ func state(ctx context.Context, c *core.Core) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"home": c.Home, "config": cfg, "missingSecrets": missing, "runs": runs}
+	out := map[string]any{"home": c.Home, "homeIsSet": os.Getenv("PIC_HOME") != "", "config": cfg, "missingSecrets": missing, "runs": runs}
 	// The page still works when the backend is down, and says so.
 	boxes, err := c.Backend.Boxes(ctx)
 	images, err2 := c.Images(ctx)

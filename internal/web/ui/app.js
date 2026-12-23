@@ -28,11 +28,13 @@ function App() {
     },
     // Change config.json; the server refuses an invalid one. Edits queue, and
     // each starts from the file as it is, so none undoes another.
-    edit: (change) => (edits = edits.then(() => app.act(async () => {
+    edit: (change) => app.queue(async () => {
       const config = await getJSON('config');
       change(config);
       await request('PUT', 'config', JSON.stringify(config));
-    }))),
+    }),
+    allow: (profile, host) => app.queue(() => request('POST', `profiles/${profile}/allow`, host)),
+    queue: (what) => (edits = edits.then(() => app.act(what))),
   };
 
   useEffect(() => {

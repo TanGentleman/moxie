@@ -25,6 +25,7 @@ type Session struct {
 	Path     string    `json:"path"` // FOLDER/FILE.jsonl
 	ID       string    `json:"id"`
 	Dir      string    `json:"dir"` // the project
+	Offline  bool      `json:"offline"`
 	Name     string    `json:"name"`
 	Model    string    `json:"model"`
 	Messages int       `json:"messages"`
@@ -103,10 +104,20 @@ func summarise(root *os.Root, file string) (Session, error) {
 		s.Name = first
 	}
 	// Resuming shares s.Dir, so a box may only claim the folder it was given.
-	if folderID(s.Dir) != path.Dir(file) {
+	s.Offline = path.Dir(file) == sessionFolder(s.Dir, true)
+	if !s.Offline && path.Dir(file) != sessionFolder(s.Dir, false) {
 		return Session{}, fs.ErrInvalid
 	}
 	return s, nil
+}
+
+// sessionFolder names where a project's sessions are. Those of offline boxes
+// are apart, so that no other box can read them or send them on.
+func sessionFolder(dir string, offline bool) string {
+	if offline {
+		return folderID(dir) + "-offline"
+	}
+	return folderID(dir)
 }
 
 // openSession refuses what would hang or exhaust pic, such as a named pipe.
@@ -154,7 +165,7 @@ func (c *Core) ImportSession(file string) error {
 	if json.Unmarshal(header, &e) != nil || e.Type != "session" || e.Cwd == "" {
 		return fmt.Errorf("%s is not a Pi session", file)
 	}
-	dir := c.path("sessions", folderID(e.Cwd))
+	dir := c.path("sessions", sessionFolder(e.Cwd, false))
 	dest := filepath.Join(dir, filepath.Base(file))
 	if _, err := os.Lstat(dest); err == nil {
 		return fmt.Errorf("%s is already there", dest)

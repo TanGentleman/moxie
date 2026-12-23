@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -58,9 +60,11 @@ type RunOptions struct {
 	Dir     string
 	Command []string
 	Stdio   backend.Stdio
+	NoKey   bool // start even if the profile's model has no key
+	Report  bool // when it ends, say on Stdio.Err what the box reached
 }
 
-// Run is the one way a box comes to life. It returns the command's exit status.
+// Run starts a box; nothing else does. It returns the command's exit status.
 func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	cfg, err := c.Config()
 	if err != nil {
@@ -82,7 +86,7 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	models, settings, err := c.piFiles(cfg, profile, secrets)
+	models, settings, err := c.piFiles(cfg, profile, secrets, o.NoKey)
 	if err != nil {
 		return 0, err
 	}
@@ -93,7 +97,7 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 	// What the box is given: box/ is mounted, the rest stays on the host.
 	c.pruneRuns(ctx)
 	id := "pic-" + slug(dir) + "-" + randomHex(3)
-	sessions := c.path("sessions", folderID(dir))
+	sessions := c.path("sessions", sessionFolder(dir, profile.Offline))
 	if err := errors.Join(os.MkdirAll(c.path("runs", id, "box"), 0o700), os.MkdirAll(sessions, 0o700)); err != nil {
 		return 0, err
 	}
@@ -113,7 +117,8 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 
 	// The box's way out. It must listen before the box starts.
 	socket := c.path("runs", id, "proxy.sock")
-	stopProxy, err := c.serveProxy(id, o.Profile, socket)
+	seen := &tally{}
+	stopProxy, err := c.serveProxy(id, o.Profile, socket, seen)
 	if err != nil {
 		return 0, err
 	}
@@ -135,12 +140,51 @@ func (c *Core) Run(ctx context.Context, o RunOptions) (int, error) {
 		},
 		Command: append([]string{"bash", "/pic/run/boot.sh"}, o.Command...),
 	}, o.Stdio)
+	if o.Report && err == nil {
+		fmt.Fprintln(o.Stdio.Err, "pic: this box "+seen.String())
+	}
 	run.Ended, run.Exit = time.Now().UTC(), exit
 	return exit, errors.Join(err, c.saveRun(run))
 }
 
-// Check runs check.sh in a box of the profile.
-func (c *Core) Check(ctx context.Context, profile string, stdio backend.Stdio) (int, error) {
+// Check says what a profile may reach, then runs check.sh in a box of it.
+func (c *Core) Check(ctx context.Context, name string, stdio backend.Stdio) (int, error) {
+	cfg, err := c.Config()
+	if err != nil {
+		return 0, err
+	}
+	profile, err := cfg.profile(name)
+	if err != nil {
+		return 0, err
+	}
+	policy, err := c.policy(name)
+	if err != nil {
+		return 0, err
+	}
+	fmt.Fprintf(stdio.Out, "profile %q may reach:\n", name)
+	onlyLocal := len(profile.Allow) == 0
+	for _, s := range profile.Services {
+		note := ""
+		if missing := policy.Services[s].Missing; missing != "" {
+			note = "   (no key: pic secret " + missing + ")"
+		}
+		fmt.Fprintf(stdio.Out, "      %s at %s%s\n", s, cfg.Services[s].Upstream, note)
+		onlyLocal = onlyLocal && cfg.Services[s].local()
+	}
+	for _, host := range profile.Allow {
+		fmt.Fprintf(stdio.Out, "      %s, over https\n", host)
+	}
+	if len(profile.Services)+len(profile.Allow) == 0 {
+		fmt.Fprintln(stdio.Out, "      nothing")
+	}
+	if onlyLocal && !profile.Offline {
+		fmt.Fprintln(stdio.Out, `note  only this Mac, for now; "offline": true in the profile would keep it so`)
+	}
+	expect := "refused"
+	if egress.Allowed(profile.Allow, "example.com") {
+		expect = "allowed"
+	}
+
 	tmp, err := os.MkdirTemp("", "pic-")
 	if err != nil {
 		return 0, err
@@ -150,15 +194,19 @@ func (c *Core) Check(ctx context.Context, profile string, stdio backend.Stdio) (
 		return 0, err
 	}
 	dir := filepath.Join(tmp, "check") // names the box
-	defer os.Remove(c.path("sessions", folderID(dir)))
+	defer os.Remove(c.path("sessions", sessionFolder(dir, profile.Offline)))
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return 0, err
 	}
-	return c.Run(ctx, RunOptions{Profile: profile, Dir: dir, Command: []string{"bash", "/pic/run/check.sh"}, Stdio: stdio})
+	exit, err := c.Run(ctx, RunOptions{Profile: name, Dir: dir, Command: []string{"bash", "/pic/run/check.sh", expect}, Stdio: stdio, NoKey: true})
+	if err == nil && exit == 0 && profile.Offline {
+		fmt.Fprintln(stdio.Out, "ok    offline: this box can reach the services above and nothing else")
+	}
+	return exit, err
 }
 
 // serveProxy answers a box's socket and writes its egress log.
-func (c *Core) serveProxy(id, profile, socket string) (stop func(), err error) {
+func (c *Core) serveProxy(id, profile, socket string, seen *tally) (stop func(), err error) {
 	quiet := log.New(io.Discard, "", 0) // the terminal is Pi's
 	log, err := os.OpenFile(c.path("runs", id, "egress.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -179,6 +227,7 @@ func (c *Core) serveProxy(id, profile, socket string) (stop func(), err error) {
 		Log: func(e egress.Event) {
 			mu.Lock()
 			defer mu.Unlock()
+			seen.add(e)
 			// The box chooses these strings and how often it asks.
 			if lines++; lines == maxEgressLines {
 				e = egress.Event{Time: e.Time, Verdict: "error", Host: "pic", Detail: "the log is full; later requests are not listed"}
@@ -193,6 +242,51 @@ func (c *Core) serveProxy(id, profile, socket string) (stop func(), err error) {
 	return func() { server.Close(); log.Close() }, nil
 }
 
+// tally counts what a box asked for, by host.
+type tally struct {
+	mu               sync.Mutex
+	reached, refused map[string]int
+}
+
+func (t *tally) add(e egress.Event) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.reached == nil {
+		t.reached, t.refused = map[string]int{}, map[string]int{}
+	}
+	hosts := t.reached
+	if e.Verdict != "allow" {
+		hosts = t.refused
+	}
+	host := e.Host
+	// The box chooses the name, and this goes to a terminal.
+	if !printableHost.MatchString(host) || hosts[host] == 0 && len(hosts) >= 1000 {
+		host = "other"
+	}
+	hosts[host]++
+}
+
+var printableHost = regexp.MustCompile(`^[A-Za-z0-9.:_\[\]-]{1,100}$`)
+
+func (t *tally) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	list := func(hosts map[string]int) string {
+		names := slices.Sorted(maps.Keys(hosts))
+		slices.SortStableFunc(names, func(a, b string) int { return hosts[b] - hosts[a] })
+		var out []string
+		for i, name := range names {
+			if i == 5 {
+				out = append(out, fmt.Sprintf("%d more", len(names)-i))
+				break
+			}
+			out = append(out, fmt.Sprintf("%s (%d×)", name, hosts[name]))
+		}
+		return cmp.Or(strings.Join(out, ", "), "nothing")
+	}
+	return "reached " + list(t.reached) + "; refused or failed: " + list(t.refused)
+}
+
 // boxEnv is the box's environment file.
 func boxEnv(cfg Config, profile string, secrets map[string]string) ([]byte, error) {
 	p := cfg.Profiles[profile]
@@ -203,6 +297,9 @@ func boxEnv(cfg Config, profile string, secrets map[string]string) ([]byte, erro
 		"NODE_USE_ENV_PROXY":          "1",
 		"GH_TOKEN":                    dummyKey, // gh wants one; boot.sh points it at the proxy
 		"PI_CODING_AGENT_SESSION_DIR": "/pic/sessions",
+	}
+	if p.Offline {
+		env["PIC_OFFLINE"] = "1"
 	}
 	for _, name := range []string{"TERM", "COLORTERM", "TZ"} {
 		if v := os.Getenv(name); v != "" {
@@ -234,7 +331,7 @@ func boxEnv(cfg Config, profile string, secrets map[string]string) ([]byte, erro
 	for name, value := range p.Env {
 		value, missing := expand(value, secrets)
 		if len(missing) > 0 {
-			return nil, MissingSecret{missing[0], "the profile's " + name}
+			return nil, MissingSecret{Name: missing[0], For: "the profile's " + name, InBox: true}
 		}
 		env[name] = value
 	}
@@ -250,7 +347,7 @@ func boxEnv(cfg Config, profile string, secrets map[string]string) ([]byte, erro
 
 // piFiles writes Pi's models.json, which sends each provider that has its key
 // through the proxy, and settings.json, which starts Pi on the profile's model.
-func (c *Core) piFiles(cfg Config, p Profile, secrets map[string]string) (models, settings []byte, err error) {
+func (c *Core) piFiles(cfg Config, p Profile, secrets map[string]string, noKey bool) (models, settings []byte, err error) {
 	provider, model, _ := strings.Cut(p.Model, "/")
 	providers := map[string]map[string]any{}
 	for _, name := range p.Services {
@@ -259,8 +356,8 @@ func (c *Core) piFiles(cfg Config, p Profile, secrets map[string]string) (models
 			continue
 		}
 		if _, missing := expand(s.Auth, secrets); len(missing) > 0 {
-			if name == provider {
-				return nil, nil, MissingSecret{missing[0], "model " + p.Model}
+			if name == provider && !noKey {
+				return nil, nil, MissingSecret{Name: missing[0], For: "model " + p.Model}
 			}
 			continue
 		}

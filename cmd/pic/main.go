@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -26,7 +27,7 @@ import (
 	"github.com/TanGentleman/pi-container/internal/web"
 )
 
-const usage = `pic runs the Pi coding agent in a box that cannot reach your Mac or your keys.
+const usage = `pic runs the Pi coding agent in a box: a VM with no network card and none of your keys.
 
   pic                                Pi in this folder
   pic run [-p PROFILE] [-C DIR] [PROMPT | -- PI-FLAGS...]
@@ -37,12 +38,15 @@ const usage = `pic runs the Pi coding agent in a box that cannot reach your Mac 
   pic ls                             running boxes
   pic stop BOX
   pic build [IMAGE]                  build an image now (run does it when needed)
-  pic check [-p PROFILE]             prove the box is sealed and the keys work
-  pic secret NAME                    store a key, read from the terminal or stdin
+  pic check [-p PROFILE]             show what a box may reach, and test that the
+                                     seal holds, the keys work and models answer
+  pic secret NAME                    store a key, read from the terminal or stdin;
+                                     an empty one removes it
   pic import FILE...                 adopt Pi sessions (.jsonl) made elsewhere
   pic version
 
-Everything pic keeps is in ~/.pic; start with config.json.
+PROFILE is "default" unless config.json names another; "offline" reaches only a
+model server on this Mac. Everything pic keeps is in ~/.pic.
 `
 
 func main() {
@@ -58,32 +62,29 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) (int, error) {
-	verb := "run"
-	if len(args) > 0 {
-		verb, args = args[0], args[1:]
+	verb, o, args, err := parse(args)
+	if errors.Is(err, flag.ErrHelp) || verb == "help" {
+		fmt.Print(usage)
+		return 0, nil
 	}
-	flags := flag.NewFlagSet("pic "+verb, flag.ContinueOnError)
-	profile := flags.String("p", "default", "profile")
-	dir := flags.String("C", ".", "folder to share with the box")
-	port := flags.Int("port", 7433, "port of the GUI on 127.0.0.1")
-	noOpen := flags.Bool("no-open", false, "do not open a browser")
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0, nil
-		}
-		return 2, errors.New("put Pi's own flags after --, as in: pic run -- --continue")
+	if err != nil {
+		return 2, err
 	}
-	args = flags.Args()
 
 	c, err := core.Open(backend.Apple{CLI: "container"})
 	if err != nil {
 		return 1, err
 	}
 	stdio := backend.Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, TTY: isTerminal(os.Stdin) && isTerminal(os.Stdout)}
+	if o.profile == "" && (verb == "run" || verb == "sh" || verb == "check" || verb == "allow") {
+		if o.profile, err = c.DefaultProfile(); err != nil {
+			return 1, err
+		}
+	}
 	box := func(command []string) (int, error) {
 		return withKeys(c, stdio.TTY, func() (int, error) {
 			signal.Notify(make(chan os.Signal, 1), syscall.SIGINT) // not Ignore, which the child would inherit
-			return c.Run(ctx, core.RunOptions{Profile: *profile, Dir: *dir, Command: command, Stdio: stdio})
+			return c.Run(ctx, core.RunOptions{Profile: o.profile, Dir: o.dir, Command: command, Stdio: stdio, Report: stdio.TTY})
 		})
 	}
 
@@ -96,14 +97,11 @@ func run(ctx context.Context, args []string) (int, error) {
 		}
 		return box(args)
 	case "check":
-		return withKeys(c, stdio.TTY, func() (int, error) { return c.Check(ctx, *profile, stdio) })
+		return withKeys(c, stdio.TTY, func() (int, error) { return c.Check(ctx, o.profile, stdio) })
 	case "allow":
-		if len(args) != 1 {
-			return 2, errors.New("usage: pic allow [-p PROFILE] HOST")
-		}
-		return 0, c.Allow(*profile, args[0])
+		return 0, c.Allow(o.profile, args[0])
 	case "ui":
-		return 0, serveUI(ctx, c, *port, !*noOpen)
+		return 0, serveUI(ctx, c, o.port, !o.noOpen)
 	case "ls":
 		boxes, err := c.Backend.Boxes(ctx)
 		for _, b := range boxes {
@@ -111,9 +109,6 @@ func run(ctx context.Context, args []string) (int, error) {
 		}
 		return 0, err
 	case "stop":
-		if len(args) != 1 {
-			return 2, errors.New("which box? see: pic ls")
-		}
 		return 0, c.Backend.Stop(ctx, args[0])
 	case "build":
 		name := "pi"
@@ -122,10 +117,7 @@ func run(ctx context.Context, args []string) (int, error) {
 		}
 		return 0, c.BuildImage(ctx, name, os.Stderr)
 	case "secret":
-		if len(args) != 1 {
-			return 2, errors.New("usage: pic secret NAME")
-		}
-		value, err := readSecret(args[0])
+		value, err := readSecret(args[0], "Enter removes it")
 		if err != nil {
 			return 1, err
 		}
@@ -142,12 +134,78 @@ func run(ctx context.Context, args []string) (int, error) {
 			fmt.Println("pic", info.Main.Version)
 		}
 		return 0, nil
-	case "help", "-h", "--help":
-		fmt.Print(usage)
-		return 0, nil
 	default:
-		return 2, fmt.Errorf("unknown command %q; see: pic help", verb)
+		return 2, unknown(verb)
 	}
+}
+
+type options struct {
+	profile, dir string
+	port         int
+	noOpen       bool
+}
+
+func unknown(verb string) error { return fmt.Errorf("unknown command %q; see: pic help", verb) }
+
+// parse splits a command line. It refuses what it does not understand: a -p
+// that is overlooked would run on another profile, perhaps a cloud one.
+func parse(args []string) (verb string, o options, rest []string, err error) {
+	verb = "run"
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		return "help", o, nil, nil
+	}
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		verb, args = args[0], args[1:]
+	}
+	flags := flag.NewFlagSet(verb, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	least, most := 0, 0 // arguments after the flags
+	switch verb {
+	case "run", "sh":
+		flags.StringVar(&o.profile, "p", "", "")
+		flags.StringVar(&o.dir, "C", ".", "")
+		most = len(args)
+	case "check":
+		flags.StringVar(&o.profile, "p", "", "")
+	case "allow":
+		flags.StringVar(&o.profile, "p", "", "")
+		least, most = 1, 1
+	case "ui":
+		flags.IntVar(&o.port, "port", 7433, "")
+		flags.BoolVar(&o.noOpen, "no-open", false, "")
+	case "stop", "secret":
+		least, most = 1, 1
+	case "build":
+		most = 1
+	case "import":
+		least, most = 1, len(args)
+	case "ls", "version", "help":
+	default:
+		return verb, o, nil, unknown(verb)
+	}
+	piFlags := errors.New("pic's flags go before the prompt, and Pi's after --, as in: pic run -p offline -- --continue")
+	if err := flags.Parse(args); err != nil {
+		if verb == "run" && !errors.Is(err, flag.ErrHelp) {
+			err = fmt.Errorf("%w; %w", err, piFlags)
+		}
+		return verb, o, nil, err
+	}
+	rest = flags.Args()
+	if n := len(args) - len(rest); verb == "run" && (n == 0 || args[n-1] != "--") {
+		for i, arg := range rest {
+			if arg == "--" {
+				rest = slices.Delete(rest, i, i+1)
+				break
+			}
+			if strings.HasPrefix(arg, "-") {
+				return verb, o, nil, piFlags
+			}
+		}
+	}
+	if len(rest) < least || len(rest) > most {
+		return verb, o, nil, fmt.Errorf("wrong number of arguments for pic %s; see: pic help", verb)
+	}
+	return verb, o, rest, nil
 }
 
 // withKeys asks a person for each key that run turns out to need.
@@ -158,8 +216,12 @@ func withKeys(c *core.Core, tty bool, run func() (int, error)) (int, error) {
 		if !tty || !errors.As(err, &missing) {
 			return exit, err
 		}
-		fmt.Fprintf(os.Stderr, "pic: %s needs a key. It stays on this Mac, outside every box.\n", missing.For)
-		value, readErr := readSecret(missing.Name)
+		where := "It stays on this Mac, outside every box."
+		if missing.InBox {
+			where = "The profile puts it in the box."
+		}
+		fmt.Fprintf(os.Stderr, "pic: %s needs a key. %s\n", missing.For, where)
+		value, readErr := readSecret(missing.Name, "Enter to cancel")
 		if readErr != nil || value == "" {
 			return exit, errors.Join(err, readErr)
 		}
@@ -178,7 +240,7 @@ func serveUI(ctx context.Context, c *core.Core, port int, open bool) error {
 	url := fmt.Sprintf("http://%s/#token=%s", listener.Addr(), token)
 	fmt.Println("pic: " + url + "   (Ctrl-C stops the GUI, not the boxes)")
 	if open && runtime.GOOS == "darwin" {
-		// By way of a private file: a URL among the arguments shows in ps.
+		// Open a private file, not the URL: arguments show in ps.
 		page := filepath.Join(c.Home, "ui.html")
 		if err := os.WriteFile(page, []byte(`<meta http-equiv="refresh" content="0; url=`+url+`">`), 0o600); err != nil {
 			return err
@@ -200,7 +262,7 @@ func isTerminal(f *os.File) bool {
 }
 
 // readSecret reads one line without echoing it.
-func readSecret(name string) (string, error) {
+func readSecret(name, empty string) (string, error) {
 	if isTerminal(os.Stdin) {
 		stty := func(mode string) {
 			cmd := exec.Command("stty", mode)
@@ -215,7 +277,7 @@ func readSecret(name string) (string, error) {
 			stty("echo")
 			os.Exit(130)
 		}()
-		fmt.Fprintf(os.Stderr, "%s (Enter for none): ", name)
+		fmt.Fprintf(os.Stderr, "%s (%s): ", name, empty)
 		stty("-echo")
 		defer func() { stty("echo"); fmt.Fprintln(os.Stderr) }()
 	}

@@ -19,7 +19,8 @@
       "memory": "4G"
     },
     "offline": {
-      "about": "Only a model server on this Mac. Needs no key; nothing leaves the machine.",
+      "about": "Only the model server on this Mac, and no key. What that server sends is up to it.",
+      "offline": true,
       "image": "pi",
       "model": "local/local",
       "services": ["local"],

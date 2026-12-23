@@ -1,7 +1,7 @@
 # The first thing a box runs: link it to its proxy, set Pi up, run the command.
 set -eu
 
-# Do not take the backend's word for it: no box runs with a network card.
+# Check the backend's promise: stop if there is a network card.
 [ "$(ls /sys/class/net)" = lo ] || { echo "pic: this box has a network card, so it is not sealed; not running" >&2; exit 1; }
 
 # This port is the only way out; the socket is answered by pic on the host
@@ -15,13 +15,20 @@ cp -R /pic/agent/. ~/.pi/agent/
 cp /pic/run/models.json /pic/run/settings.json ~/.pi/agent/
 
 # curl, npm and others hide why the proxy refused, so tell Pi beforehand.
-cat >> ~/.pi/agent/AGENTS.md <<END
+if [ -n "${PIC_OFFLINE:-}" ]; then cat >> ~/.pi/agent/AGENTS.md <<END
+
+You run in a sealed box that is offline: you reach your model and nothing else.
+Do not look for a way around it. Work with what is installed and in this folder,
+and tell the user if something is missing.
+END
+else cat >> ~/.pi/agent/AGENTS.md <<END
 
 You run in a sealed box. Only some sites are reachable, by https. When a tool
 reports 403 from the proxy, do not look for a way around it: ask the user to
 run \`pic allow -p $PIC_PROFILE HOST\` on their Mac, then retry. Keys are added
 outside the box, so "held-by-pic" in place of one is right.
 END
+fi
 
 # gh speaks plain http to a socket, so pic can add its token too.
 mkdir -p ~/.config/gh

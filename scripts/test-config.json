@@ -1,12 +1,17 @@
 {
   "profiles": {
     "default": {"about": "scripts/fake-model.", "image": "pi", "model": "keyed/local", "services": ["keyed"], "allow": [], "cpus": 2, "memory": "2G"},
+    "offline": {"about": "scripts/fake-model, without a key.", "offline": true, "image": "pi", "model": "local/local", "services": ["local"], "allow": [], "cpus": 2, "memory": "2G"},
     "github": {"about": "GitHub, without a token.", "image": "pi", "services": ["github", "github-api"], "allow": [], "cpus": 2, "memory": "2G"}
   },
   "services": {
     "keyed": {
       "upstream": "http://127.0.0.1:8090/v1",
       "auth": "Authorization: Bearer $CANARY",
+      "pi": {"api": "openai-completions", "models": [{"id": "local", "contextWindow": 65536, "maxTokens": 8192}]}
+    },
+    "local": {
+      "upstream": "http://127.0.0.1:8090/v1",
       "pi": {"api": "openai-completions", "models": [{"id": "local", "contextWindow": 65536, "maxTokens": 8192}]}
     },
     "github": {"upstream": "https://github.com", "git": true},

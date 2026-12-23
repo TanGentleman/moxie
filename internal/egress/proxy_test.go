@@ -125,6 +125,17 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+func TestOfflineRefusesEvenWhatIsAllowed(t *testing.T) {
+	u, policy, log := start(t, func(http.ResponseWriter, *http.Request) { t.Error("went out") })
+	policy.Offline, policy.Allow = true, []string{"*"}
+	if status := raw(t, u, "CONNECT a.com:443 HTTP/1.1\r\nHost: a.com:443\r\n\r\n"); !strings.Contains(status, " 403") {
+		t.Errorf("answered %q", status)
+	}
+	if d := (*log)[0].Detail; strings.Contains(d, "pic allow") {
+		t.Errorf("suggests opening the seal: %s", d)
+	}
+}
+
 func TestTunnelFollowsPolicy(t *testing.T) {
 	site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "hello") }))
 	defer site.Close()

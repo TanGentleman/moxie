@@ -16,7 +16,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b'{"data": [{"id": "local"}]}')
 
     def do_POST(self):
-        last = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if body["model"] != "local":
+            return self.send_error(404, "no such model")
+        last = body["messages"][-1]
         delta = {"content": f"the tool said {last['content']}"} if last["role"] == "tool" else {"tool_calls": [TOOL]}
         print(self.path, self.headers["Authorization"], flush=True)
         self.send_response(200)

@@ -1,5 +1,5 @@
 // Boxes: start one, see what runs and ran, and what each one tried to reach.
-import { html, useState, useEffect, getJSON, request, home, ago, missingFor, Launch, Select, Empty } from './lib.js';
+import { html, useState, useEffect, getJSON, request, home, ago, missingFor, defaultProfile, Launch, Select, Empty } from './lib.js';
 
 export function Boxes({ app, arg }) {
   const { runs, boxes, config } = app.state;
@@ -23,7 +23,7 @@ const Dot = ({ run, live }) =>
 
 function NewBox({ app, profiles, dirs }) {
   const [dir, setDir] = useState(null);
-  const [profile, setProfile] = useState('default');
+  const [profile, setProfile] = useState(defaultProfile(app.state.config));
   const value = dir ?? dirs[0] ?? '';
   const chosen = app.state.config.profiles[profile];
   const missing = missingFor(chosen, app.state);
@@ -36,7 +36,7 @@ function NewBox({ app, profiles, dirs }) {
         <${Select} options=${profiles} value=${profile} onChange=${setProfile} /></label>
     </div>
     <small>${chosen?.about} ${chosen?.model && `Model: ${chosen.model}.`}
-      ${missing.length > 0 && html` <a href="#services">Set ${missing[0]}</a>, or <a href="#profiles/${profile}">pick another model</a>.`}</small>
+      ${missing.length > 0 && html` <a href="#services">Set ${missing[0]}</a>, <a href="#profiles/${profile}">pick another model</a>, or use a profile with a model on this Mac.`}</small>
     <${Launch} app=${app} profile=${profile} dir=${value} />
   </section>`;
 }
@@ -51,7 +51,6 @@ function Detail({ app, run, live }) {
   }, [run.id, live]);
 
   const profile = app.state.config.profiles[run.profile];
-  const allow = (host) => app.edit((c) => c.profiles[run.profile].allow.push(host));
   return html`<section class="card detail">
     <header>
       <div><h2>${home(run.dir)}</h2>
@@ -68,9 +67,9 @@ function Detail({ app, run, live }) {
           <small>${h.verdict === 'error' ? h.detail : h.requests.join(', ')}</small></td>
         <td class="num">${h.count}×</td>
         <td class="num"><small>${ago(h.time)}</small></td>
-        <td>${h.verdict === 'deny' && h.request === 'CONNECT' && profile && (profile.allow.includes(h.host)
+        <td>${h.verdict === 'deny' && h.request === 'CONNECT' && profile && !profile.offline && (profile.allow.includes(h.host)
           ? html`<small>allowed now</small>`
-          : html`<button onClick=${() => allow(h.host)} title="Also applies to running boxes of this profile">Allow in ${run.profile}</button>`)}</td>
+          : html`<button onClick=${() => app.allow(run.profile, h.host)} title="Also applies to running boxes of this profile">Allow in ${run.profile}</button>`)}</td>
       </tr>`)}</table>
   </section>`;
 }

@@ -29,7 +29,7 @@ type Core struct {
 //go:embed files/config.json
 var defaultConfig []byte
 
-// Open prepares Home (PIC_HOME, or ~/.pic), writing the default config once.
+// Open prepares Home (PIC_HOME, or ~/.pic), writing the default config if there is none.
 func Open(b backend.Backend) (*Core, error) {
 	home := os.Getenv("PIC_HOME")
 	if home == "" {

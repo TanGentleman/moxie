@@ -9,10 +9,17 @@ import (
 )
 
 // MissingSecret says that a box cannot start before a secret is set.
-type MissingSecret struct{ Name, For string }
+type MissingSecret struct {
+	Name, For string
+	InBox     bool // the profile's env puts it in the box
+}
 
 func (e MissingSecret) Error() string {
-	return fmt.Sprintf("%s needs a key; set it with: pic secret %s", e.For, e.Name)
+	msg := fmt.Sprintf("%s needs a key; set it with: pic secret %s", e.For, e.Name)
+	if !e.InBox {
+		msg += "\nNo key? Run a model on this Mac: pic run -p offline"
+	}
+	return msg
 }
 
 // secrets reads secrets.env: NAME=value lines, taken literally.
@@ -77,6 +84,12 @@ func (c *Core) MissingSecrets() ([]string, error) {
 	for _, s := range cfg.Services {
 		_, m := expand(s.Auth, secrets)
 		missing = append(missing, m...)
+	}
+	for _, p := range cfg.Profiles {
+		for _, value := range p.Env {
+			_, m := expand(value, secrets)
+			missing = append(missing, m...)
+		}
 	}
 	return missing, err
 }

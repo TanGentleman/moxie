@@ -2,7 +2,7 @@
 // one Unix socket, and a Proxy answers it from the host. There are two doors:
 //
 //	plain http        to a service, as /NAME/... or by its host: forwarded to
-//	                  its upstream over https, credential added here
+//	                  its upstream, with its credential, if any, added here
 //	CONNECT HOST:443  a tunnel: passed through untouched when HOST is allowed
 //
 // Everything else is refused, and every request is reported to Log.
@@ -30,6 +30,7 @@ import (
 // Policy says what a box may reach.
 type Policy struct {
 	Profile  string              // names the policy in refusals
+	Offline  bool                // Allow stays empty, so a refusal must not suggest otherwise
 	Allow    []string            // tunnel hosts: "a.com", "*.a.com" or "*"
 	Services map[string]Upstream // by route name
 }
@@ -87,6 +88,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err != nil || port != "443":
 			refuse(http.StatusForbidden, "deny", "only port 443 is tunnelled, not "+r.Host)
+		case policy.Offline:
+			refuse(http.StatusForbidden, "deny", fmt.Sprintf("%s is refused: profile %q is offline", ev.Host, policy.Profile))
 		case !Allowed(policy.Allow, ev.Host):
 			refuse(http.StatusForbidden, "deny", fmt.Sprintf(
 				"%s is not allowed by profile %q; ask the user to run `pic allow -p %s %s`, then retry", ev.Host, policy.Profile, policy.Profile, ev.Host))
@@ -100,7 +103,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path, _ := url.PathUnescape(escaped)
 	up, ok := policy.Services[name]
 	if !ok {
-		refuse(http.StatusForbidden, "deny", fmt.Sprintf("profile %q has no service %q; other sites need https", policy.Profile, name))
+		refuse(http.StatusForbidden, "deny", fmt.Sprintf("%q is not a service of profile %q; to reach a site, use https", name, policy.Profile))
 		return
 	}
 	ev.Host, ev.Service, ev.Request = up.URL.Host, name, r.Method+" /"+path

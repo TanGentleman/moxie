@@ -2,10 +2,12 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -18,6 +20,7 @@ import (
 // Config is config.json. It is read again on every use, so an edit by hand
 // or in the GUI applies at once, to running boxes too.
 type Config struct {
+	Default  string             `json:"default,omitempty"` // the profile when none is named; empty means "default"
 	Profiles map[string]Profile `json:"profiles"`
 	Services map[string]Service `json:"services"`
 }
@@ -25,6 +28,7 @@ type Config struct {
 // Profile is a kind of box: what it is made of and what it may reach.
 type Profile struct {
 	About    string            `json:"about,omitempty"`
+	Offline  bool              `json:"offline,omitempty"` // refuse a config that reaches beyond this Mac
 	Image    string            `json:"image"`
 	Model    string            `json:"model,omitempty"` // SERVICE/MODEL; empty lets Pi pick
 	Services []string          `json:"services"`
@@ -71,8 +75,14 @@ func (c *Core) SetConfig(data []byte) error {
 	return writeFile(c.path("config.json"), append(pretty.Bytes(), '\n'))
 }
 
-// Allow adds a host to what a profile's boxes may reach, running ones too.
+// Allow adds a host, or the host of a pasted URL, to a profile.
 func (c *Core) Allow(profile, host string) error {
+	host = strings.ToLower(strings.TrimSpace(host))
+	host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
+	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+		host = host[:i]
+	}
+	host = strings.TrimSuffix(host, ":443")
 	cfg, err := c.Config()
 	if err != nil {
 		return err
@@ -90,12 +100,34 @@ func (c *Core) Allow(profile, host string) error {
 	return c.SetConfig(data)
 }
 
+// DefaultProfile names the profile to use when none is given.
+func (c *Core) DefaultProfile() (string, error) {
+	cfg, err := c.Config()
+	return cfg.defaultProfile(), err
+}
+
+func (cfg Config) defaultProfile() string { return cmp.Or(cfg.Default, "default") }
+
 func (cfg Config) profile(name string) (Profile, error) {
 	p, ok := cfg.Profiles[name]
-	if !ok {
-		return p, fmt.Errorf("no profile %q; there are: %s", name, strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ", "))
+	if ok {
+		return p, nil
 	}
-	return p, nil
+	err := fmt.Errorf("no profile %q; there are: %s", name, strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ", "))
+	if shipped, _ := ParseConfig(defaultConfig); shipped.Profiles[name].Image != "" {
+		err = fmt.Errorf("%w\nconfig.json is from before pic had this profile. Rename it and pic writes a new one; keys and sessions stay", err)
+	}
+	return p, err
+}
+
+// local reports whether a service runs on this Mac.
+func (s Service) local() bool {
+	u, err := url.Parse(s.Upstream)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	return u.Hostname() == "localhost" || err == nil && ip.Unmap().IsLoopback()
 }
 
 var (
@@ -128,10 +160,24 @@ func ParseConfig(data []byte) (Config, error) {
 			if json.Unmarshal(s.Pi, &entry) != nil || entry == nil {
 				return cfg, fmt.Errorf("service %q: pi must be an object", name)
 			}
+			var pi struct {
+				Models []struct {
+					ID            string
+					ContextWindow *int
+				}
+			}
+			if err := json.Unmarshal(s.Pi, &pi); err != nil {
+				return cfg, fmt.Errorf("service %q: pi: %w", name, err)
+			}
+			for _, m := range pi.Models {
+				if m.ID == "" || m.ContextWindow != nil && *m.ContextWindow < 1 {
+					return cfg, fmt.Errorf("service %q: a model needs a name, and a context of at least 1 token", name)
+				}
+			}
 		}
 	}
-	if _, ok := cfg.Profiles["default"]; !ok {
-		return cfg, fmt.Errorf(`there must be a profile named "default"`)
+	if _, ok := cfg.Profiles[cfg.defaultProfile()]; !ok {
+		return cfg, fmt.Errorf("there must be a profile named %q: it is the default", cfg.defaultProfile())
 	}
 	for name, p := range cfg.Profiles {
 		p.Services, p.Allow = append([]string{}, p.Services...), append([]string{}, p.Allow...) // never null
@@ -153,6 +199,12 @@ func (cfg Config) checkProfile(name string, p Profile) error {
 		if _, ok := cfg.Services[s]; !ok {
 			return fmt.Errorf("there is no service %q", s)
 		}
+		if p.Offline && !cfg.Services[s].local() {
+			return fmt.Errorf("it is offline, and service %q is not on this Mac (%s)", s, cfg.Services[s].Upstream)
+		}
+	}
+	if p.Offline && len(p.Allow) > 0 {
+		return fmt.Errorf("it is offline, so it cannot allow sites")
 	}
 	for _, h := range p.Allow {
 		if !validHost.MatchString(h) {
@@ -166,7 +218,7 @@ func (cfg Config) checkProfile(name string, p Profile) error {
 	}
 	if provider, _, _ := strings.Cut(p.Model, "/"); p.Model != "" &&
 		(!slices.Contains(p.Services, provider) || cfg.Services[provider].Pi == nil) {
-		return fmt.Errorf("model %q needs %q among the services, with a pi entry", p.Model, provider)
+		return fmt.Errorf(`model %q must be SERVICE/MODEL, where SERVICE is one of the profile's services and has a "pi" entry`, p.Model)
 	}
 	if p.CPUs < 1 || !validMemory.MatchString(p.Memory) {
 		return fmt.Errorf(`cpus must be at least 1, and memory like "4G"`)
@@ -188,7 +240,7 @@ func (c *Core) policy(profile string) (egress.Policy, error) {
 	if err != nil {
 		return egress.Policy{}, err
 	}
-	policy := egress.Policy{Profile: profile, Allow: p.Allow, Services: map[string]egress.Upstream{}}
+	policy := egress.Policy{Profile: profile, Offline: p.Offline, Allow: p.Allow, Services: map[string]egress.Upstream{}}
 	for _, name := range p.Services {
 		s := cfg.Services[name]
 		up := egress.Upstream{}

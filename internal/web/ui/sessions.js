@@ -1,5 +1,5 @@
 // Sessions: Pi's transcripts, kept on this Mac after their boxes are gone.
-import { html, useState, useEffect, getJSON, request, home, ago, Launch, Select, Empty } from './lib.js';
+import { html, useState, useEffect, getJSON, request, home, ago, defaultProfile, Launch, Select, Empty } from './lib.js';
 
 export function Sessions({ app, arg }) {
   const [sessions, setSessions] = useState(null);
@@ -28,7 +28,11 @@ export function Sessions({ app, arg }) {
 
 function Transcript({ app, session, onDelete }) {
   const [text, setText] = useState('');
-  const [profile, setProfile] = useState(app.state.runs.find((r) => r.dir === session.dir)?.profile ?? 'default');
+  // Offline sessions are kept apart: only an offline profile can resume one.
+  const { config, runs } = app.state;
+  const profiles = Object.keys(config.profiles).filter((p) => !config.profiles[p].offline === !session.offline);
+  const last = [runs.find((r) => r.dir === session.dir && profiles.includes(r.profile))?.profile, defaultProfile(config)];
+  const [profile, setProfile] = useState(last.find((p) => profiles.includes(p)) ?? profiles[0]);
   useEffect(() => { request('GET', 'sessions/' + session.path).then((r) => r.text()).then(setText); }, [session.path]);
 
   const download = () => {
@@ -40,13 +44,13 @@ function Transcript({ app, session, onDelete }) {
     && app.act(() => request('DELETE', 'sessions/' + session.path)).then(onDelete);
   return html`<section class="card detail">
     <header>
-      <div><h2>${session.name || 'Untitled'}</h2><small>${home(session.dir)} · ${session.model}</small></div>
+      <div><h2>${session.name || 'Untitled'}</h2><small>${home(session.dir)} · ${session.model}${session.offline && ' · offline'}</small></div>
       <button onClick=${download}>Download</button><button class="danger" onClick=${remove}>Delete</button>
     </header>
-    <div class="resume">
-      <label>Resume with <${Select} options=${Object.keys(app.state.config.profiles)} value=${profile} onChange=${setProfile} /></label>
+    ${!profile ? html`<${Empty}>To resume it, add an offline profile.<//>` : html`<div class="resume">
+      <label>Resume with <${Select} options=${profiles} value=${profile} onChange=${setProfile} /></label>
       <${Launch} app=${app} profile=${profile} dir=${session.dir} session=${session.id} label="Resume" />
-    </div>
+    </div>`}
     ${activeBranch(text).map((e) => html`<${Entry} entry=${e} />`)}
   </section>`;
 }

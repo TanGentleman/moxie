@@ -1,12 +1,18 @@
 package core
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
+
+	"github.com/TanGentleman/pi-container/internal/backend"
+	"github.com/TanGentleman/pi-container/internal/egress"
 )
 
 func testCore(t *testing.T) *Core {
@@ -35,6 +41,12 @@ func TestConfigRefusals(t *testing.T) {
 		"model not a service": strings.Replace(good, `"openrouter/`, `"github/`, 1),
 		"no default":          strings.Replace(good, `"default"`, `"main"`, 1),
 		"bad memory":          strings.Replace(good, `"4G"`, `"lots"`, 1),
+		"missing default":     strings.Replace(good, `{`, `{"default": "gone",`, 1),
+		"no context":          strings.Replace(good, `"contextWindow": 65536`, `"contextWindow": 0`, 1),
+		"offline, remote":     strings.Replace(good, `http://127.0.0.1:8090`, `https://example.com`, 1),
+		"offline, by a name":  strings.Replace(good, `http://127.0.0.1:8090`, `http://127.0.0.1.example.com`, 1),
+		"offline, a site":     strings.Replace(good, `"allow": []`, `"allow": ["a.com"]`, 1),
+		"offline, a service":  strings.Replace(good, `["local"]`, `["local", "github"]`, 1),
 	} {
 		if bad == good {
 			t.Errorf("%s: the test changed nothing", name)
@@ -70,18 +82,77 @@ func TestPolicyAddsSecrets(t *testing.T) {
 func TestAllow(t *testing.T) {
 	c := testCore(t)
 	before, _ := c.Config()
-	if err := c.Allow("default", "https://pypi.org"); err == nil {
-		t.Error("allowed something that is not a host")
+	for _, bad := range []string{"", "localhost", "a.com:22", "user@a.com"} {
+		if err := c.Allow("default", bad); err == nil {
+			t.Errorf("allowed %q", bad)
+		}
 	}
-	if err := c.Allow("default", "pypi.org"); err != nil {
-		t.Fatal(err)
+	if err := c.Allow("offline", "pypi.org"); err == nil {
+		t.Error("allowed a site for an offline profile")
+	}
+	for _, good := range []string{"pypi.org", "https://PyPI.org/simple?x"} {
+		if err := c.Allow("default", good); err != nil {
+			t.Fatal(err)
+		}
 	}
 	after, _ := c.Config()
-	if !slices.Contains(after.Profiles["default"].Allow, "pypi.org") {
+	if len(after.Profiles["default"].Allow) != len(before.Profiles["default"].Allow)+1 || !slices.Contains(after.Profiles["default"].Allow, "pypi.org") {
 		t.Errorf("got %v", after.Profiles["default"].Allow)
 	}
 	if len(after.Services) != len(before.Services) || after.Services["openrouter"].Pi == nil || len(after.Profiles["open"].Allow) != 1 {
 		t.Errorf("the rest of the config changed: %+v", after)
+	}
+}
+
+func TestMissingSecretsIncludesEnv(t *testing.T) {
+	c := testCore(t)
+	c.SetConfig([]byte(strings.Replace(string(defaultConfig), `"offline": true,`, `"offline": true, "env": {"A": "$IN_BOX"},`, 1)))
+	if got, err := c.MissingSecrets(); err != nil || !slices.Contains(got, "IN_BOX") {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
+// fakeBackend records the box it is asked for.
+type fakeBackend struct {
+	backend.Backend
+	spec backend.Spec
+}
+
+func (f *fakeBackend) Images(context.Context) ([]backend.Image, error) {
+	return []backend.Image{{Tag: imageTag("pi"), Labels: map[string]string{sourceLabel: sourceHash(baseDockerfile)}}}, nil
+}
+func (f *fakeBackend) Run(_ context.Context, s backend.Spec, _ backend.Stdio) (int, error) {
+	f.spec = s
+	return 0, nil
+}
+
+func TestOfflineSessionsAreKeptApart(t *testing.T) {
+	c := testCore(t)
+	fake := &fakeBackend{}
+	c.Backend = fake
+	c.SetSecret("OPENROUTER_API_KEY", "k")
+	dir, mounted := t.TempDir(), map[string]string{}
+	for _, profile := range []string{"default", "offline"} {
+		if _, err := c.Run(t.Context(), RunOptions{Profile: profile, Dir: dir, Stdio: backend.Stdio{Err: io.Discard}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range fake.spec.Mounts {
+			if m.Box == "/pic/sessions" {
+				mounted[profile] = m.Host
+			}
+		}
+	}
+	if mounted["offline"] != mounted["default"]+"-offline" {
+		t.Errorf("mounted %v", mounted)
+	}
+}
+
+func TestTallyPrintsNothingHostile(t *testing.T) {
+	seen := &tally{}
+	seen.add(egress.Event{Verdict: "allow", Host: "127.0.0.1:8090"})
+	seen.add(egress.Event{Verdict: "deny", Host: "\x1b]0;owned\x07"})
+	if got := seen.String(); got != "reached 127.0.0.1:8090 (1×); refused or failed: other (1×)" {
+		t.Errorf("%q", got)
 	}
 }
 
@@ -131,6 +202,10 @@ func TestSessions(t *testing.T) {
 {"type":"message","id":"2","message":{"role":"assistant","model":"m","content":[],"usage":{"cost":{"total":0.5}}}}
 not json
 `), 0o600)
+	offline := c.path("sessions", sessionFolder("/code/app", true))
+	os.MkdirAll(offline, 0o700)
+	os.WriteFile(filepath.Join(offline, "o.jsonl"), []byte(`{"type":"session","id":"s3","cwd":"/code/app"}`+"\n"), 0o600)
+	os.Chtimes(filepath.Join(offline, "o.jsonl"), time.Unix(1, 0), time.Unix(1, 0))
 	// What a hostile box could leave behind.
 	os.WriteFile(filepath.Join(os.Getenv("HOME"), "private"), []byte("secret"), 0o600)
 	os.Symlink(filepath.Join(os.Getenv("HOME"), "private"), filepath.Join(dir, "b.jsonl"))
@@ -138,8 +213,11 @@ not json
 	os.WriteFile(filepath.Join(dir, "d.jsonl"), []byte(`{"type":"session","id":"s2","cwd":"/code"}`+"\n"), 0o600) // to be resumed with more shared
 
 	got, err := c.Sessions()
-	if err != nil || len(got) != 1 {
+	if err != nil || len(got) != 2 {
 		t.Fatalf("%v, %+v", err, got)
+	}
+	if got[0].Offline || !got[1].Offline || got[1].ID != "s3" {
+		t.Errorf("offline sessions are not told apart: %+v", got)
 	}
 	if s := got[0]; s.ID != "s1" || s.Dir != "/code/app" || s.Name != "Fix it" || s.Model != "m" || s.Messages != 2 || s.Cost != 0.5 {
 		t.Errorf("%+v", s)
@@ -160,7 +238,7 @@ not json
 	if err := c.ImportSession(outside); err != nil {
 		t.Error(err)
 	}
-	if got, _ := c.Sessions(); len(got) != 1 {
+	if got, _ := c.Sessions(); len(got) != 2 {
 		t.Errorf("after importing: %+v", got)
 	}
 }

@@ -57,6 +57,21 @@ is "the box never saw the key" sh -c "! grep -aq canary '$PIC_HOME/seen'"
 pic run -- --continue -p "again" >/dev/null 2>&1
 is "--continue resumes the session" sh -c "[ \$(cat '$PIC_HOME'/sessions/*/*.jsonl | grep -c '\"role\":\"user\"') = 2 ] && [ \$(ls '$PIC_HOME'/sessions/*/*.jsonl | wc -l) = 1 ]"
 
+echo "== offline"
+pic check -p offline >"$PIC_HOME/offline" 2>&1
+is "check passes" has "nothing else" "$PIC_HOME/offline"
+is "it says what the box may reach" has "local at http://127.0.0.1:8090/v1" "$PIC_HOME/offline"
+is "a public site is refused" has "ok    proxy refuses example.com" "$PIC_HOME/offline"
+is "it cannot be opened" sh -c "! '$root/pic' allow -p offline example.com"
+is "an overlooked -p is refused" sh -c "! '$root/pic' run hi -p offline </dev/null"
+pic run -p offline -- -p "offline words" >"$PIC_HOME/answer" 2>&1
+is "Pi answers without a key" has "the tool said made-by-pi" "$PIC_HOME/answer"
+is "a box that is not offline cannot read that session" sh -c "[ -n \"\$('$root/pic' sh -p offline grep -rl 'offline words' /pic/sessions </dev/null)\" ] &&
+  [ -z \"\$('$root/pic' sh grep -rl 'offline words' /pic/sessions </dev/null)\" ]"
+sed -i.bak 's/"id": "local"/"id": "gone"/; s,local/local,local/gone,' "$PIC_HOME/config.json"
+is "check fails for a model the server lacks" sh -c "'$root/pic' check -p offline </dev/null | grep -q 'FAIL  local has no model gone'"
+mv "$PIC_HOME/config.json.bak" "$PIC_HOME/config.json"
+
 echo "== boxes"
 pic sh sh -c 'exit 7'; is "exit status comes through" [ $? = 7 ]
 is "refuses to share the home folder" sh -c "! '$root/pic' sh -C '$HOME' true </dev/null"
