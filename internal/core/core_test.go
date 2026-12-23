@@ -17,7 +17,11 @@ import (
 )
 
 func testCore(t *testing.T) *Core {
-	home := t.TempDir()
+	home, err := os.MkdirTemp("/tmp", "moxie") // t.TempDir is too long for a socket on a Mac
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
 	t.Setenv("HOME", home)
 	t.Setenv("MOXIE_HOME", "")
 	c, err := Open(nil)

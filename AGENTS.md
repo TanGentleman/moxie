@@ -5,7 +5,7 @@ Read `README.md` and `docs/GUIDE.md` for what it does, `docs/DESIGN.md` for how 
 ```sh
 go vet ./... && go test ./...    # fast; no container needed
 scripts/build.sh                 # builds ./moxie
-scripts/e2e.sh                   # real boxes: on a Mac, or on Linux with Docker
+scripts/e2e.sh                   # builds ./moxie, then real boxes: on a Mac, or on Linux with Docker
 OFFLINE=1 scripts/e2e.sh         # where the internet is not reachable directly
 ```
 

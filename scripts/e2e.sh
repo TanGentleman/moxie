@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs the real moxie, end to end, in about a minute (the first run also builds
-# the image). It needs no keys, spends nothing, and leaves ~/.moxie alone.
+# Builds ./moxie and runs it, end to end, in about a minute (the first run also
+# builds the image). It needs no keys, spends nothing, and leaves ~/.moxie alone.
 #
 #   scripts/e2e.sh          on a Mac, with Apple's container running
 #                           on Linux, with Docker playing it (fake-container)
@@ -11,6 +11,7 @@ root=$PWD
 export MOXIE_HOME=$HOME/.moxie-e2e
 work=$HOME/moxie-e2e-project
 [ ! -e "$MOXIE_HOME" ] && [ ! -e "$work" ] || { echo "remove $MOXIE_HOME and $work first; an earlier run left them"; exit 1; }
+scripts/build.sh || exit 1 # always: an installed or older moxie is not what this tests
 
 mkdir -p "$MOXIE_HOME/bin" "$work"
 if ! command -v container >/dev/null; then
