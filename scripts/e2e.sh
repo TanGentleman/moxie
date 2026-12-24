@@ -59,6 +59,12 @@ is "the box never saw the key" not has canary "$MOXIE_HOME/seen"
 moxie run -- --continue -p "again" >/dev/null 2>&1
 one_session() { set -- "$MOXIE_HOME"/sessions/*/*.jsonl; [ $# = 1 ] && [ "$(grep -c '"role":"user"' "$1")" = 2 ]; }
 is "--continue resumes the session" one_session
+mv "$MOXIE_HOME"/sessions/*/*.jsonl "$MOXIE_HOME/own.jsonl"
+moxie import "$MOXIE_HOME/own.jsonl"
+is "a transcript of Pi's can be imported" one_session
+{ cat "$MOXIE_HOME/own.jsonl"; head -1 "$MOXIE_HOME/own.jsonl"; } >"$MOXIE_HOME/damaged.jsonl"
+moxie import "$MOXIE_HOME/damaged.jsonl" 2>"$MOXIE_HOME/refused"
+is "a damaged one is refused" has "is a second header" "$MOXIE_HOME/refused"
 
 echo "== offline"
 moxie check -p offline >"$MOXIE_HOME/offline" 2>&1

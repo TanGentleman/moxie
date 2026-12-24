@@ -84,6 +84,9 @@ box, and on exit close the socket and record the result. In the box,
   `os.Root`, so a symlink cannot lead out; a session is listed only under the
   folder it was made in, so resuming cannot share more; the page runs under a
   strict content policy.
+- **A damaged session is marked, not hidden.** Pi leaves a line cut short if its
+  box is killed as it writes, and goes on below it. An import is refused instead:
+  its original is still there.
 - **The GUI's API needs a token**, new each time `moxie ui` starts. Other
   websites, other accounts on the Mac, and boxes cannot use it.
 - **The GUI starts Pi in your terminal** instead of drawing one.

@@ -101,6 +101,7 @@ All of it is in `~/.moxie`:
 | `runs/` | per box: what it was given, and `egress.jsonl`, with the bytes it sent, for 30 days |
 
 `moxie import ~/.pi/agent/sessions/*/*.jsonl` adopts sessions from a Pi on the Mac.
+It refuses a damaged one, says which line is wrong, and leaves the original alone.
 
 An upgrade never changes your `config.json`. To get the profiles of a newer moxie,
 rename it and run moxie; keys and sessions stay. If yours is from before
@@ -118,6 +119,10 @@ if Pi or something it installs turns hostile.
   Mac. When a box ends, moxie names the git hooks and settings that changed; read
   those files before you use git there. Until then, and if moxie was killed,
   nothing warns you. To be safe, share a clone you only pull from.
+- Pi can also change, delete or make up the saved sessions of that folder; those
+  of offline boxes, only from an offline box. moxie marks a damaged one, but cannot
+  tell whether a sound one is true, and a resumed Pi believes what it reads there.
+  For what a box reached, trust `egress.jsonl`, which it cannot edit.
 - Pi can send what it reads to anything you allow. GitHub counts, as far as your
   token reaches.
 - Model providers count too: some fetch web pages or call other servers when a

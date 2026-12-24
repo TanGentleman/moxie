@@ -294,7 +294,7 @@ not json
 	if got[0].Offline || !got[1].Offline || got[1].ID != "s3" {
 		t.Errorf("offline sessions are not told apart: %+v", got)
 	}
-	if s := got[0]; s.ID != "s1" || s.Dir != "/code/app" || s.Name != "Fix it" || s.Model != "m" || s.Messages != 2 || s.Cost != 0.5 {
+	if s := got[0]; s.ID != "s1" || s.Dir != "/code/app" || s.Name != "Fix it" || s.Model != "m" || s.Messages != 2 || s.Cost != 0.5 || s.Damage != "line 4 is not a JSON object" {
 		t.Errorf("%+v", s)
 	}
 	for _, path := range []string{app + "/b.jsonl", app + "/c.jsonl", "../secrets.env", app + "/../../config.json"} {
@@ -303,17 +303,94 @@ not json
 		}
 	}
 
-	// Move it out and back in.
-	data, _ := c.ReadSession(app + "/a.jsonl")
 	if err := c.DeleteSession(app + "/a.jsonl"); err != nil {
 		t.Error(err)
 	}
-	outside := filepath.Join(os.Getenv("HOME"), "a.jsonl")
-	os.WriteFile(outside, data, 0o600)
-	if err := c.ImportSession(outside); err != nil {
-		t.Error(err)
+	if got, _ := c.Sessions(); len(got) != 1 {
+		t.Errorf("after deleting: %+v", got)
 	}
-	if got, _ := c.Sessions(); len(got) != 2 {
-		t.Errorf("after importing: %+v", got)
+}
+
+func TestReadTranscript(t *testing.T) {
+	const (
+		header = `{"type":"session","version":3,"id":"s.1","timestamp":"2026-01-02T03:04:05.678Z","cwd":"/code/app"}` + "\n"
+		one    = `{"type":"message","id":"1","parentId":null,"message":{"role":"user","content":"hi"}}` + "\n"
+		two    = `{"type":"custom","id":"2","parentId":"1"}` + "\n"
+	)
+	for name, test := range map[string]struct{ text, damage string }{
+		"sound":              {header + one + two, ""},
+		"no last line break": {header + strings.TrimSpace(one), ""},
+		"two roots":          {header + one + `{"type":"custom","id":"2","parentId":null}`, ""},
+		"before IDs":         {strings.Replace(header, `"version":3,`, "", 1) + `{"type":"message","message":{"role":"user"}}`, ""},
+		// Pi starts a new line below what a killed box left.
+		"cut short":         {header + one + `{"type":"mess` + "\n" + two, "line 3 is not a JSON object"},
+		"cut short, at end": {header + one + `{"type":"mess`, "line 3 is not a JSON object"},
+		"not an object":     {header + "[]\n", "line 2 is not a JSON object"},
+		"second header":     {header + one + strings.Replace(header, "s.1", "other", 1), "line 3 is a second header"},
+		"type in capitals":  {header + `{"TYPE":"session","id":"other"}`, "line 2 has no type"},
+		"no ID":             {header + `{"type":"custom","parentId":null}`, "line 2 has no ID"},
+		"ID used twice":     {header + one + one, "line 3 has the ID of an earlier one"},
+		"unknown parent":    {header + two, "line 2 follows an entry that is not above it"},
+		"its own parent":    {header + `{"type":"custom","id":"1","parentId":"1"}`, "line 2 follows an entry that is not above it"},
+		"no role":           {header + `{"type":"message","id":"1","parentId":null,"message":"hi"}`, "line 2 is a message without a role"},
+	} {
+		if s, _, err := readTranscript(strings.NewReader(test.text)); err != nil || s.ID != "s.1" || s.Dir != "/code/app" || s.Damage != test.damage {
+			t.Errorf("%s: %v, %+v", name, err, s)
+		}
+	}
+	for name, text := range map[string]string{
+		"empty":            "",
+		"no header":        one,
+		"header not first": one + header,
+		"no folder":        strings.Replace(header, "/code/app", "", 1),
+		"ID with a path":   strings.Replace(header, "s.1", "../s", 1),
+	} {
+		if s, _, err := readTranscript(strings.NewReader(text)); err == nil {
+			t.Errorf("%s: read as %+v", name, s)
+		}
+	}
+}
+
+func TestImportSession(t *testing.T) {
+	c := testCore(t)
+	header := `{"type":"session","version":3,"id":"s1","timestamp":"2026-01-02T03:04:05.678Z","cwd":"/code/app"}` + "\n"
+	put := func(name, text string) string {
+		file := filepath.Join(os.Getenv("HOME"), name)
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	imported := func() []string {
+		files, _ := filepath.Glob(c.path("sessions", "*", "*"))
+		return files
+	}
+
+	large, pipe := put("large.jsonl", header), filepath.Join(os.Getenv("HOME"), "pipe.jsonl")
+	os.Truncate(large, maxSession+1)
+	syscall.Mkfifo(pipe, 0o600)
+	for _, file := range []string{large, pipe, put("damaged.jsonl", header+"not json\n"),
+		put("id.jsonl", strings.Replace(header, "s1", "../../s1", 1)), put("time.jsonl", strings.Replace(header, "2026-", "", 1))} {
+		if err := c.ImportSession(file); err == nil {
+			t.Errorf("imported %s", file)
+		}
+	}
+	if got := imported(); len(got) > 0 {
+		t.Errorf("a refused import left %v", got)
+	}
+
+	// Under this name the list would overlook it. Pi's own is given back.
+	file := put("renamed.txt", header)
+	if err := c.ImportSession(file); err != nil {
+		t.Fatal(err)
+	}
+	if got := imported(); len(got) != 1 || filepath.Base(got[0]) != "2026-01-02T03-04-05-678Z_s1.jsonl" {
+		t.Errorf("imported as %v", got)
+	}
+	if got, _ := c.Sessions(); len(got) != 1 || got[0].ID != "s1" {
+		t.Errorf("listed %+v", got)
+	}
+	if err := c.ImportSession(file); err == nil {
+		t.Error("imported it twice")
 	}
 }

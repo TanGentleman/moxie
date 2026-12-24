@@ -19,7 +19,7 @@ export function Sessions({ app, arg }) {
         <ul class="list">${list.map((s) => html`
           <li><a href="#sessions/${s.path}" class=${s === open ? 'on' : ''}>
             <strong>${s.name || 'Untitled'}</strong>
-            <small>${ago(s.updated)} · ${s.messages} messages${s.cost > 0 ? ` · $${s.cost.toFixed(2)}` : ''}</small>
+            <small>${ago(s.updated)} · ${s.messages} messages${s.cost > 0 ? ` · $${s.cost.toFixed(2)}` : ''}${s.damage && ' · damaged'}</small>
           </a></li>`)}</ul>`)}
     </div>
     ${open && html`<${Transcript} key=${open.path} app=${app} session=${open} onDelete=${load} />`}
@@ -51,6 +51,7 @@ function Transcript({ app, session, onDelete }) {
       <label>Resume with <${Select} options=${profiles} value=${profile} onChange=${setProfile} /></label>
       <${Launch} app=${app} profile=${profile} dir=${session.dir} session=${session.id} label="Resume" />
     </div>`}
+    ${session.damage && html`<p class="banner warn">Damaged: ${session.damage}. Part of the conversation may be missing.</p>`}
     ${activeBranch(text).map((e) => html`<${Entry} entry=${e} />`)}
   </section>`;
 }
